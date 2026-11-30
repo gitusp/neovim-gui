@@ -397,11 +397,11 @@ AppKit テストと同じ `run_inactive` で GUI を起動し、`sendEvent:` で
 
 そのため、本物の macSKK の動きは AppKit テストでは確かめられない。アプリを前面に出せば届くが、使う人のキーを奪う ([D17](#d17-ctrl-と-cmd-のキーは-performkeyequivalent-で受ける))。そこで、ビューの `interpretKeyEvents:` を、上の表のとおりに callback を呼ぶものに差し替えて確かめた。キーを受けてから nvim に送るまでの残りの経路は、GUI のものをそのまま使った。各状態 1 回である。
 
-| 状態 | 結果 |
-|---|---|
-| 未確定の文字列がない | `insertText("\u{1b}")` の後、何も送らず、insert のまま |
-| `k` の後 | preedit を消し、何も送らず、insert のまま |
-| `K` の後 | preedit を消し、何も送らず、insert のまま |
+| 状態 | 修正前 | 修正後 |
+|---|---|---|
+| 未確定の文字列がない | 何も送らず、insert のまま | ESC を送り、normal に戻った |
+| `k` の後 | preedit を消し、何も送らず、insert のまま | 修正前と同じ |
+| `K` の後 | preedit を消し、何も送らず、insert のまま | 修正前と同じ |
 
 本物の macSKK での確認は、[testing.md の手動確認](testing.md#手動で確認すること) で行う。
 
