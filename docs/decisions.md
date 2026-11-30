@@ -395,7 +395,7 @@ AppKit テストと同じ `run_inactive` で GUI を起動し、`sendEvent:` で
 - ビューの `inputContext` の `activate` を呼んでも、結果は同じだった。
 - AppKit テストの手順 12 でも、かなモードの `a` は `a` のまま入った (1 回)。
 
-そのため、本物の macSKK の動きは AppKit テストでは確かめられない。アプリを前面に出せば届くが、使う人のキーを奪う ([D17](#d17-ctrl-と-cmd-のキーは-performkeyequivalent-で受ける))。そこで、ビューの `interpretKeyEvents:` を、上の表のとおりに callback を呼ぶものに差し替えて確かめた。キーを受けてから nvim に送るまでの残りの経路は、GUI のものをそのまま使った。各状態 1 回である。
+そのため、本物の macSKK の動きは AppKit テストでは確かめられない。アプリを前面に出す方法は、使う人のキーを奪うので試していない ([D17](#d17-ctrl-と-cmd-のキーは-performkeyequivalent-で受ける))。そこで、ビューの `interpretKeyEvents:` を、上の表のとおりに callback を呼ぶものに差し替えて確かめた。キーを受けてから nvim に送るまでの残りの経路は、GUI のものをそのまま使った。各状態 1 回である。
 
 | 状態 | 修正前 | 修正後 |
 |---|---|---|

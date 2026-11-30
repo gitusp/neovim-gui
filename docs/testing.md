@@ -357,7 +357,7 @@ cargo test -p neovim-gui --test appkit
 | insert で、かなモードの `aiu` | 「あいう」が入力される | R3.5 |
 | insert で、`Kanji` からの変換と確定 | 候補ウィンドウがカーソルの下に出て、選んだ漢字が入る | R3.6, R3.9 |
 | ▽ の状態で `C-j` | 確定し、改行されない | R3.1 |
-| ▽ の状態で `<Esc>` | 今の WezTerm と同じ結果になる。今の macSKK は `<Esc>` を `cancel` に割り当てていないので、ESC を未確定の文字列に足し、insert のままになる ([D20](decisions.md#d20-inserttext-の制御文字は取り除かない)) | R3.6 |
+| ▽ の状態で `<Esc>` | 今の WezTerm と同じ結果になる。今の macSKK の設定は `<Esc>` を `cancel` に割り当てていないので、macSKK は ESC を未確定の文字列に足し、insert のままになる ([D20](decisions.md#d20-inserttext-の制御文字は取り除かない)) | R3.6 |
 | 確定した後に `<Esc>`、すぐに `j` | normal に戻り、カーソルが下に動く | R3.2, R3.5 |
 | normal で、かなモードのまま `j` を押し続ける | カーソルが下に動き続ける | R3.2, R1.6 |
 | insert のかなモードで `<C-o>l` の後に `a` | カーソルが右に動き、「あ」が入力される | R3.1, R3.11 |
