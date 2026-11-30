@@ -96,6 +96,7 @@ bold = true
 	- `foreground`、`background`、`special` は色の整数か、色が指定されていないことを表す `"none"` を書く。`bold` などの属性は真偽値を書く。これらは `Ui::hl(row, col)` と比べるので、`row` と `col` が必要である。
 	- `default_colors = [fg, bg, sp]` は `Ui::default_colors` と比べる。
 	- `title` は `Ui::title` と比べる。
+	- `cursor_shape` は `"block"`、`"horizontal N"`、`"vertical N"` のどれかを書き、`Ui::cursor_shape` と比べる。`N` は `cell_percentage` である。
 	- `golden.py` は、記録したバイト列を再生した結果が probe と一致することも確かめる。
 - `terminal` のシナリオは `laststatus=0` にする。statusline にプロセスの番号が出て、記録のたびに変わるからである。
 

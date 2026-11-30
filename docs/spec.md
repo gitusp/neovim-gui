@@ -86,7 +86,7 @@ nvim は `[2, "redraw", [[name, args…], …]]` の形で通知を送る。1 �
 | `default_colors_set rgb_fg rgb_bg rgb_sp cterm_fg cterm_bg` | 既定の色を変える。 |
 | `hl_attr_define id rgb_attr cterm_attr info` | `rgb_attr` を hl の表に入れる。`cterm_attr` と `info` は無視する。 |
 | `mode_info_set enabled mode_info` | カーソルの形の表を入れ替える。 |
-| `mode_change mode mode_idx` | 現在のモードを変える。`Input` への伝え方は [スレッド](#スレッド-r25-r26) にある。 |
+| `mode_change mode mode_idx` | 現在のモードと `mode_idx` を変える。`Input` への伝え方は [スレッド](#スレッド-r25-r26) にある。 |
 | `option_set name value` | `guifont` と `linespace` を覚える。ほかは無視する。 |
 | `set_title title` | ウィンドウのタイトルを変える。 |
 | `busy_start`, `busy_stop` | カーソルを隠す、表示する。 |
@@ -108,7 +108,9 @@ struct Ui {
 	cursor: (u16, u16),
 	busy: bool,
 	mode: String,
+	mode_idx: usize,
 	cmdtype: String,
+	cursor_style_enabled: bool,
 	mode_info: Vec<ModeInfo>,
 	guifont: String,
 	linespace: i64,
@@ -125,13 +127,28 @@ struct Cell {
 	text: CellText,
 	hl: u32,
 }
+
+struct ModeInfo {
+	shape: CursorShape,
+	attr_id: u32,
+}
+
+enum CursorShape {
+	Block,
+	Horizontal(u8),
+	Vertical(u8),
+}
 ```
 
 - `cells` は行優先で並べる。
 - 全角文字の右半分のセルは、`text` が空文字列になる。nvim の `grid_line` も `screenstring()` も、右半分を空文字列で表す。
 - `CellText` は 1 つの書記素を持つ。多くは 1 文字なので、ヒープを使わずに持てる形を選ぶ。
 - `hl` は `hl_attr_define` の id で、`hl` の表を直接引く。
-- `busy` と `mode_info` を読むのは、カーソルを描く `crates/app` だけである。core はまだこの 2 つを持たず、`mode_info_set`、`busy_start`、`busy_stop` を読み捨てる。`crates/app` を作るときに、`ModeInfo` の形を決めてから足す。
+- `mode_info` は `mode_info_set` の表で、`mode_idx` は最後の `mode_change` の `mode_idx` である。`mode_idx` で `mode_info` を引いた要素が、今のカーソルの形になる。
+- `mode_info_set` の各要素から読むのは、`cursor_shape`、`cell_percentage`、`attr_id` だけである。`cursor_shape` が `horizontal` なら `Horizontal(cell_percentage)`、`vertical` なら `Vertical(cell_percentage)`、それ以外とキーがない場合は `Block` にする。`attr_id` がなければ 0 にする。
+- 点滅の設定 (`blinkwait`、`blinkon`、`blinkoff`) は読まない。カーソルは点滅しない。点滅は [やらないこと](philosophy.md#やらないこと) のカーソルのアニメーションに当たる。
+- `cursor_style_enabled` は `mode_info_set` の最初の引数である。false なら、nvim はカーソルの形を UI に任せる。GUI はそのとき `Block` を使う。
+- `attr_id` が 0 なら、カーソルはその下のセルの色を入れ替えて描く。0 でなければ、`hl` の表のその id の色で描く。
 
 ## キー入力
 
@@ -274,11 +291,46 @@ F1 から F12 の keycode は `0x7A`、`0x78`、`0x63`、`0x76`、`0x60`、`0x61
 
 ## 描画 (R4)
 
-- CAMetalLayer にインスタンス描画で描く。1 フレームに、セルの背景の矩形と文字の形の 2 種類を出す。
+- CAMetalLayer にインスタンス描画で描く。1 フレームに、単色の矩形と atlas の形の 2 種類を出す。セルの背景、下線、取り消し線、カーソルは矩形である。
 - 文字の形は CoreText でラスタライズし、atlas に入れる。atlas のキーは「セルの文字、bold、italic」である。合字は使わず、shaping もしない。
 - 全角文字は、`grid_line` で右側のセルが空文字列になっている場合に、2 セル分の幅で描く。
 - 最初は、`flush` のたびに全セル分のインスタンスバッファを作り直す。差分だけを描く仕組みは、遅いと測れてから入れる。
 - preedit は描画の最後にカーソル位置へ重ねて描き、下線を付ける。
+- 描くのは、`Ui::size` が最後に送った大きさと一致する `flush` だけである (R4.7)。一致しない間は、前のフレームを残す。
+
+### セルの位置
+
+- 単位はピクセルである。ピクセル数は、ポイントに表示倍率を掛けた値である。
+- セル `(row, col)` の左上は `(round(col × cell_width), round(row × cell_height))` である。右下は、次の行と次の列のセルの左上である。
+- セルの境目をピクセルに揃えるので、隣のセルとの間に隙間も重なりもできない。セルの幅は、列によって 1 ピクセル違うことがある。
+- `linespace` で足した高さは、半分を文字の上に、残りを下に置く。baseline は、行の上端から `linespace / 2 + ascent` の位置にある。
+- 文字の形は、セルからはみ出しても切り取らない。
+
+### 色 (R4.4, R4.6)
+
+- 前景色は hl の `foreground` である。なければ既定の前景色を使う。背景色も同じ規則で決める。
+- `reverse` は、既定の色で埋めた後の前景色と背景色を入れ替える。
+- 下線と波線の色は hl の `special` である。なければ前景色を使う。
+- 取り消し線の色は前景色である。
+- 既定の special の色は使わない。nvim の TUI は、`special` がないと下線の色を指定しない。terminal はそのとき前景色で下線を引く。GUI も terminal の中の nvim と同じ見た目にする。
+- 色付きの文字 (絵文字) は前景色で塗らず、フォントの色のまま描く。
+- grid の外の余白とウィンドウの背景は、既定の背景色で塗る。
+
+### 書体と装飾 (R5.4)
+
+- bold と italic の書体は `CTFontCreateCopyWithSymbolicTraits` で探す。見つからなければ合成する。bold は輪郭を太らせ、italic は傾ける。
+- フォントにない文字は、`CTFontCreateForString` で CoreText が選んだフォントで描く。
+- 下線の位置と太さは、`CTFontGetUnderlinePosition` と `CTFontGetUnderlineThickness` に従う。太さは 1 ピクセルより細くしない。
+- 波線は、1 セル幅の波の形を atlas に入れ、atlas の形として描く。位置と太さは下線と同じにする。
+- 取り消し線は、baseline から x-height の半分の高さに、下線と同じ太さで引く。
+
+### カーソル (R4.5)
+
+- `Ui::busy` が true の間は、カーソルを描かない。
+- `Block` はセル全体を覆う矩形である。`Vertical(n)` はセルの左端から幅の n % の矩形で、`Horizontal(n)` はセルの下端から高さの n % の矩形である。幅と高さは 1 ピクセルより細くしない。
+- カーソルのセルが全角文字の左半分なら、`Block` と `Horizontal` は 2 セル分の幅にする。
+- `Ui::cursor_hl` が `None` なら、カーソルの前景色はセルの背景色、カーソルの背景色はセルの前景色である。`Some` なら、その hl から [色](#色-r44-r46) の規則で前景色と背景色を決める。
+- 矩形はカーソルの背景色で塗る。`Block` では、その中の文字をカーソルの前景色で描き直す。
 
 ## 見た目
 
@@ -372,6 +424,11 @@ pub mod rpc {
 
 pub mod ui {
 	pub struct Ui;
+	pub enum CursorShape {
+		Block,
+		Horizontal(u8),
+		Vertical(u8),
+	}
 	pub struct HlAttr {
 		pub foreground: Option<u32>,
 		pub background: Option<u32>,
@@ -396,6 +453,9 @@ pub mod ui {
 		pub fn guifont(&self) -> &str;
 		pub fn linespace(&self) -> i64;
 		pub fn title(&self) -> &str;
+		pub fn cursor_shape(&self) -> CursorShape;
+		pub fn cursor_hl(&self) -> Option<&HlAttr>;
+		pub fn busy(&self) -> bool;
 	}
 }
 
@@ -447,5 +507,8 @@ pub mod font {
 - `Ui::cursor` と `Ui::cell` の行と列は 0 から数える。
 - `Input::new` のモードは `normal`、cmdline の種類は空文字列である。
 - `Ui::cmdtype` は、最後に届いた `neovim_gui_cmdtype` の値を返す。まだ届いていなければ空文字列を返す。
+- `Ui::cursor_shape` は、`mode_idx` で `mode_info` を引いた要素の形を返す。`mode_info_set` がまだ届いていないとき、`cursor_style_enabled` が false のとき、`mode_idx` が表の外のときは `Block` を返す。
+- `Ui::cursor_hl` は、カーソルの `attr_id` の hl の内容を返す。`attr_id` が 0 のときと、`Ui::cursor_shape` が上の理由で `Block` を返すときは `None` を返す。
+- `Ui::busy` は、`busy_start` の後は true、`busy_stop` の後は false を返す。初めは false である。
 - `Input::key_down` は、経路が生なら `Done` に送る文字列を入れて返す。経路が IME なら `AskIme` を返す。呼び出し側は `interpretKeyEvents` を呼び、届いた callback を `insert_text` などに渡し、最後に `finish_ime` を呼ぶ。
 - `Effect` の並びは、起きた順にする。preedit を消してから文字列を送る場合は、`ClearPreedit` が `Send` より前に来る。`set_mode` と `set_cmdtype` で preedit を破棄する場合は、`DiscardMarkedText` が `ClearPreedit` より前に来る。経路が IME のまま変わる場合は、preedit を残す。
