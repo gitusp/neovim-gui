@@ -20,11 +20,13 @@ use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSBackingStoreType, NSWindow, NSWindowButton,
-    NSWindowDelegate, NSWindowStyleMask, NSWindowTitleVisibility,
+    NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate,
+    NSApplicationTerminateReply, NSBackingStoreType, NSWindow, NSWindowButton, NSWindowDelegate,
+    NSWindowStyleMask, NSWindowTitleVisibility,
 };
 use objc2_foundation::{
-    NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
+    NSDictionary, NSNotification, NSNumber, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize,
+    NSString, NSUserDefaults,
 };
 
 use crate::font::{Font, STARTUP_GUIFONT};
@@ -48,6 +50,8 @@ struct App {
     shown: bool,
     /// The input method's marked text, drawn over the last frame (R4.3).
     preedit: Option<Preedit>,
+    /// Set when nvim's stdout ends. From then on the GUI may quit (R1.4).
+    nvim_exited: bool,
 }
 
 /// The renderer exists from the first frame on. Until then the GPU thread may still be making
@@ -157,6 +161,14 @@ impl App {
         )
     }
 
+    /// Closing the window and quitting both run `confirm qa`, so nvim asks about unsaved changes
+    /// and decides whether to exit (R6.4).
+    fn confirm_quit(&mut self) {
+        self.session
+            .nvim
+            .send(&Request::Command("confirm qa".to_owned()));
+    }
+
     /// Sends `TryResize` when the window and the font give a new grid size (R6.1, R5.3).
     fn fit(&mut self) {
         let size = grid_size(content_size(&self.window), self.font.cell);
@@ -171,6 +183,7 @@ fn on_output(output: Output) {
     let mtm = MainThreadMarker::new().expect("the main queue runs on the main thread");
     let Output::Bytes(bytes) = output else {
         // R1.4
+        with_app(|app| app.nvim_exited = true);
         NSApplication::sharedApplication(mtm).terminate(None);
         return;
     };
@@ -240,15 +253,74 @@ define_class!(
         // SAFETY: the signature matches windowShouldClose:.
         #[unsafe(method(windowShouldClose:))]
         fn window_should_close(&self, _sender: &NSWindow) -> bool {
-            with_app(|app| {
-                app.session
-                    .nvim
-                    .send(&Request::Command("confirm qa".to_owned()))
-            });
+            with_app(App::confirm_quit);
             false
+        }
+
+        /// R6.2
+        // SAFETY: the signature matches windowDidBecomeKey:.
+        #[unsafe(method(windowDidBecomeKey:))]
+        fn window_did_become_key(&self, _notification: &NSNotification) {
+            with_app(|app| app.session.nvim.send(&Request::SetFocus(true)));
+        }
+
+        // SAFETY: the signature matches windowDidResignKey:.
+        #[unsafe(method(windowDidResignKey:))]
+        fn window_did_resign_key(&self, _notification: &NSNotification) {
+            with_app(|app| app.session.nvim.send(&Request::SetFocus(false)));
         }
     }
 );
+
+define_class!(
+    // SAFETY: NSObject has no subclassing requirements, and AppDelegate does not implement Drop.
+    #[unsafe(super = NSObject)]
+    #[thread_kind = MainThreadOnly]
+    struct AppDelegate;
+
+    // SAFETY: NSObjectProtocol has no safety requirements.
+    unsafe impl NSObjectProtocol for AppDelegate {}
+
+    // SAFETY: NSApplicationDelegate has no safety requirements.
+    unsafe impl NSApplicationDelegate for AppDelegate {
+        /// Quitting from the Dock runs confirm qa as closing the window does, so unsaved changes
+        /// survive. The GUI ends only after nvim exits (R1.4).
+        // SAFETY: the signature matches applicationShouldTerminate:.
+        #[unsafe(method(applicationShouldTerminate:))]
+        fn application_should_terminate(
+            &self,
+            _sender: &NSApplication,
+        ) -> NSApplicationTerminateReply {
+            with_app(|app| {
+                if app.nvim_exited {
+                    NSApplicationTerminateReply::TerminateNow
+                } else {
+                    app.confirm_quit();
+                    NSApplicationTerminateReply::TerminateCancel
+                }
+            })
+        }
+    }
+);
+
+impl AppDelegate {
+    fn new(mtm: MainThreadMarker) -> Retained<AppDelegate> {
+        let this = AppDelegate::alloc(mtm).set_ivars(());
+        // SAFETY: NSObject's init has this signature.
+        unsafe { msg_send![super(this), init] }
+    }
+}
+
+/// R1.6: a held key repeats instead of opening the accent menu, which swallows the repeats of
+/// keys such as j (D11). The value sits in the registration domain, so the user's own setting
+/// still wins.
+fn turn_off_press_and_hold() {
+    let key = NSString::from_str("ApplePressAndHoldEnabled");
+    let no = NSNumber::numberWithBool(false);
+    let defaults = NSDictionary::from_slices(&[&*key], &[no.as_ref()]);
+    // SAFETY: the dictionary maps an NSString to an NSNumber, as registerDefaults: expects.
+    unsafe { NSUserDefaults::standardUserDefaults().registerDefaults(&defaults) };
+}
 
 impl WindowDelegate {
     fn new(mtm: MainThreadMarker) -> Retained<WindowDelegate> {
@@ -347,6 +419,7 @@ pub fn run(args: impl Iterator<Item = String>) {
     let (gpu_sender, gpu) = mpsc::sync_channel(1);
     thread::spawn(move || gpu_sender.send(Gpu::new()));
 
+    turn_off_press_and_hold();
     let mtm = MainThreadMarker::new().expect("main runs on the main thread");
     let app = NSApplication::sharedApplication(mtm);
     app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
@@ -364,11 +437,15 @@ pub fn run(args: impl Iterator<Item = String>) {
         drawing: Drawing::Starting(gpu),
         shown: false,
         preedit: None,
+        nvim_exited: false,
     }));
     // The delegate goes on last, because restoring the frame above resizes the window before APP
     // is set.
     let delegate = WindowDelegate::new(mtm);
     window.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
+    // Both delegates are weak references, so they live on this frame, which run never leaves.
+    let app_delegate = AppDelegate::new(mtm);
+    app.setDelegate(Some(ProtocolObject::from_ref(&*app_delegate)));
     app.run();
 }
 

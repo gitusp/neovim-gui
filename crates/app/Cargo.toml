@@ -53,12 +53,15 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
 	"std",
 	"NSArray",
 	"NSAttributedString",
+	"NSDictionary",
 	"NSError",
 	"NSGeometry",
 	"NSNotification",
 	"NSObject",
 	"NSRange",
 	"NSString",
+	"NSUserDefaults",
+	"NSValue",
 ] }
 objc2-metal = { version = "0.3", default-features = false, features = [
 	"std",
@@ -91,7 +94,10 @@ unicode-width = "0.2"
 [dev-dependencies]
 dispatch2 = { version = "0.3", default-features = false, features = ["std", "objc2"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSGraphicsContext"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["NSProcessInfo"] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+	"NSNotification",
+	"NSProcessInfo",
+] }
 
 [[test]]
 name = "appkit"

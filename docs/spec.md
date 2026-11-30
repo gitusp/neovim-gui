@@ -208,6 +208,9 @@ vim.api.nvim_create_autocmd("CmdlineLeave", {
 | `@` | `input()` | IME |
 | `-` | `:insert` と `:append` | IME |
 
+- nvim 0.12.6 では、`confirm qa` の問い合わせも種類が `-` になる。AppKit テストで確かめた。
+- そのため、問い合わせに答えるキーも IME を通る。かなモードの macSKK では、`y`、`n`、`c` はかなの入力の途中になる。
+
 ### IME を通すときの扱い (R3.4–R3.8)
 
 IME を通すキーでは、`interpretKeyEvents` を呼ぶ前に `Disposition` を `Untouched` にする。callback が `Disposition` を書き換え、呼び出しが戻った後の値で残りの動作を決める。

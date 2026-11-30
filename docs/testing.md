@@ -327,11 +327,14 @@ cargo test -p neovim-gui --test appkit
 	4. `:` と `w` で、`Ui::cmdtype` が `:` になり、最後の行が `:w` になる。`<Esc>` でモードが `normal` に戻る。
 	5. Cmd+s を `performKeyEquivalent:` が受け、`<D-s>` の対応付けがタイトルを `cmd-s` にする。
 	6. Ctrl+Tab を `performKeyEquivalent:` が受け、`<C-Tab>` の対応付けがタイトルを `ctrl-tab` にする。
-	7. `o` で、insert モードになる。`setMarkedText` に `▽か` を渡すと、`markedRange` が `(0, 2)` になる。`firstRectForCharacterRange` は、行 2、列 0 のセルの矩形をスクリーン座標で返す。
-	8. `insertText` に `漢字` を渡すと、行 2 が `漢字` になり、preedit は消える。preedit の `▽か` は nvim に届かない。
-	9. `setMarkedText` に `▽あ` を渡した後、Cmd+e の `<D-e>` を生で送る。`inoremap <D-e> <Esc>` でモードが `normal` になると、経路が生に変わるので、preedit は消える。行 2 は `漢字` のままで、行 0 は `11` のままである。
-	10. `A` で insert モードに入り、`a` を `sendEvent:` で送る。`a` は今の入力ソースの `interpretKeyEvents:` を通る。入力ソースは使う人のものなので、結果は表示するだけで、確かめない。
-	11. `:qa!` で nvim が終わり、GUI が終了コード 0 で終わる。
+	7. `NSWindowDidResignKeyNotification` を投げると、`FocusLost` の autocmd がタイトルを `lost` にする。`NSWindowDidBecomeKeyNotification` では `FocusGained` が `gained` にする。前面のアプリを切り替える代わりに、AppKit がウィンドウの delegate に送る通知を投げる。
+	8. `ApplePressAndHoldEnabled` が、登録した既定値の中で NO になっている。
+	9. `o` で、insert モードになる。`setMarkedText` に `▽か` を渡すと、`markedRange` が `(0, 2)` になる。`firstRectForCharacterRange` は、行 2、列 0 のセルの矩形をスクリーン座標で返す。
+	10. `insertText` に `漢字` を渡すと、行 2 が `漢字` になり、preedit は消える。preedit の `▽か` は nvim に届かない。
+	11. `setMarkedText` に `▽あ` を渡した後、Cmd+e の `<D-e>` を生で送る。`inoremap <D-e> <Esc>` でモードが `normal` になると、経路が生に変わるので、preedit は消える。行 2 は `漢字` のままで、行 0 は `11` のままである。
+	12. `A` で insert モードに入り、`a` を `sendEvent:` で送る。`a` は今の入力ソースの `interpretKeyEvents:` を通る。入力ソースは使う人のものなので、結果は表示するだけで、確かめない。
+	13. `NSApp` の `terminate:` で、nvim が `confirm qa` の問い合わせを出し、GUI は終わらない。問い合わせの種類は `-` で IME を通るので、テストは `insertText` に `c` を渡して取り消す。
+	14. `:set nomod` で変更をなくした後、`terminate:` で nvim が終わり、GUI が終了コード 0 で終わる。
 - 最後の条件より前に GUI が終わると、`atexit` の処理が終了コードを 1 にする。条件を満たさなかったときも、終了コードは 1 である。
 
 ## 手動で確認すること

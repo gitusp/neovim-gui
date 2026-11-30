@@ -16,15 +16,19 @@ use neovim_gui::with_ui;
 use neovim_gui_core::ui::Ui;
 use objc2::rc::Retained;
 use objc2::{MainThreadMarker, msg_send, sel};
-use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSView, NSWindow};
+use objc2_app_kit::{
+    NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSView, NSWindow,
+    NSWindowDidBecomeKeyNotification, NSWindowDidResignKeyNotification,
+};
 use objc2_foundation::{
-    NSAttributedString, NSNotFound, NSObjectProtocol, NSPoint, NSProcessInfo, NSRange, NSRect,
-    NSString, NSUInteger,
+    NSAttributedString, NSNotFound, NSNotificationCenter, NSNumber, NSObjectProtocol, NSPoint,
+    NSProcessInfo, NSRange, NSRect, NSRegistrationDomain, NSString, NSUInteger, NSUserDefaults,
 };
 
 const WAIT: Duration = Duration::from_secs(10);
 
-/// A number for <C-a>, and mappings that show in the title or leave insert mode by a raw key.
+/// A number for <C-a>, and mappings and autocmds that show in the title or leave insert mode by
+/// a raw key.
 const NVIM_ARGS: &[&str] = &[
     "--clean",
     "-n",
@@ -38,6 +42,10 @@ const NVIM_ARGS: &[&str] = &[
     "nnoremap <C-Tab> <Cmd>set title titlestring=ctrl-tab<CR>",
     "-c",
     "inoremap <D-e> <Esc>",
+    "-c",
+    "au FocusLost * set title titlestring=lost",
+    "-c",
+    "au FocusGained * set title titlestring=gained",
 ];
 
 /// Set once every check has passed, so that the GUI exiting any earlier fails the test.
@@ -91,6 +99,26 @@ fn checks() {
     wait("<D-s> reaches nvim", |ui| ui.title() == "cmd-s");
     assert!(press(CTRL_TAB), "performKeyEquivalent: takes Ctrl+Tab");
     wait("<C-Tab> reaches nvim", |ui| ui.title() == "ctrl-tab");
+
+    // AppKit posts these when the window loses or gains key status. Posting them stands in for
+    // switching apps, which would bring the app to the front.
+    post_key(false);
+    wait("FocusLost runs when the window resigns key", |ui| {
+        ui.title() == "lost"
+    });
+    post_key(true);
+    wait("FocusGained runs when the window becomes key", |ui| {
+        ui.title() == "gained"
+    });
+    let press_and_hold = main_thread(|_| {
+        // SAFETY: NSRegistrationDomain is Foundation's name for the registered defaults.
+        let registered = NSUserDefaults::standardUserDefaults()
+            .volatileDomainForName(unsafe { NSRegistrationDomain });
+        let value = registered.objectForKey(&NSString::from_str("ApplePressAndHoldEnabled"))?;
+        Some(value.downcast::<NSNumber>().ok()?.boolValue())
+    });
+    assert_eq!(press_and_hold, Some(false), "R1.6 registers NO");
+    println!("ok: ApplePressAndHoldEnabled is registered as NO");
 
     // The callbacks that macSKK makes, called directly.
     press(char_key('o'));
@@ -155,12 +183,47 @@ fn checks() {
     press(CMD_E);
     wait("back in normal mode", |ui| ui.mode() == "normal");
 
-    CHECKED.store(true, Ordering::SeqCst);
-    type_keys(":qa!");
+    // Quitting asks nvim first, and the GUI ends only when nvim does.
+    terminate();
+    wait("terminate: with changes shows nvim's prompt", |ui| {
+        (0..ui.size().1).any(|r| row(ui, r).contains("Save changes"))
+    });
+    // nvim 0.12.6 reports the prompt as cmdtype -, which routes keys through the input method, so
+    // the answer comes as the input method would commit it, whatever the input source is.
+    insert_text("c");
+    wait("c cancels the prompt", |ui| ui.mode() == "normal");
+    type_keys(":set nomod");
     press(RETURN);
+    wait("the buffer has no changes", |ui| {
+        !row(ui, ui.size().1 - 2).contains("[+]")
+    });
+    CHECKED.store(true, Ordering::SeqCst);
+    terminate();
     thread::sleep(WAIT);
-    eprintln!("appkit: the GUI did not exit within {WAIT:?} of :qa!");
+    eprintln!("appkit: the GUI did not exit within {WAIT:?} of terminate: without changes");
     process::exit(1);
+}
+
+/// Asks the app to quit, as the Dock's Quit does.
+fn terminate() {
+    main_thread(|mtm| NSApplication::sharedApplication(mtm).terminate(None));
+}
+
+/// Posts the notification that AppKit sends the window's delegate when the window becomes key
+/// or stops being key.
+fn post_key(became: bool) {
+    main_thread(|mtm| {
+        let window = grid_window(mtm);
+        // SAFETY: the statics are AppKit's notification names, and their object is the window.
+        unsafe {
+            let name = if became {
+                NSWindowDidBecomeKeyNotification
+            } else {
+                NSWindowDidResignKeyNotification
+            };
+            NSNotificationCenter::defaultCenter().postNotificationName_object(name, Some(&window));
+        }
+    });
 }
 
 /// Runs `f` on the main thread, between turns of the GUI's run loop. A panic in `f` comes back to
@@ -274,7 +337,6 @@ fn char_key(c: char) -> Key {
     let (code, chars, flags) = match c {
         'a' => (0x00, "a", NONE),
         'A' => (0x00, "A", SHIFT),
-        'c' => (0x08, "c", NONE),
         'd' => (0x02, "d", NONE),
         'e' => (0x0E, "e", NONE),
         'j' => (0x26, "j", NONE),
