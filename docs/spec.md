@@ -424,7 +424,9 @@ GUI は、大きさを伝える要求として最後に送った `UiAttach` か 
 - ビューの大きさが変わってから次のフレームを描くまで、前のフレームは引き伸ばさずに左上に置く。前のフレームが覆わない部分は、レイヤーの背景色で見える。
 - レイヤーの背景色は、既定の背景色にする (R4.6)。
 - 色は sRGB として表示する。
-- フレームは、Core Animation の transaction と一緒に表示する。最初のフレームを描いてからウィンドウを表示するので、空のウィンドウは見えない。
+- フレームは、Core Animation の transaction と一緒に表示する。
+- フレームを `present` したら、すぐにその transaction を commit する。1 つの transaction で drawable を 2 つ `present` すると、後の drawable は次の `present` まで表示されないからである ([D19](decisions.md#d19-present-のたびに-core-animation-の-transaction-を-commit-する))。
+- 最初のフレームは、ウィンドウを表示する前に commit する。そのため、空のウィンドウは見えない。
 - 表示倍率が変わったら、atlas を作り直す。`Ui` が最後の `flush` の時点の状態で、[描く flush](#描く-flush-r47) の条件を満たしていれば、すぐに描き直す。そうでなければ、次に描く `flush` で描き直す。
 
 ## 見た目

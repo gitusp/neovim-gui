@@ -353,6 +353,61 @@ GUI は最初のフレームで `activate` を呼ぶ。以前の AppKit テス�
 - 円弧の縁は約 1 ピクセルぼかして描かれるので、5 ポイントでは縁に触れる。そこで 6 ポイントにした。
 - 角の丸みの半径を得る公開の API はない。macOS の版で半径が変わったら、この値を測り直す。
 
+## D19 present のたびに Core Animation の transaction を commit する
+
+ウィンドウを移ったときなどに、画面の変化が操作 1 つ分遅れることがあった。次のキーを押すと、遅れていた変化が画面に出た。使う人の設定には lualine.nvim がある。
+
+再現する手順を作った。GUI を `run_inactive` で起動し、AppKit テストと同じ経路でキーを送った。nvim は v0.12.6 で、`--clean -n -i NONE` を付けた。`vsplit` でウィンドウを左右に分け、lualine と同じ仕組みで statusline を書き直す設定を足した。lualine は `WinEnter` で書き直しを予約し、16 ms ごとのタイマーで予約を実行する。`<C-w>l` と `<C-w>h` を交互に 30 回送った。毎回、`Ui` の statusline が書き直された後で 200 ms 待ち、その間はキーもほかのイベントも送らなかった。それから、ウィンドウサーバーからウィンドウの画像を取り、今のウィンドウとして描かれた statusline が `Ui` と同じかを比べた。macOS 27.0.1 で、表示倍率は 2 である。
+
+- 5220af6 の debug ビルドでは、30 回中 15 回、画面が前の状態のままだった。
+- 遅れた回では、最後のフレームの `MTLDrawable` の presented handler が、次のキーを送るまで呼ばれなかった。呼ばれたときの `presentedTime` は 0 で、そのフレームは一度も画面に出なかった。
+- 遅れた回でも、nvim は `flush` を送り、GUI はそのフレームを描いて `present` していた。`nextDrawable` が nil を返したことはなかった。[描く flush](spec.md#描く-flush-r47) の規則で描かなかった `flush` もなかった。
+- 遅れたフレームは、後から空の transaction を commit しても、`CATransaction.flush` を呼んでも、画面に出なかった (7 回中 7 回)。
+
+GUI は `presentsWithTransaction` を true にし、フレームを暗黙の transaction で `present` していた。暗黙の transaction は、main の run loop が 1 回まわるごとに commit される。reader から main へのブロックが溜まっていると、main は run loop の 1 回の間に `flush` を 2 つ以上描くことがある。
+
+1 つの transaction で drawable を 2 つ `present` したときに何が出るかを確かめた。1 つの明示的な transaction の中で、赤一色の drawable を `present` し、続けて本来のフレームを `present` した。ウィンドウはほかのウィンドウに隠れていたので、画面に出るものはウィンドウサーバーの画像で確かめた。
+
+| `present` の仕方 | ウィンドウに出たもの |
+|---|---|
+| 2 つを 1 つの transaction で `present` する | 赤 (6 回中 6 回) |
+| 赤の transaction を commit してから、本来のフレームを別の transaction で `present` する | 本来のフレーム (6 回中 6 回) |
+| 1 つの transaction で、2 つの `present` の間にレイヤーの背景色を変える | 赤 (6 回中 6 回) |
+
+- 1 つの transaction に drawable が 2 つあると、Core Animation は先の drawable を表示した。後の drawable は表示しなかった。
+- run loop の出入りを記録した 12 回では、遅れた 6 回のすべてで、最後の 2 つの `present` が run loop の同じ 1 回の中にあった。遅れなかった 6 回では、最後の `present` は 1 回の中で 1 つだけだった。このときもウィンドウは隠れていた。
+- 既定の背景色を変える 2 つの `flush` では、run loop の出入りを記録した 10 回のすべてで、同じ 1 回の中にあっても遅れなかった。記録しなかった実行では、同じ手順で 10 回中 5 回と 3 回中 3 回遅れた。この違いの理由は調べていない。
+
+`present` の仕方を変えて、lualine の設定で比べた。debug ビルドに一時的な計測コードを入れた。各条件を 30 回ずつ 2 回実行した。ウィンドウは画面に見えていて、presented handler の `presentedTime` が 0 でない回があった。
+
+| `present` の仕方 | 画面が前の状態のままだった回数 |
+|---|---|
+| 暗黙の transaction で `present` する (今の仕方) | 16, 20 |
+| `waitUntilScheduled` の代わりに `waitUntilCompleted` で待つ | 12, 19 |
+| `present` の直後に `CATransaction.flush` を呼ぶ | 0, 0 |
+| `present` を明示的な transaction で囲む | 0, 0 |
+| `presentsWithTransaction` を false にし、`presentDrawable:` を使う | 0, 0 |
+
+- GPU の仕事が終わるまで待っても、遅れは残った。GPU の速さは原因ではない。
+- `present` ごとに transaction を commit すると、遅れはなくなった。
+
+GUI は、`present` の直後に `CATransaction.flush` を呼ぶ。
+
+- 暗黙の transaction が開いているときに明示的な transaction を始めると、入れ子になる。入れ子の transaction は、外側の transaction と一緒に commit される。これは Core Animation の文書によるもので、試していない。
+- GUI は `present` の前にレイヤーの背景色を変えることがあり、そのとき暗黙の transaction が開く。そのため、明示的な transaction で囲む方法は選ばなかった。`flush` は暗黙の transaction を commit する。
+- `presentsWithTransaction` を false にすると、フレームがウィンドウの表示やレイヤーの変更と同じ transaction に入らなくなる。[ビューとレイヤー](spec.md#ビューとレイヤー-r46-r47-r56) の約束が変わるので、選ばなかった。
+- 最初のフレームは、ウィンドウを表示する前に commit される。そのため、空のウィンドウが見えないことは変わらない。
+
+`flush` の時間も測った。5220af6 の release ビルドに一時的な計測コードを入れ、`flush` を呼ぶ版と呼ばない版を交互に起動した。条件は D16 の R7.2 の測り直しと同じで、リサイズの往復はない。先に 2 回ずつ捨て、続く 10 回ずつを数えた。load average は 2.3 から 2.0 だった。単位は ms で、中央値と範囲を示す。
+
+| 区間 | `flush` なし | `flush` あり |
+|---|---|---|
+| main が最初の `flush` を扱ってから、最初のフレームの `present` が戻るまで (R7.2) | 4.78 (4.51–5.38) | 4.86 (4.64–5.35) |
+| 最初のフレームの `CATransaction.flush` | — | 0.08 (0.06–0.10) |
+
+- 差は、回ごとのばらつきより小さかった。R7.2 の予算の 10 ms に収まる。
+- lualine の設定でウィンドウを 30 回移る実行を 2 回したときは、251 フレームの `flush` が中央値 0.09 ms、90 パーセンタイル 0.13 ms、最大 2.4 ms だった。このときウィンドウは隠れていた。
+
 ## D20 insertText の制御文字は取り除かない
 
 issue #4 では、insert モードで `<Esc>` を押しても normal モードに戻らなかった。使う人の macSKK 2.18.3 はかなモードで、`cancel` を Ctrl+g だけに割り当てている。macSKK の既定の設定は、`<Esc>` と Ctrl+g を `cancel` に割り当てる。
