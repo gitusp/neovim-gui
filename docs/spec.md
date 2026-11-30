@@ -247,7 +247,9 @@ enum Disposition {
 - `KeyDown::AskIme` なら、`interpretKeyEvents:` を呼ぶ。その間に届いた callback を `Input` に渡し、効果を実行する。`interpretKeyEvents:` が戻ったら、`Input::finish_ime` を呼び、効果を実行する。
 - `Effect::Send(s)` は `Input(s)` を送る。`Preedit` と `ClearPreedit` は preedit を変え、[描き直す](#preedit-r43)。`DiscardMarkedText` は `NSTextInputContext.discardMarkedText()` を呼ぶ。
 - AppKit の呼び出しの中から callback が届くので、GUI の状態を借りたまま `interpretKeyEvents:` と `discardMarkedText()` を呼ばない。
-- Cmd 付きのキーは `performKeyEquivalent:` で受け取り、`keyDown:` と同じ手順で送る。キーを送ったら YES を返す。
+- Ctrl か Cmd を含むキーは `performKeyEquivalent:` で受け取り、`keyDown:` と同じ手順で扱い、YES を返す。ほかのキーでは NO を返す。
+- AppKit は、key window の Ctrl か Cmd を含むキーを、`keyDown:` より先に `performKeyEquivalent:` に渡す。NO を返すと、Ctrl+Tab と Ctrl+Shift+Tab はキービューの移動に使われ、Ctrl+Esc は `cancel:` になり、どれも `keyDown:` に届かない ([D17](decisions.md#d17-ctrl-と-cmd-のキーは-performkeyequivalent-で受ける))。
+- 送るキーがなくても YES を返す。NO を返すと、同じキーが `keyDown:` にも届き、IME を 2 回通る。
 - `doCommandBySelector:` は AppKit の既定の動作を呼ばない。既定の動作は、知らない selector でビープを鳴らす。
 - `keyUp:` と `flagsChanged:` では何もしない。
 
@@ -258,12 +260,14 @@ enum Disposition {
 | `hasMarkedText` | preedit があれば true。 |
 | `markedRange` | preedit があれば `(0, preedit の UTF-16 長)`、なければ `NSNotFound`。 |
 | `selectedRange` | `NSNotFound`。 |
-| `firstRectForCharacterRange` | 範囲を無視し、カーソルのセルの矩形をスクリーン座標で返す。高さは 1 行分にする。 |
+| `firstRectForCharacterRange` | 範囲を無視し、preedit の開始位置のセルの矩形をスクリーン座標で返す。幅と高さは 1 セル分にする。 |
 | `attributedSubstringForProposedRange` | nil。 |
 | `characterIndexForPoint` | `NSNotFound`。 |
 | `validAttributesForMarkedText` | 空の配列。 |
 
 macSKK は候補ウィンドウの位置を `attributes(forCharacterIndex: 0, lineHeightRectangle:)` で問い合わせる。範囲を無視して preedit の開始位置を返せば、候補は preedit の下に出る。
+
+preedit の開始位置は、最後に描いたフレームのカーソルのセルである ([preedit](#preedit-r43))。まだフレームを描いていなければ、`Ui::cursor` のセルを使う。
 
 ### 生のキーの記法 (R3.3)
 
@@ -380,10 +384,17 @@ GUI は、大きさを伝える要求として最後に送った `UiAttach` か 
 
 - preedit は、最後に描いたフレームのカーソルのセルから、右へ 1 文字ずつ並べる。
 - 各文字の幅は、`unicode-width` crate の `UnicodeWidthChar::width` で決める。2 なら 2 セル、1 なら 1 セルを使う。0 の文字は、直前の文字と同じセルに入れる。nvim は preedit を知らないので、grid の全角の規則は使えない。
-- 文字の形は、grid と同じ atlas から取る。
+- 先頭の文字の幅が 0 なら、その文字は 1 セルを使う。
+- 文字の形は、grid と同じ atlas から、bold と italic なしで取る。1 つのセルに入れた文字の並びを、1 つのセルの文字として扱う。
 - preedit のセルは既定の背景色で塗り、文字を既定の前景色で描き、既定の前景色で下線を引く。
 - grid の右端を超える文字は描かない。
 - preedit がある間、カーソルは preedit の中の `cursor_utf16` の位置に、今のカーソルの形で描く。カーソルの色は、preedit の前景色と背景色を入れ替えたものである。
+- カーソルは、`cursor_utf16` の位置から始まるセルに置く。位置は UTF-16 単位で数える。その位置がセルの文字の途中なら、次のセルに置く。preedit の末尾なら、preedit の右隣のセルに置く。
+- カーソルのセルの preedit の文字が 2 セルなら、`Block` と `Horizontal` は 2 セル分の幅にする。
+- `Block` では、カーソルのセルの preedit の文字を、カーソルの前景色で描き直す。
+- preedit の右隣のカーソルは 1 セル分の幅にする。その下の grid の文字は描き直さないので、`Block` はその文字を隠す。
+- 最後に描いたフレームのカーソルが grid の外なら、preedit は描かない。preedit のカーソルは、grid の右端を超えるときと、`Ui::busy` が true のときは描かない。
+- 「今のカーソルの形」と `Ui::busy` は、最後に描いたフレームの値である。
 - preedit が変わったら、`flush` を待たずに、最後に作ったインスタンスの列に preedit を足して描き直す。
 
 ### atlas

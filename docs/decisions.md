@@ -260,6 +260,24 @@ shader のキャッシュがない場合も測った。shader のソースの末
 - ビルドし直した後の最初の起動でも、GPU の準備に 107 ms かかった (1 回)。Metal のキャッシュは実行ファイルごとにできると見ている。これは確かめていない。
 - shader をビルド時に metallib にすれば、このコンパイルはなくなるはずである。このマシンには Xcode の `metal` がある。まだ試していない。
 
+## D17 Ctrl と Cmd のキーは performKeyEquivalent で受ける
+
+AppKit がキーをどのメソッドに渡すかを調べた。NSView のサブクラスを first responder にした小さなアプリを作り、`NSEvent.keyEvent(with:…)` で作ったキーを `NSApp.sendEvent` に渡した。ビューの `performKeyEquivalent:` は NO を返した。macOS 27.0.1 で、各キーを 1 回ずつ試した。
+
+| キー | ウィンドウが key のとき | key でないとき |
+|---|---|---|
+| `j`、`Tab` | `keyDown:` | `keyDown:` |
+| Ctrl+a、Ctrl+Space、Cmd+s | `performKeyEquivalent:`、`keyDown:` | `keyDown:` |
+| Ctrl+Tab、Ctrl+Shift+Tab | `performKeyEquivalent:` だけ | `keyDown:` |
+| Ctrl+Esc | `performKeyEquivalent:`、修飾なしの Esc の `performKeyEquivalent:`、`doCommandBySelector:` の `cancel:` | `keyDown:` |
+
+- key window では、Ctrl+Tab と Ctrl+Shift+Tab は `keyDown:` に届かなかった。AppKit はその前に、非公開のメソッド `_wantsKeyDownForEvent:` をビューに問い合わせた。YES を返すと `keyDown:` に届いた。
+- winit は `_wantsKeyDownForEvent:` で YES を返し、Ctrl-Tab と Ctrl-Esc を受けている。winit-appkit 0.31.0-beta.4 の `view.rs` で確認した。
+- GUI は非公開のメソッドに頼らない。key window では、Ctrl か Cmd を含むキーはどれも、`keyDown:` より先に `performKeyEquivalent:` に届いた。そこで GUI は、そのキーを `performKeyEquivalent:` で受けて YES を返す。
+- key でないウィンドウのキーは、どれも `performKeyEquivalent:` を通らずに `keyDown:` に届いた。
+
+ウィンドウを key にするには、試験のアプリを前面に出す必要があった。前面に出ている約 1 秒の間に、別のアプリに向けた実際のキー入力が 2 回とも試験のアプリに届いた。そのため、`crates/app` の AppKit のテストはアプリを前面に出さない ([testing.md](testing.md#cratesapp-の-appkit-テスト))。
+
 ## 出典
 
 - [winit PR #4374](https://github.com/rust-windowing/winit/pull/4374)
@@ -269,4 +287,5 @@ shader のキャッシュがない場合も測った。shader のソースの末
 - [macSKK issue #415](https://github.com/mtgto/macSKK/issues/415)
 - [macSKK issue #442](https://github.com/mtgto/macSKK/issues/442)
 - [WezTerm window/src/os/macos/window.rs](https://github.com/wezterm/wezterm/blob/main/window/src/os/macos/window.rs)
+- [winit winit-appkit/src/view.rs](https://github.com/rust-windowing/winit/blob/master/winit-appkit/src/view.rs)
 - [Neovim src/nvim/msgpack_rpc/channel.c](https://github.com/neovim/neovim/blob/master/src/nvim/msgpack_rpc/channel.c)
