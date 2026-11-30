@@ -66,7 +66,7 @@ impl App {
         if self.window.title().to_string() != title {
             self.window.setTitle(&NSString::from_str(title));
         }
-        let frame = self.session.ui.size() == self.size;
+        let frame = self.session.ui.size() == self.size || !self.session.resizing();
         // Step 4 draws each frame here (R4.7).
         let first = frame && !self.shown;
         self.shown |= frame;
@@ -78,8 +78,7 @@ impl App {
         let size = grid_size(content_size(&self.window), self.font.cell);
         if size != self.size {
             self.size = size;
-            let (cols, rows) = size;
-            self.session.nvim.send(&Request::TryResize { cols, rows });
+            self.session.resize(size);
         }
     }
 }

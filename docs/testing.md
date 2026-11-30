@@ -299,7 +299,8 @@ cargo test -p neovim-gui
 	1. 最初の `flush` で、大きさが 40x8 になり、行 1 が `~` で始まる。
 	2. `ihello<Esc>` を送ると、行 0 が `hello` で始まり、モードが `normal` になる。
 	3. `:` を送ると、`Ui::cmdtype` が `:` になる。フックが正しいチャンネル番号で入ったことが、これで分かる。その後に `<Esc>` を送る。
-	4. `qa!` を送ると、reader が `Output::Exited` を届ける。
+	4. `TryResize` で 1x1 を送ると、返事の後に `flush` が届き、その `flush` で大きさが 12x3 になる ([D15](decisions.md#d15-nvim-が決めた大きさでも描く))。
+	5. `qa!` を送ると、reader が `Output::Exited` を届ける。
 - テストが失敗しても nvim は残らない。`Nvim` は drop されるときに、動いている nvim を kill する。
 - 同じコマンドで、`guifont` の照合、引数の引用、`--instance` の解釈の単体テストも動く。
 

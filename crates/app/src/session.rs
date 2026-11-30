@@ -9,19 +9,32 @@ pub struct Session {
     pub ui: Ui,
     /// The msgid of `GetApiInfo` until its response arrives.
     api_info: Option<u32>,
+    /// The msgid of the last `UiAttach` or `TryResize` until its response arrives (spec.md
+    /// 「描く flush」).
+    resize: Option<u32>,
 }
 
 impl Session {
     /// Sends `UiAttach` and `GetApiInfo` (spec.md 「起動の順序」 step 2).
     pub fn start(mut nvim: Nvim, (cols, rows): (u16, u16)) -> Session {
-        nvim.send(&Request::UiAttach { cols, rows });
+        let resize = Some(nvim.send(&Request::UiAttach { cols, rows }));
         let api_info = Some(nvim.send(&Request::GetApiInfo));
         Session {
             nvim,
             decoder: Decoder::new(),
             ui: Ui::new(),
             api_info,
+            resize,
         }
+    }
+
+    pub fn resize(&mut self, (cols, rows): (u16, u16)) {
+        self.resize = Some(self.nvim.send(&Request::TryResize { cols, rows }));
+    }
+
+    /// True until nvim answers the last `UiAttach` or `TryResize`.
+    pub fn resizing(&self) -> bool {
+        self.resize.is_some()
     }
 
     pub fn push(&mut self, bytes: &[u8]) {
@@ -41,6 +54,7 @@ impl Session {
                         self.nvim.send(&Request::InstallCmdtypeHook { channel });
                     }
                 }
+                Message::Response { id, .. } if Some(id) == self.resize => self.resize = None,
                 msg => {
                     let flushed = self.ui.handle(&msg);
                     // Step 4 passes ui.mode() and ui.cmdtype() to Input here and runs its
@@ -133,6 +147,15 @@ mod tests {
         h.send(Request::Input(":".to_owned()));
         h.flush_until("cmdtype :", |ui| ui.cmdtype() == ":");
         h.send(Request::Input("<Esc>".to_owned()));
+
+        // D15: nvim clamps 1x1 to 12x3, and a flush after its answer shows that size.
+        h.session.resize((1, 1));
+        assert!(h.session.resizing());
+        let deadline = Instant::now() + WAIT;
+        while h.session.resizing() {
+            h.next_flush("a flush after the TryResize response", deadline);
+        }
+        assert_eq!(h.session.ui.size(), (12, 3));
 
         h.send(Request::Command("qa!".to_owned()));
         let deadline = Instant::now() + WAIT;
