@@ -1,0 +1,361 @@
+# 仕様
+
+この文書は GUI の構成、データの形、規則を定める。各節の見出しの横にある ID は [requirements.md](requirements.md) の要件を指す。
+
+## 全体構成
+
+GUI は 2 つの crate からなる。
+
+- `crates/core` は AppKit と Metal に依存しない純粋なロジックを持つ。redraw の適用、キーの変換、IME の扱い、`guifont` の解釈、レイアウトの計算がここにある。ゴールデンテストはこの crate の公開 API だけを使う。
+- `crates/app` は AppKit、Metal、CoreText、プロセス起動を持つ。core の結果を画面とキーボードにつなぐ。まだない。
+
+### スレッド (R2.5, R2.6)
+
+| スレッド | 仕事 | 書き換える状態 |
+|---|---|---|
+| main | AppKit のイベント、`Ui` と `Input` の更新、描画 | `Ui`, `Input`, 描画の資源 |
+| reader | nvim の stdout を読み、バイト列を main に渡す | なし |
+| writer | main から受け取った msgpack を nvim の stdin に書く | なし |
+
+reader は読んだバイト列を加工せずに main へ渡す。main はそれを `Ui::feed` に渡す。状態を書き換えるのは main だけなので、ロックは使わない。
+
+### 起動の順序 (R1.1, R1.2, R4.7)
+
+1. `$SHELL -lc 'exec nvim --embed …'` で nvim を起動する。`…` には GUI 用でない起動引数を入れる。
+2. `nvim_ui_attach(cols, rows, {ext_linegrid = true, rgb = true})` を送る。`cols` と `rows` は既定のフォントと保存されたウィンドウの大きさから計算する。続けて `nvim_get_api_info` で自分のチャンネル番号を得て、[cmdline の種類のフック](#cmdline-の種類) を `nvim_exec_lua` で入れる。
+3. nvim の起動を待つ間に、NSWindow、CAMetalLayer、Metal の device、pipeline を作る。
+4. 起動中に `guifont` か `linespace` の `option_set` が届いたら、フォントを読み直し、grid の大きさを計算し直す。大きさが変われば `nvim_ui_try_resize` を送る。
+5. grid の大きさがウィンドウから計算した大きさと一致した最初の `flush` で、最初のフレームを表示する。
+
+## nvim との接続
+
+### 対応する redraw イベント (R2.4)
+
+nvim は `[2, "redraw", [[name, args…], …]]` の形で通知を送る。1 つの name に複数の args が続くことがある。GUI は次のイベントを扱う。
+
+| イベント | GUI の動作 |
+|---|---|
+| `grid_resize grid width height` | grid の大きさを変える。範囲内のセルは残し、新しいセルは空白にする。 |
+| `grid_clear grid` | すべてのセルを空白と hl 0 にする。 |
+| `grid_line grid row col_start cells wrap` | `cells` の各要素 `[text, hl_id?, repeat?]` を `col_start` から順に書く。`hl_id` がなければ、同じイベント内の直前のセルの値を使う。`repeat` がなければ 1。`wrap` は無視する。 |
+| `grid_scroll grid top bot left right rows cols` | 範囲 `[top, bot) × [left, right)` の中身を `rows` 行だけ動かす。`rows > 0` なら上へ、`rows < 0` なら下へ動かす。空いたセルは変えない。nvim が後で `grid_line` を送る。 |
+| `grid_cursor_goto grid row col` | カーソルを動かす。 |
+| `default_colors_set rgb_fg rgb_bg rgb_sp cterm_fg cterm_bg` | 既定の色を変える。 |
+| `hl_attr_define id rgb_attr cterm_attr info` | `rgb_attr` を hl の表に入れる。`cterm_attr` と `info` は無視する。 |
+| `mode_info_set enabled mode_info` | カーソルの形の表を入れ替える。 |
+| `mode_change mode mode_idx` | 現在のモードを変え、`Input::set_mode` を呼ぶ。 |
+| `option_set name value` | `guifont`、`linespace`、`ambiwidth`、`emoji` を覚える。ほかは無視する。 |
+| `set_title title` | ウィンドウのタイトルを変える。 |
+| `busy_start`, `busy_stop` | カーソルを隠す、表示する。 |
+| `flush` | 描画する。 |
+
+grid の番号は `ext_multigrid` を使わないので常に 1 である。ほかのイベントは無視する。
+
+redraw のほかに、GUI はフックが送る通知 `[2, "neovim_gui_cmdtype", [cmdtype]]` を扱う。`cmdtype` を覚え、`Input::set_cmdtype` を呼ぶ。ほかの通知と要求への返事は無視する。
+
+### UI の状態
+
+```rust
+struct Ui {
+	grid: Grid,
+	hl: Vec<HlAttr>,
+	default_colors: Colors,
+	cursor: (u16, u16),
+	busy: bool,
+	mode: String,
+	cmdtype: String,
+	mode_info: Vec<ModeInfo>,
+	guifont: String,
+	linespace: i64,
+	title: String,
+}
+
+struct Grid {
+	cols: u16,
+	rows: u16,
+	cells: Vec<Cell>,
+}
+
+struct Cell {
+	text: CellText,
+	hl: u32,
+}
+```
+
+- `cells` は行優先で並べる。
+- 全角文字の右半分のセルは、`text` が空文字列になる。nvim の `grid_line` も `screenstring()` も、右半分を空文字列で表す。
+- `CellText` は 1 つの書記素を持つ。多くは 1 文字なので、ヒープを使わずに持てる形を選ぶ。
+- `hl` は `hl_attr_define` の id で、`hl` の表を直接引く。
+
+## キー入力
+
+### ルート表 (R3.1, R3.2, R3.10)
+
+キーごとに、nvim の最新のモード名、cmdline の種類、修飾キーで経路を決める。GUI は入力ソースを切り替えない。経路だけを決める。
+
+| モード名 | cmdline の種類 | 修飾キーが Shift と Ctrl だけ | Option か Cmd を含む |
+|---|---|---|---|
+| `insert`, `showmatch` | 問わない | IME | 生 |
+| `cmdline_normal`, `cmdline_insert`, `cmdline_replace` | `:`, `=`, `>` | 生 | 生 |
+| `cmdline_normal`, `cmdline_insert`, `cmdline_replace` | 上記以外。空文字列も含む | IME | 生 |
+| `terminal` | 問わない | IME | 生 |
+| 上記以外 | 問わない | 生 | 生 |
+
+- 上記以外には `normal`、`visual`、`operator`、`replace`、`more` のほか、未知のモード名も含まれる。`r` の後の 1 文字は `replace` になるので、生のキーとして送る。
+- insert で `<C-o>` を押すと、モードは `normal` になり、1 つのコマンドの後で `insert` に戻る。その間のキーは生で送る。IME の状態は変わらない。
+- `:` のコマンドラインは生のキーで打つので、IME がかなモードのままでも `:w` が打てる。`/`、`?`、`input()` は IME を通すので、日本語を入力できる。
+
+### cmdline の種類
+
+`mode_change` は `:` でも `/` でも `cmdline_normal` になるので、モード名だけでは cmdline の種類が分からない。GUI は attach の後に、`crates/core/src/cmdtype_hook.lua` を `nvim_exec_lua` で nvim に入れる。引数は GUI のチャンネル番号である。
+
+```lua
+local chan = ...
+local group = vim.api.nvim_create_augroup("neovim_gui", {})
+local stack = {}
+vim.api.nvim_create_autocmd("CmdlineEnter", {
+	group = group,
+	callback = function()
+		stack[#stack + 1] = vim.v.event.cmdtype
+		vim.rpcnotify(chan, "neovim_gui_cmdtype", stack[#stack])
+	end,
+})
+vim.api.nvim_create_autocmd("CmdlineLeave", {
+	group = group,
+	callback = function()
+		stack[#stack] = nil
+		vim.rpcnotify(chan, "neovim_gui_cmdtype", stack[#stack] or "")
+	end,
+})
+```
+
+- 通知は、同じ操作の `mode_change` より前に届く。`:`、`/`、`?`、`<C-o>:`、`input()` で確認した。
+- `<C-r>=` のように cmdline の中で別の cmdline に入ると、通知は内側の種類を送り、出ると外側の種類に戻す。
+- フックが入る前に cmdline に入った場合、種類は空文字列なので、IME を通す。
+
+| 種類 | 意味 | 経路 |
+|---|---|---|
+| `:` | Ex コマンド | 生 |
+| `=` | 式レジスタ | 生 |
+| `>` | デバッグモード | 生 |
+| `/`, `?` | 検索 | IME |
+| `@` | `input()` | IME |
+| `-` | `:insert` と `:append` | IME |
+
+### IME を通すときの扱い (R3.4–R3.8)
+
+IME を通すキーでは、`interpretKeyEvents` を呼ぶ前に `Disposition` を `Untouched` にする。callback が `Disposition` を書き換え、呼び出しが戻った後の値で残りの動作を決める。
+
+```rust
+enum Disposition {
+	Untouched,
+	Acted,
+	Continue,
+}
+```
+
+| callback | `Disposition` | 効果 |
+|---|---|---|
+| `insertText(s)` | `Acted` | preedit があれば消す。`s` から制御文字を除いた結果が空でなければ、`<` を `<lt>` にして送る。 |
+| `setMarkedText(s, selected)` | `Acted` | `s` から制御文字を除く。空なら、preedit があれば消す。空でなければ preedit を `s` にし、カーソル位置を `selected.location` にする。位置は UTF-16 単位で、`s` の長さを超えないように切り詰める。 |
+| `unmarkText` | `Acted` | preedit があれば消す。 |
+| `doCommandBySelector(sel)` | `Continue` | なし。 |
+
+`interpretKeyEvents` が戻った後の動作は次のとおり。
+
+| 最後の `Disposition` | 動作 |
+|---|---|
+| `Untouched` | 何もしない。IME がキーを消費した。 |
+| `Acted` | 何もしない。callback で処理済み。 |
+| `Continue` | 元のキーを生のキーとして変換して送る。 |
+
+`insertText` の後に `doCommandBySelector` が呼ばれたら、確定した文字列と元のキーの両方を送る。どちらを送るかは IME が決める。
+
+`mode_change` か cmdline の種類の変化で経路が IME から生に変わったとき、preedit が残っていれば、`NSTextInputContext.discardMarkedText()` を呼び、preedit を消す。
+
+### NSTextInputClient (R3.9)
+
+| メソッド | 返す値 |
+|---|---|
+| `hasMarkedText` | preedit があれば true。 |
+| `markedRange` | preedit があれば `(0, preedit の UTF-16 長)`、なければ `NSNotFound`。 |
+| `selectedRange` | `NSNotFound`。 |
+| `firstRectForCharacterRange` | 範囲を無視し、カーソルのセルの矩形をスクリーン座標で返す。高さは 1 行分にする。 |
+| `attributedSubstringForProposedRange` | nil。 |
+| `characterIndexForPoint` | `NSNotFound`。 |
+| `validAttributesForMarkedText` | 空の配列。 |
+
+macSKK は候補ウィンドウの位置を `attributes(forCharacterIndex: 0, lineHeightRectangle:)` で問い合わせる。範囲を無視して preedit の開始位置を返せば、候補は preedit の下に出る。
+
+### 生のキーの記法 (R3.3)
+
+生のキーは nvim のキー記法にする。結果は、nvim が `getcharstr(-1, {simplify = false})` で受け取り `keytrans()` したときに同じ文字列に戻る形にする。
+
+| 入力 | 送る文字列 |
+|---|---|
+| 修飾なし、または Shift だけの印字可能な文字 | `characters` の文字。`<` は `<lt>` にする。 |
+| Ctrl と英字 | 英字を大文字にする。Shift があれば `S-` を付ける。例は `<C-A>` と `<C-S-A>`。 |
+| Ctrl と英字以外 | `charactersIgnoringModifiers` の文字。Shift はその文字に含まれるので `S-` は付けない。例は `<C-;>` と `<C-:>`。 |
+| Option と文字 | `charactersIgnoringModifiers` の文字。例は `<M-x>` と `<M-X>`。 |
+| Cmd と文字 | `charactersIgnoringModifiers` の文字。例は `<D-s>` と `<D-S>`。 |
+| 特殊キー | keycode で決めた名前。Shift があれば `S-` を付ける。例は `<Esc>`、`<S-Tab>`、`<C-CR>`、`<S-F12>`。 |
+| 修飾キーだけ、または変換できない文字 | 何も送らない。 |
+
+- 修飾の順序は `M-`、`C-`、`S-`、`D-` にする。例は `<M-C-S-D-A>`。
+- 修飾付きの `<` は `lt` と書く。例は `<C-lt>`。
+- 修飾付きの `\` と `|` は `Bslash` と `Bar` と書く。例は `<C-Bslash>` と `<M-Bar>`。nvim がこの形で受け取るからである。修飾なしの `\` と `|` はそのまま送る。
+- `C-i`、`C-m`、`C-[`、`C-j` は `<C-I>`、`<C-M>`、`<C-[>`、`<C-J>` と送る。nvim はこれらを `<Tab>`、`<CR>`、`<Esc>`、`<NL>` と区別して受け取る。
+- テンキーの Enter は `<CR>` と送る。nvim は `<kEnter>` を `<CR>` として受け取る。
+
+特殊キーの keycode は次のとおり。
+
+| keycode | 名前 | keycode | 名前 |
+|---|---|---|---|
+| `0x24` | `CR` | `0x7B` | `Left` |
+| `0x4C` | `CR` | `0x7C` | `Right` |
+| `0x30` | `Tab` | `0x7D` | `Down` |
+| `0x31` | `Space` | `0x7E` | `Up` |
+| `0x33` | `BS` | `0x73` | `Home` |
+| `0x35` | `Esc` | `0x77` | `End` |
+| `0x75` | `Del` | `0x74` | `PageUp` |
+| `0x72` | `Help` | `0x79` | `PageDown` |
+
+F1 から F12 の keycode は `0x7A`、`0x78`、`0x63`、`0x76`、`0x60`、`0x61`、`0x62`、`0x64`、`0x65`、`0x6D`、`0x67`、`0x6F` である。
+
+### IME が確定した文字列の記法 (R3.5)
+
+`insertText` の文字列は、`<` だけを `<lt>` にして送る。ほかの文字はそのまま送る。
+
+## 描画 (R4)
+
+- CAMetalLayer にインスタンス描画で描く。1 フレームに、セルの背景の矩形と文字の形の 2 種類を出す。
+- 文字の形は CoreText でラスタライズし、atlas に入れる。atlas のキーは「セルの文字、bold、italic」である。合字は使わず、shaping もしない。
+- 全角文字は、`grid_line` で右側のセルが空文字列になっている場合に、2 セル分の幅で描く。
+- 最初は、`flush` のたびに全セル分のインスタンスバッファを作り直す。差分だけを描く仕組みは、遅いと測れてから入れる。
+- preedit は描画の最後にカーソル位置へ重ねて描き、下線を付ける。
+
+## 見た目
+
+### guifont の書式 (R5.1)
+
+`guifont` はフォントの一覧である。GUI は先頭から順に読み込みを試し、最初に読み込めたフォントを使う。
+
+- 要素はカンマで区切る。`\,` はカンマそのものを表す。カンマの後の空白は無視する。
+- 各要素は `名前:オプション:オプション…` の形をとる。
+- `hN` は高さ、`wN` はセルの幅である。単位はどちらもポイントで、小数も使える。
+- ほかのオプションは無視する。エラーにはしない。
+- 空の要素と `*` は飛ばす。
+- 高さがなければ 12 ポイントを使う。幅がなければ、フォントの `0` の送り幅を使う。
+
+例を示す。
+
+| `guifont` | 解釈 |
+|---|---|
+| `PlemolJP Console NF Medium:h12` | 名前 `PlemolJP Console NF Medium`、高さ 12 |
+| `SF Mono,Menlo,Monaco,Courier New,monospace` | 5 つの名前。高さと幅はなし |
+| `Foo\,Bar:h11.5:w7` | 名前 `Foo,Bar`、高さ 11.5、幅 7 |
+
+### linespace (R5.2)
+
+`linespace` は行の高さに足すポイント数である。負の値も使える。
+
+### レイアウト (R6.1)
+
+セルの大きさとウィンドウの内側の大きさから grid の大きさを計算する。余白は付けない。
+
+```
+cell_height = ascent + descent + leading + linespace
+cols = max(1, floor(window_width / cell_width))
+rows = max(1, floor(window_height / cell_height))
+```
+
+## ウィンドウとアプリ (R5.5, R6)
+
+- bundle ID は `local.neovim-gui` とする。Karabiner-Elements と macSKK はこの ID でアプリを見分ける。
+- タイトルバーは透明にし、内容をウィンドウ全体に広げる。信号機のボタンは表示しない。
+- ウィンドウのフレームは `setFrameAutosaveName` で保存する。保存名は起動引数 `--instance NAME` で変えられ、既定は `main` である。
+- メニューは作らない。Cmd 付きのキーは `performKeyEquivalent` で受け取り、生のキーとして送る。
+- 閉じるボタンでは `confirm qa` を実行する。
+- `ApplePressAndHoldEnabled = NO` をアプリの既定値として登録する。
+
+## core の公開 API
+
+ゴールデンテストはこの API だけを使う。実装はこの形を守る。
+
+```rust
+pub mod ui {
+	pub const CMDTYPE_HOOK_LUA: &str = include_str!("cmdtype_hook.lua");
+	pub struct Ui;
+	pub struct HlAttr {
+		pub foreground: Option<u32>,
+		pub background: Option<u32>,
+		pub special: Option<u32>,
+		pub bold: bool,
+		pub italic: bool,
+		pub underline: bool,
+		pub undercurl: bool,
+		pub strikethrough: bool,
+		pub reverse: bool,
+	}
+	impl Ui {
+		pub fn new() -> Ui;
+		pub fn feed(&mut self, bytes: &[u8]);
+		pub fn size(&self) -> (u16, u16);
+		pub fn cell(&self, row: u16, col: u16) -> &str;
+		pub fn hl(&self, row: u16, col: u16) -> &HlAttr;
+		pub fn default_colors(&self) -> (u32, u32, u32);
+		pub fn cursor(&self) -> (u16, u16);
+		pub fn mode(&self) -> &str;
+		pub fn cmdtype(&self) -> &str;
+		pub fn guifont(&self) -> &str;
+		pub fn linespace(&self) -> i64;
+		pub fn title(&self) -> &str;
+	}
+}
+
+pub mod keys {
+	pub struct Mods { pub shift: bool, pub ctrl: bool, pub alt: bool, pub cmd: bool }
+	pub struct KeyEvent { pub keycode: u16, pub chars: String, pub chars_ignoring_mods: String, pub mods: Mods }
+	pub fn encode(ev: &KeyEvent) -> Option<String>;
+	pub fn escape_text(s: &str) -> String;
+}
+
+pub mod input {
+	pub enum Route { Ime, Raw }
+	pub enum Effect {
+		Send(String),
+		Preedit { text: String, cursor_utf16: usize },
+		ClearPreedit,
+		DiscardMarkedText,
+	}
+	pub enum KeyDown { Done(Vec<Effect>), AskIme }
+	pub fn route(mode: &str, cmdtype: &str, mods: &Mods) -> Route;
+	pub struct Input;
+	impl Input {
+		pub fn new() -> Input;
+		pub fn set_mode(&mut self, mode: &str) -> Vec<Effect>;
+		pub fn set_cmdtype(&mut self, cmdtype: &str) -> Vec<Effect>;
+		pub fn key_down(&mut self, ev: &KeyEvent) -> KeyDown;
+		pub fn insert_text(&mut self, s: &str) -> Vec<Effect>;
+		pub fn set_marked_text(&mut self, s: &str, selected_location_utf16: usize) -> Vec<Effect>;
+		pub fn unmark_text(&mut self) -> Vec<Effect>;
+		pub fn do_command(&mut self, selector: &str);
+		pub fn finish_ime(&mut self, ev: &KeyEvent) -> Vec<Effect>;
+	}
+}
+
+pub mod font {
+	pub struct FontSpec { pub name: String, pub height: Option<f64>, pub width: Option<f64> }
+	pub fn parse_guifont(s: &str) -> Vec<FontSpec>;
+	pub fn grid_size(window: (f64, f64), cell: (f64, f64)) -> (u16, u16);
+}
+```
+
+- `Ui::size` は `(cols, rows)` を返す。
+- `Ui::cell` は、全角文字の右半分に空文字列を返す。
+- `Ui::hl` は、そのセルの `hl_attr_define` の内容を返す。色が指定されていなければ `None` になる。
+- `Ui::cursor` と `Ui::cell` の行と列は 0 から数える。
+- `Input::new` のモードは `normal`、cmdline の種類は空文字列である。
+- `Ui::cmdtype` は、最後に届いた `neovim_gui_cmdtype` の値を返す。まだ届いていなければ空文字列を返す。
+- `Input::key_down` は、経路が生なら `Done` に送る文字列を入れて返す。経路が IME なら `AskIme` を返す。呼び出し側は `interpretKeyEvents` を呼び、届いた callback を `insert_text` などに渡し、最後に `finish_ime` を呼ぶ。
+- `Effect` の並びは、起きた順にする。preedit を消してから文字列を送る場合は、`ClearPreedit` が `Send` より前に来る。`set_mode` と `set_cmdtype` で preedit を破棄する場合は、`DiscardMarkedText` が `ClearPreedit` より前に来る。経路が IME のまま変わる場合は、preedit を残す。

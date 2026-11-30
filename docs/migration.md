@@ -1,0 +1,33 @@
+# WezTerm からの移行
+
+この文書は、GUI を日常的に使い始めるときに、dot-files と Karabiner-Elements で変える設定の一覧である。GUI が動くまでは、どれも変えない。今の設定は WezTerm と WezNote で使っているからである。
+
+GUI の bundle ID は `local.neovim-gui` とする。
+
+## 残す設定
+
+| 設定 | 場所 | 残す理由 |
+|---|---|---|
+| `ctrl + ; to eisuu` | Karabiner、全アプリ | IME の切り替えキーとして使う。 |
+
+## GUI を使い始めるときに変える設定
+
+| 設定 | 場所 | 作業 | 理由 |
+|---|---|---|---|
+| `ModeChanged *:n` で macism を呼ぶ autocmd | `.config/nvim/lua/config/autocmds.lua` | 消す。WezTerm でも nvim を使い続けるなら、`vim.env.WEZTERM_PANE` があるときだけ作る。 | GUI では normal と `:` が生のキーになるので、ascii に戻す必要がない。残すと、normal を挟むたびにかなモードが消える。[decisions.md の D7](decisions.md#d7--は生のキー検索は-ime-を通し入力ソースは切り替えない) を参照。 |
+| `Add eisuu to escape`、`Add eisuu to c-[` | Karabiner、全アプリ | `<Esc>` の後もかなモードを残したいなら、GUI を除外する条件を足す。`<Esc>` で ascii に戻したいなら変えない。 | この規則は `<Esc>` の前に英数キーを送るので、GUI でもかなモードが消える。どちらが良いかは使って決める。 |
+| `c-h to delete_or_backspace` | Karabiner | 除外する bundle ID に `^local\.neovim-gui$` を足す。 | 足さないと、GUI では `C-h` が Backspace に変わり、nvim に `<C-H>` が届かない。 |
+| `control + i to tab`、`c-m to return_or_enter` | Karabiner、全アプリ | GUI で `<C-I>` と `<C-M>` を `<Tab>` と `<CR>` から区別したければ、GUI を除外する条件を足す。 | 今のままだと、GUI は `C-i` と `C-m` を受け取れない。区別しないなら変えなくてよい。 |
+| `ctrl + , to toggle weznote` | Karabiner | WezNote を GUI に置き換えるなら、bundle ID を `local.neovim-gui` に変える。 | WezNote の代わりに GUI を前面に出すため。 |
+| `require("config.wezterm")` | `.config/nvim/init.lua` | `vim.env.WEZTERM_PANE` があるときだけ読み込む。 | GUI の中で `<C-w>%` などを押すと `wezterm cli` が動き、起動中の別の WezTerm のペインを操作するおそれがある。`nvim_ui_send` は `stdout_tty` を持つ UI にしか届かないので、GUI には影響しない。 |
+
+## WezTerm を使わなくなったときに消す設定
+
+GUI に移った後も WezTerm を使う間は、次の設定を残す。これらは bundle ID で WezTerm に限定されているので、GUI には効かない。
+
+| 設定 | 場所 |
+|---|---|
+| `fast c-w c-{j,[} strips ctrl in terminal apps` | Karabiner |
+| `Add eisuu to c-\ in terminal apps` | Karabiner |
+| `.config/wezterm/` と `.config/nvim/lua/config/wezterm.lua` | dot-files |
+| WezNote.app | `/Applications` |

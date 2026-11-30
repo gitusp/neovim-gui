@@ -1,0 +1,89 @@
+# 要件
+
+この文書は GUI が満たす要件の一覧である。各要件には ID と確認方法を付ける。実装の形は [spec.md](spec.md) にある。
+
+確認方法の記号は次のとおり。
+
+- **G**: ゴールデンテストで自動確認する。[testing.md](testing.md) を参照。
+- **M**: 実機で手動確認する。[testing.md](testing.md#手動で確認すること) の一覧を使う。
+- **P**: 測定して予算と比べる。
+
+## R1 起動と終了
+
+| ID | 要件 | 確認 |
+|---|---|---|
+| R1.1 | GUI は起動直後に、login shell 経由で `nvim --embed` を起動する。Dock から起動しても、shell で設定した `PATH` が nvim に渡る。 | M |
+| R1.2 | GUI は nvim の起動を先に始め、window と GPU の準備をその間に行う。 | P |
+| R1.3 | GUI は、自分の起動引数のうち GUI 用でないものを、そのまま nvim に渡す。 | M |
+| R1.4 | nvim が終了したら、GUI も終了する。 | M |
+| R1.5 | GUI は bundle ID を持つ `.app` として起動する。macSKK はアプリ別の設定を bundle ID で見分ける。 | M |
+| R1.6 | GUI は起動時に、アプリの既定値として `ApplePressAndHoldEnabled = NO` を登録する。 | M |
+
+## R2 nvim との接続
+
+| ID | 要件 | 確認 |
+|---|---|---|
+| R2.1 | GUI は `nvim_ui_attach(cols, rows, {ext_linegrid = true, rgb = true})` で接続する。ほかの `ext_*` は使わない。 | G |
+| R2.2 | GUI は redraw イベントを届いた順に UI の状態へ適用し、画面は `flush` を受け取ったときだけ描く。 | G |
+| R2.3 | GUI は、nvim の stdout から読んだバイト列が msgpack の途中で切れていても、正しく復元する。 | G |
+| R2.4 | GUI は [spec.md の対応イベント](spec.md#対応する-redraw-イベント) をすべて扱い、それ以外のイベントは無視する。 | G |
+| R2.5 | UI の状態を書き換えるのは main スレッドだけにする。 | M |
+| R2.6 | GUI は nvim への書き込みで main スレッドを止めない。 | M |
+
+## R3 キー入力と IME
+
+| ID | 要件 | 確認 |
+|---|---|---|
+| R3.1 | GUI は、キーを IME に通すかどうかを、nvim の最新のモード、cmdline の種類、修飾キーだけで決める。表は [spec.md のルート表](spec.md#ルート表) にある。 | G |
+| R3.2 | IME に通さないキーは、IME の状態に関係なく、生のキーとして nvim に送る。 | G |
+| R3.3 | 生のキーは nvim のキー記法に変換する。変換結果は、nvim が受け取って `keytrans` したときに同じ文字列に戻る形にする。 | G |
+| R3.4 | IME に通したキーで、IME が callback を 1 つも呼ばなかった場合、GUI は何も送らない。macSKK の `l`、`q`、`C-j` によるモード切り替えがこれに当たる。 | G |
+| R3.5 | `insertText` で届いた文字列は、marked text の有無に関係なく nvim に送る。`<` は `<lt>` にする。 | G |
+| R3.6 | `setMarkedText` で届いた文字列は preedit として持ち、nvim には送らない。制御文字は取り除く。取り除いた結果が空なら preedit を消す。 | G |
+| R3.7 | `doCommandBySelector` が呼ばれたキーは、selector を使わず、元のキーを生のキーとして変換して送る。 | G |
+| R3.8 | 経路が IME から生に変わったとき、preedit が残っていれば、GUI は IME の marked text を破棄し、preedit を消す。 | G |
+| R3.9 | `firstRectForCharacterRange` は、渡された範囲を無視して、preedit の開始位置にあたるセルの矩形をスクリーン座標で返す。 | M |
+| R3.10 | Cmd 付きのキーも `<D-…>` として nvim に送る。 | G |
+| R3.11 | GUI は入力ソースを切り替えない。IME がかなモードのままでも、生の経路のキーは正しく届く。 | M |
+| R3.12 | macSKK で [testing.md の手動確認](testing.md#手動で確認すること) の操作がすべて期待どおりに動く。 | M |
+| R3.13 | GUI は attach の後に、cmdline の種類を知らせるフックを nvim に入れる。フックの内容は [spec.md の cmdline の種類](spec.md#cmdline-の種類) にある。 | G |
+
+## R4 描画
+
+| ID | 要件 | 確認 |
+|---|---|---|
+| R4.1 | GUI は Metal と CAMetalLayer で描く。文字の形は CoreText でラスタライズし、atlas に入れる。 | M |
+| R4.2 | 全角文字は、nvim が決めた 2 セル分の幅で描く。フォントの文字幅は使わない。 | G, M |
+| R4.3 | preedit はカーソル位置に重ねて描き、下線を付ける。grid の内容は変えない。 | M |
+| R4.4 | `hl_attr_define` の前景色、背景色、特殊色、bold、italic、underline、undercurl、strikethrough、reverse を描き分ける。 | G, M |
+| R4.5 | カーソルの形は `mode_info_set` と `mode_change` に従う。 | M |
+| R4.6 | grid で埋まらない端の部分とウィンドウの背景は、既定の背景色で塗る。 | M |
+| R4.7 | grid の大きさがウィンドウから計算した大きさと合わないフレームは表示しない。 | M |
+
+## R5 見た目
+
+| ID | 要件 | 確認 |
+|---|---|---|
+| R5.1 | フォントは nvim の `guifont` で決める。カンマ区切りの一覧、`hN`、`wN` を解釈する。 | G |
+| R5.2 | 行間は nvim の `linespace` で決める。単位はポイントにする。 | G |
+| R5.3 | `guifont` と `linespace` が変わったら、atlas を作り直し、`nvim_ui_try_resize` を送る。 | M |
+| R5.4 | フォントにない文字は CoreText に代わりのフォントを探させる。bold と italic の書体がなければ合成する。 | M |
+| R5.5 | タイトルバーは表示しない。ウィンドウの位置と大きさは、インスタンス名ごとに自動保存する。 | M |
+| R5.6 | 表示倍率の違うディスプレイに移ったら、atlas を作り直す。 | M |
+
+## R6 ウィンドウ
+
+| ID | 要件 | 確認 |
+|---|---|---|
+| R6.1 | ウィンドウの大きさが変わったら、`nvim_ui_try_resize` を送る。grid の大きさは [spec.md のレイアウト](spec.md#レイアウト) で計算する。 | G |
+| R6.2 | フォーカスが変わったら、`nvim_ui_set_focus` を送る。 | M |
+| R6.3 | `set_title` を受け取ったら、ウィンドウのタイトルを変える。 | G |
+| R6.4 | 閉じるボタンでは `confirm qa` を実行する。nvim が終了を拒んだら、ウィンドウは閉じない。 | M |
+
+## R7 速さの予算
+
+| ID | 要件 | 確認 |
+|---|---|---|
+| R7.1 | GPU の初期化は、nvim の最初の `flush` より前に終わる。予算は 30 ms。 | P |
+| R7.2 | 最初のフレームは、nvim の最初の `flush` から 10 ms 以内に表示する。リサイズの往復を含む。 | P |
+| R7.3 | キーを押してから画面が変わるまでの時間を測り、WezTerm と比べる。予算は測ってから決める。 | P |

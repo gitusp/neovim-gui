@@ -1,0 +1,142 @@
+# 判断と根拠
+
+この文書は、設計の主な判断とその根拠を記録する。測定は 2026-11-30 に、Apple M2 Pro、macOS 27.0.1、rustc 1.95.0 で行った。Neovim は、同じ日の 17:36 に Homebrew が 0.12.5 から 0.12.6 に更新した。D2、D3 の最初の測定、D9 は 0.12.5 で、D3 の再測定、D6、D7、D8 は 0.12.6 で測った。D3 は両方の版で同じ結果だった。ゴールデンテストは 0.12.6 で記録した。
+
+## D1 winit を使わず、AppKit を直接使う
+
+winit は macSKK が直接確定した文字を落とす。
+
+- winit 0.30.13 と 0.31.0-beta.4 の `insertText:replacementRange:` は、直前に `setMarkedText` が呼ばれていた場合だけ、IME の確定として扱う。それ以外は通常のキー入力として送る。ソースで確認した。
+- macSKK は、確定した文字を `setMarkedText` を経由せずに `insertText` で送る。`InputController.swift` の `case .fixedText` で確認した。IntelliJ にだけ回避策がある。
+- そのため winit を使うと、かなモードで打った「あ」や「、」が `a` や `,` として届くはずだ。実機の IME では試していない。
+- WezTerm は winit を使わず、自前の window 層で `NSTextInputClient` を実装している。
+
+GUI は objc2 で AppKit を直接使い、`NSTextInputClient` を自分で実装する。
+
+## D2 Metal を直接使う
+
+GPU の初期化時間は、wgpu でも Metal 直でも同じだった。
+
+| 方式 | 測ったもの | 結果 (15 回) |
+|---|---|---|
+| wgpu 30.0.2 | adapter、device、pipeline の作成 | 7.8 から 10.7 ms |
+| Metal 直 | device と command queue の作成 | 10.2 から 11.8 ms |
+
+どちらも、大半は Metal の device の作成にかかる。shader のコンパイルは OS のキャッシュに当たっている可能性があり、初回のコンパイルは測っていない。
+
+速さでは差がないので、依存の少ない Metal 直を選ぶ。IME 層のためにどのみち macOS 専用になる。描画は 1 つのモジュールに閉じるので、後で wgpu に替えられる。
+
+## D3 nvim を先に起動し、GPU の準備を並行して行う
+
+`nvim --embed` に attach してから最初の `flush` までの時間を測った。
+
+| 条件 | 結果 |
+|---|---|
+| `--clean` | 中央値 13 ms (15 回) |
+| ユーザーの設定 | 中央値 59.5 ms、56.9 から 63.8 ms (15 回) |
+| ユーザーの設定で `init.lua` を開く | 最初の `flush` は 62.6 ms。その後 88、116、158 ms に `flush` が続き、最後の `flush` は 531 から 740 ms (10 回) |
+
+GPU の初期化は約 10 ms なので、nvim の起動と並行して行えば、最初の `flush` の前に終わる。
+
+## D4 拡張は ext_linegrid だけを使う
+
+ユーザーの設定は ui2 を有効にしている。ui2 はコマンドラインとメッセージを grid の中に描く。`:abc` と打つと、カーソルは grid 1 の最終行に移り、列は 1 から 4 に進んだ。preedit と候補ウィンドウは、追加の拡張なしで cmdline の位置に出る。
+
+## D5 モードで IME を通すかどうかを決める
+
+IME がキーを見るのは、アプリが `interpretKeyEvents` を呼んだときだけである。WezTerm でも、`macos_forward_to_ime_modifier_mask` に含まれない修飾付きのキーは IME を通らない。macSKK の利用者が mask に `CTRL` を足すのは、そのためである。
+
+GUI は `interpretKeyEvents` を、IME を通すモードでだけ呼ぶ。normal モードの `j` は、macSKK の状態に関係なく `j` として届く。
+
+## D6 モードの遅れを待ち合わせで隠さない
+
+GUI がモードを知るのは、nvim がキーを処理した後である。12 回測った結果は次のとおり。
+
+| 操作 | `mode_change` が届くまで |
+|---|---|
+| `i` を送る (定常) | 中央値 1.57 ms |
+| `<Esc>` を送る (定常) | 中央値 2.10 ms |
+| 起動後に初めて `i` を送る | 10.37 ms |
+
+待ち合わせとして `nvim_get_mode` を試した。nvim は入力を処理している最中なら、返事を入力の処理が終わるまで遅らせる。`src/nvim/msgpack_rpc/channel.c` の 354 から 356 行目で確認した。
+
+| 条件 | 結果 |
+|---|---|
+| 入力を待っている nvim に `i` と `nvim_get_mode` を送る | 10 回中 10 回、`i` が返った |
+| `:sleep 200m` の実行中に `i` と `nvim_get_mode` を送る | 3 回中 3 回、古い `n` が返った |
+
+`:sleep` や同期の LSP 要求のように、nvim が入れ子で待っている間は、待ち合わせが働かない。保証にならないので、待ち合わせは作らない。
+
+経路を間違えても、macSKK が ascii モードなら届く文字は同じである。害が出るのは macSKK がかなモードのときで、モードを変えるキーの後、`mode_change` が届くまでの約 2 ms に打ったキーに限られる。`<Esc>` の直後のキーはかなの変換に入り、`i` の直後のキーは生で届く。今の WezTerm では、`<Esc>` の後に macism が切り替えを終えるまでの 20 ms 以上がこの時間にあたる。`macism` の起動だけで約 20 ms かかった (10 回)。
+
+## D7 `:` は生のキー、検索は IME を通し、入力ソースは切り替えない
+
+`/` と `?` ではかなを入力するが、`:` はほぼ ascii だけを打つ。そこで cmdline の種類で経路を分ける。`:` は生のキーで送るので、IME がかなモードのままでも `:w` が打てる。`/`、`?`、`input()` は IME を通す。GUI は入力ソースを切り替えないので、insert で `<C-o>` を使っても、`<Esc>` で normal に出ても、かなモードは残る。
+
+`mode_change` は `:` でも `/` でも `cmdline_normal` になる。種類を知るために、GUI は `CmdlineEnter` と `CmdlineLeave` のフックを nvim に入れ、`rpcnotify` で種類を受け取る。測った結果は次のとおり。
+
+| 操作 | GUI に届いた順 |
+|---|---|
+| `:` | 種類 `:`、`mode_change cmdline_normal` |
+| `/` | 種類 `/`、`mode_change cmdline_normal` |
+| `?` | 種類 `?`、`mode_change cmdline_normal` |
+| insert で `<C-o>:` | `mode_change normal`、種類 `:`、`mode_change cmdline_normal` |
+| `:call input('x')<CR>` | 種類 `:`、…、種類空、種類 `@`、`mode_change cmdline_normal` |
+| `:` の中で `<C-r>=`、`<Esc>` | 種類 `=`、種類 `:` |
+
+種類は、いつも同じ操作の `mode_change` より前に届いた。経路を決めるときには、種類が分かっている。
+
+GUI のチャンネル番号は、`nvim_exec_lua` の中の `nvim_get_chan_info(0)` では取れなかった。GUI は `nvim_get_api_info` で番号を得て、フックに渡す。
+
+insert で `<C-o>` を押すと、nvim の `ModeChanged` は `i:niI` と `niI:i` で、`*:n` には一致しなかった。UI には `mode_change normal` と `mode_change insert` が届く。
+
+以前は、cmdline 全体を IME に通し、macism の autocmd で ascii に戻す案だった。その案では、`:` を押してから macism が切り替えを終えるまでの 20 ms 以上の間に打った文字が、かなの変換に入るおそれがあった。今の案は入力ソースを切り替えないので、この遅れがない。
+
+## D8 見た目は init.lua の guifont と linespace で決める
+
+`guifont` と `linespace` は、変わると `option_set` で GUI に届く。nvim のドキュメントは、`guifont` の `hN` を高さ、`wN` を幅と定めている。
+
+起動中に設定した `guifont` は、最初の `flush` より前に届いた。届いた順は、既定の `guifont`、`grid_resize`、設定した `guifont` と `linespace`、`grid_resize`、`flush` だった。確認には `--cmd` を使った。init.lua も最初の `flush` より前に読まれる。
+
+PlemolJP の Medium は、ファミリー名 `PlemolJP Console NF Medium` として入っている。`mdls` で確認した。
+
+## D9 terminal は nvim の :terminal を使う
+
+`:terminal` で `seq 1 3000000` (30.7 MB) を流した。`seq` を単独で動かすと 0.45 秒かかる。
+
+| `scrollback` | 時間 |
+|---|---|
+| 1 | 4.1 秒 |
+| 10000 (既定) | 9.3 秒 (3 回) |
+| 100000 | 51.2 秒 |
+
+時間は scrollback の量で決まる。ビルドログのような普段の用途では困らないが、巨大な出力を流す用途には向かない。
+
+## D10 nvim は login shell 経由で起動する
+
+Dock から起動したアプリには、shell で設定した `PATH` が渡らない。`launchctl getenv PATH` は空だった。WezNote も `zsh -lc` で nvim を起動している。
+
+`zsh -lc true` は、初回が 320 ms、2 回目以降が約 50 ms だった (5 回)。起動が約 50 ms 遅れるが、まずはこの方法を使う。遅いと分かったら、環境変数をキャッシュする方法を検討する。
+
+## D11 macSKK を扱う terminal の失敗から規則を作る
+
+macSKK の issue に、terminal での失敗が記録されている。GUI はそれぞれに対応する規則を持つ。
+
+| 失敗 | 起きたアプリ | 対応する規則 |
+|---|---|---|
+| `l`、`q`、`C-j` でモードを切り替えると、その文字や改行が入る | Kitty、Alacritty、LINE。#119 | IME が callback を呼ばなければ何も送らない。R3.4 |
+| `C-j` で確定すると文字が消え、改行が入る | Ghostty 1.1.1 から 1.4.0 未満。#442 | Ctrl 付きのキーも先に IME に渡す。R3.1 |
+| marked text のない確定が落ちる | winit。D1 | `insertText` は常に送る。R3.5 |
+
+WezTerm は `ImeDisposition` という 3 つの状態で同じ規則を実装している。`window/src/os/macos/window.rs` の 2761 行目付近で確認した。同じ箇所には、IME が b、f、j、m、p、q、v、x のキーリピートを飲み込むという記述がある。これらはアクセント候補のない文字なので、原因は長押しのアクセント入力だと推測している。GUI は `ApplePressAndHoldEnabled = NO` を登録する。
+
+## 出典
+
+- [winit PR #4374](https://github.com/rust-windowing/winit/pull/4374)
+- [winit issue #3617](https://github.com/rust-windowing/winit/issues/3617)
+- [macSKK InputController.swift](https://github.com/mtgto/macSKK/blob/main/macSKK/InputController.swift)
+- [macSKK issue #119](https://github.com/mtgto/macSKK/issues/119)
+- [macSKK issue #415](https://github.com/mtgto/macSKK/issues/415)
+- [macSKK issue #442](https://github.com/mtgto/macSKK/issues/442)
+- [WezTerm window/src/os/macos/window.rs](https://github.com/wezterm/wezterm/blob/main/window/src/os/macos/window.rs)
+- [Neovim src/nvim/msgpack_rpc/channel.c](https://github.com/neovim/neovim/blob/master/src/nvim/msgpack_rpc/channel.c)

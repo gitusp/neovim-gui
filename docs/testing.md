@@ -1,0 +1,299 @@
+# テスト
+
+この文書は、ゴールデンテストの形式、期待値の決め方、実行方法、手動で確認する項目を定める。
+
+## 方針
+
+- ゴールデンテストは `crates/core` の公開 API だけを使う。API は [spec.md の core の公開 API](spec.md#core-の公開-api) にある。
+- 期待値は、テスト対象のコードから作らない。nvim 自身に聞くか、要件から手で書く。
+- 期待値を nvim に聞けるものは、生成ツールが nvim で確かめてから書き出す。
+- 各ケースには、確かめる要件の ID を付ける。
+
+## ファイルの配置
+
+```
+golden/
+	NVIM_VERSION
+	redraw/<scenario>/scenario.toml
+	redraw/<scenario>/NN.msgpack
+	redraw/<scenario>/NN.screen
+	keys.toml
+	input.toml
+	guifont.toml
+	layout.toml
+crates/core/tests/golden.rs
+tools/golden/golden.py
+```
+
+`scenario.toml`、`keys.toml`、`input.toml`、`guifont.toml`、`layout.toml` は手で書く。`NN.msgpack`、`NN.screen`、`NVIM_VERSION` は `tools/golden/golden.py` が生成する。
+
+## 実行する
+
+ゴールデンテストを実行するには、次のコマンドを使う。
+
+```sh
+cargo test -p neovim-gui-core --test golden
+```
+
+テストは種類ごとに、通ったケースの数と失敗したケースの差分を表示する。実装が終わるまで、失敗するケースが残る。
+
+生成した期待値を nvim で検証し直すには、次のコマンドを使う。
+
+```sh
+python3 tools/golden/golden.py check
+```
+
+`check` は次の 3 つを確かめ、どれかが失敗すると 0 以外で終わる。
+
+1. すべてのシナリオを一時ディレクトリに記録し直し、コミット済みのファイルとバイト単位で一致する。
+2. `keys.toml` の `expect` と `[[text]]`、`input.toml` の `send_key` が、nvim で確かめた結果と一致する。
+3. 記録に使った nvim のバージョンが `golden/NVIM_VERSION` と一致する。
+
+nvim を更新した後やシナリオを追加した後は、次のコマンドで記録し直す。
+
+```sh
+python3 tools/golden/golden.py record
+```
+
+`golden.py` は Python の標準ライブラリだけを使う。
+
+## redraw のゴールデン
+
+### scenario.toml
+
+1 つのシナリオは、nvim を起動して attach し、手順を順に実行する。
+
+```toml
+description = "日本語と絵文字の行"
+requirements = ["R2.4", "R4.2"]
+size = [40, 8]
+args = ["--cmd", "set guifont=PlemolJP\\ Console\\ NF\\ Medium:h12"]
+
+[[step]]
+input = "iaあb😀c<Esc>"
+
+[[step]]
+command = "hi Test guifg=#ff0000 gui=bold | call matchadd('Test', 'a')"
+
+[[step]]
+resize = [30, 6]
+
+[[probe]]
+step = 2
+row = 0
+col = 0
+foreground = 0xff0000
+bold = true
+```
+
+- nvim は `nvim --embed --clean -n -i NONE --cmd "set shell=/bin/sh shortmess+=I"` と `args` で起動する。
+- 手順 0 は GUI の起動と同じ要求を送る。`size` の大きさで `nvim_ui_attach` を送り、`nvim_get_api_info` でチャンネル番号を得て、`crates/core/src/cmdtype_hook.lua` を `nvim_exec_lua` で入れる。フックの Lua はこのファイルだけに置き、Rust と `golden.py` の両方がこのファイルを読む。
+- 手順の種類は `input` (`nvim_input`)、`command` (`nvim_command`)、`lua` (`nvim_exec_lua`)、`resize` (`nvim_ui_try_resize`) のどれか 1 つである。手順の番号は、起動が 0、最初の `[[step]]` が 1 である。
+- nvim は、作業ディレクトリを `/`、`LANG` と `LC_ALL` を `en_US.UTF-8`、XDG のディレクトリと `NVIM_LOG_FILE` を一時ディレクトリにして動かす。
+- 手順は、要求への返事が届き、その後 nvim が 200 ms 何も書かなくなったら終わる。手順 0 は、3 つの要求のそれぞれでこれを待つ。全シナリオを 5 回記録したとき、要求から最初の出力までは最大 30.3 ms、手順の中の出力の間隔は最大 18.6 ms だった。200 ms はその 6 倍以上である。
+- `probe` は、その手順の後の状態について、期待値を要件から手で書いたものである。書いた項目だけを比べる。
+	- `foreground`、`background`、`special` は色の整数か、色が指定されていないことを表す `"none"` を書く。`bold` などの属性は真偽値を書く。これらは `Ui::hl(row, col)` と比べるので、`row` と `col` が必要である。
+	- `default_colors = [fg, bg, sp]` は `Ui::default_colors` と比べる。
+	- `title` は `Ui::title` と比べる。
+	- `golden.py` は、記録したバイト列を再生した結果が probe と一致することも確かめる。
+- `terminal` のシナリオは `laststatus=0` にする。statusline にプロセスの番号が出て、記録のたびに変わるからである。
+
+### NN.msgpack と NN.screen
+
+`NN.msgpack` は、手順 NN を始めてから nvim が静かになるまでに、nvim が stdout に書いたバイト列そのものである。要求への返事も含む。テストは手順 0 から順にこのバイト列を `Ui::feed` に渡し、各手順の後に `NN.screen` と比べる。テストは同じバイト列を、1 バイトずつ、7 バイトずつ、全部まとめての 3 通りに分けて渡す。
+
+`NN.screen` の形式を示す。
+
+```
+size 40x8
+cursor 0 6
+mode normal
+cmdtype 
+guifont SF Mono,Menlo,Monaco,Courier New,monospace
+linespace 0
+--
+|aあb😀c                                 |
+|~                                       |
+```
+
+- `--` の後の各行は、grid の 1 行である。各セルの文字列を左から順につなげ、`|` で囲む。全角文字の右半分は空文字列なので、何も足されない。
+- `cursor` の行と列は 0 から数える。
+- すべての行は改行で終わる。値が空の項目は、名前の後の空白を残す。例は `cmdtype ` である。
+
+### 期待値の出どころ
+
+`golden.py` は、手順の後に nvim が静かになってから、nvim 自身に画面を問い合わせる。
+
+| 項目 | 出どころ |
+|---|---|
+| grid の各行 | `screenstring(row, col)` を全セルについて呼ぶ |
+| `size` | `&columns` と `&lines` |
+| `cursor` | `screenrow()` と `screencol()`。フローティングウィンドウの中では、その値に `win_screenpos(0)` の位置を足す。cmdline のモードでは `screenrow()` がウィンドウのカーソルを返すので、記録したバイト列を再生した値を使う |
+| `mode` | 記録したバイト列の最後の `mode_change`。`nvim_get_mode()` の 1 文字目と矛盾しないことを確かめる |
+| `cmdtype` | `getcmdtype()`。cmdline の外では空文字列になる |
+| `guifont`、`linespace` | `&guifont` と `&linespace` |
+
+`golden.py` は Python で書いた小さな再生器を持つ。記録したバイト列を再生した結果が、nvim に問い合わせた結果と一致しない場合、ファイルを書き出さずに失敗する。再生器はテスト対象のコードとは別に書く。
+
+### シナリオの一覧
+
+| シナリオ | 確かめること | 要件 |
+|---|---|---|
+| `basic` | 文字の入力と、空行の `~` | R2.2, R2.4 |
+| `scroll` | 100 行のバッファでの `G`、`gg`、`<C-d>`、`<C-u>`、`<C-e>`。`grid_scroll` を通す | R2.4 |
+| `wide` | 日本語と絵文字の行。全角の右半分のセル | R4.2 |
+| `resize` | `nvim_ui_try_resize` で大きさを 2 回変える | R2.4, R6.1 |
+| `cmdline` | `:`、`/`、`?`、`input()`、`:` の中の `<C-r>=` で、cmdline の種類が変わる。`/` で日本語を検索する。cmdline のカーソル | R2.4, R3.1, R3.13 |
+| `float` | 枠付きのフローティングウィンドウ。grid 1 に合成される | R2.4 |
+| `highlight` | 色と属性を `probe` で確かめる。既定の色も確かめる | R4.4 |
+| `guifont` | 起動中に設定した `guifont` と `linespace` | R5.1, R5.2 |
+| `terminal` | `:terminal cat` で terminal モードに入る | R2.4, R3.1 |
+| `title` | `set title titlestring=…` で `set_title` を通す | R6.3 |
+
+## 表で書くゴールデン
+
+### keys.toml
+
+生のキーの変換と、確定した文字列の記法を確かめる。
+
+```toml
+[[key]]
+name = "Ctrl と英字は大文字にする"
+req = ["R3.3"]
+keycode = 0x00
+chars = "\u0001"
+chars_ignoring_mods = "a"
+mods = ["ctrl"]
+expect = "<C-A>"
+
+[[key]]
+name = "Shift キーだけでは何も送らない"
+req = ["R3.3"]
+keycode = 0x38
+chars = ""
+chars_ignoring_mods = ""
+mods = ["shift"]
+expect_none = true
+
+[[text]]
+name = "確定した文字列の < だけを置き換える"
+req = ["R3.5"]
+input = "a<b|c"
+expect = "a<lt>b|c"
+```
+
+`golden.py check` は `expect` の値を nvim で確かめる。`nvim_input` で送り、`getcharstr(-1, {simplify = false})` で受け取り、`keytrans()` した結果が `expect` と一致し、先読みが残っていなければ正しい。`[[text]]` の `expect` は、insert モードで送った結果の行が `input` と一致すれば正しい。
+
+最低限、次のキーを含める。
+
+- 修飾なしの英字、数字、記号、`<`、空白。
+- Shift だけの英字と記号。
+- Ctrl と英字、Ctrl と Shift と英字、Ctrl と記号、Ctrl と Shift と記号。
+- `C-i`、`C-m`、`C-[`、`C-j`。
+- Option と英字。Option で `characters` が別の文字になる場合も含める。
+- Cmd と英字、Cmd と Shift と英字、Cmd と `=`、Cmd と `-`。
+- 4 つの修飾をすべて押した英字。
+- spec.md の表にあるすべての特殊キーと F1 から F12。修飾付きの特殊キーも含める。
+- 修飾付きの `<`。
+- 修飾キーだけのイベント。
+
+### input.toml
+
+キーの経路と IME の扱いを確かめる。
+
+```toml
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_normal"
+cmdtype = "/"
+mods = ["ctrl"]
+expect = "ime"
+
+[[case]]
+name = "かなモードの l は何も送らない"
+req = ["R3.4"]
+source = "macSKK #119"
+
+[[case.step]]
+mode = "insert"
+expect = []
+
+[[case.step]]
+key = { keycode = 0x25, chars = "l", chars_ignoring_mods = "l" }
+route = "ime"
+ime = []
+expect = []
+```
+
+- `[[route]]` は `route(mode, cmdtype, mods)` の結果を比べる。`cmdtype` を省くと空文字列になる。
+- `[[case]]` の手順は、`mode`、`cmdtype`、`key` のどれか 1 つを持つ。
+- `mode` の手順は `Input::set_mode` を、`cmdtype` の手順は `Input::set_cmdtype` を呼び、返った効果を `expect` と比べる。
+- `key` の手順は `Input::key_down` を呼ぶ。返り値が `route` と合っていることを確かめる。経路が IME なら、`ime` の callback を順に呼び、最後に `finish_ime` を呼ぶ。手順全体の効果を、順番も含めて `expect` と比べる。経路が生なら、`ime` は「IME に渡したら起きたはずのこと」の記録であり、呼ばれない。
+- `ime` の要素は `{ insert_text = "…" }`、`{ set_marked_text = "…", selected = N }`、`{ unmark_text = true }`、`{ do_command = "selector:" }` のどれかである。
+- `expect` の要素は `{ send_key = "…" }`、`{ send_text = "…" }`、`{ preedit = "…", cursor = N }`、`{ clear_preedit = true }`、`{ discard_marked_text = true }` のどれかである。`send_key` と `send_text` は、どちらも `Effect::Send` と比べる。`golden.py check` は `send_key` の値を keys.toml と同じ方法で確かめる。
+
+最低限、次の場面を含める。
+
+- ルート表のすべての行。修飾キーの組み合わせと、cmdline の種類の表のすべての種類も含める。
+- normal モードで、IME がかなモードでも `j` が生で届く。
+- `:` の cmdline で、IME がかなモードでも `w` が生で届く。
+- `/`、`?`、`@` の cmdline では IME を通す。
+- `:` の中で `<C-r>=` に入ると生のまま、`<Esc>` で `:` に戻っても生のままになる。
+- `/` の cmdline で preedit が残ったまま種類が空になり `normal` に戻ると、marked text を破棄し、preedit を消す。
+- insert で `<C-o>` を押すと、`normal` の間のキーは生で届き、`insert` に戻ると IME を通す。どちらの経路でも、入力ソースを切り替える効果は出ない。
+- かなモードで `a` を押すと、marked text なしで「あ」が確定する。
+- `k` で marked text が出て、`a` で「か」が確定し、preedit が消える。
+- かなモードの `l` と `q`、ascii モードの `C-j` は何も送らない。
+- ▽ の状態で `C-j` を押すと、確定した文字列だけが送られ、改行は送られない。
+- 確定の後に `doCommandBySelector` が呼ばれると、確定した文字列と元のキーの両方が送られる。
+- composition のない `<Esc>`、矢印、`C-c` は `doCommandBySelector` を経由して生のキーとして届く。
+- ascii モードで `<` を打つと `<lt>` が送られる。
+- macSKK の互換モードが送る `"\x0c"` と `""` の marked text は、preedit を残さない。
+- preedit が残ったまま insert から normal に変わると、marked text を破棄し、preedit を消す。
+- insert モードの Option 付きのキーと Cmd 付きのキーは、生で届く。
+- cmdline と terminal のモードでも、IME を通す。
+
+### guifont.toml と layout.toml
+
+`guifont.toml` は `parse_guifont` の結果を、`layout.toml` は `grid_size` の結果を比べる。期待値は spec.md の規則から手で書く。
+
+```toml
+[[case]]
+req = ["R5.1"]
+input = "Foo\\,Bar:h11.5:w7, Menlo"
+expect = [{ name = "Foo,Bar", height = 11.5, width = 7.0 }, { name = "Menlo" }]
+```
+
+```toml
+[[case]]
+req = ["R6.1"]
+window = [800.0, 600.0]
+cell = [7.5, 16.0]
+expect = [106, 37]
+```
+
+## 手動で確認すること
+
+次の項目は、実機の macSKK でしか確かめられない。リリースの前に、すべてを手で確認する。
+
+| 操作 | 期待する結果 | 要件 |
+|---|---|---|
+| insert で、かなモードの `l` | ascii モードになり、何も入力されない | R3.4 |
+| insert で、かなモードの `q` | カタカナモードになり、何も入力されない | R3.4 |
+| insert で、ascii モードの `C-j` | かなモードになり、改行されない | R3.4 |
+| insert で、かなモードの `aiu` | 「あいう」が入力される | R3.5 |
+| insert で、`Kanji` からの変換と確定 | 候補ウィンドウがカーソルの下に出て、選んだ漢字が入る | R3.6, R3.9 |
+| ▽ の状態で `C-j` | 確定し、改行されない | R3.1 |
+| ▽ の状態で `<Esc>` | 今の WezTerm と同じ結果になる。Karabiner が `<Esc>` の前に英数キーを送るので、結果は macSKK の英数キーの扱いで決まる | R3.4 |
+| 確定した後に `<Esc>`、すぐに `j` | normal に戻り、カーソルが下に動く | R3.2 |
+| normal で、かなモードのまま `j` を押し続ける | カーソルが下に動き続ける | R3.2, R1.6 |
+| insert のかなモードで `<C-o>l` の後に `a` | カーソルが右に動き、「あ」が入力される | R3.1, R3.11 |
+| かなモードのまま `:w<CR>` | 保存される | R3.1, R3.11 |
+| かなモードのまま `/` で日本語を入力して検索 | 一致した位置に移動する | R3.1 |
+| Karabiner の `<Esc>` の規則から GUI を除外した後、insert のかなモードで `<Esc>`、`i`、`a` | 「あ」が入力される | R3.11 |
+| `:terminal` の terminal モードで日本語を入力 | shell に日本語が入る | R3.1 |
+| Dock から起動して `:!which macism` | パスが表示される | R1.1 |
+
+## 速さの測定
+
+R7 の予算は、`crates/app` を作った後で測る。測る項目は、nvim の最初の `flush` から最初のフレームまでの時間、GPU の初期化時間、キーを押してから画面が変わるまでの時間である。測るときは、回数、ばらつき、何が時間を決めているかを数字と一緒に記録する。
