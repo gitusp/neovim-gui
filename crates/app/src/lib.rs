@@ -52,6 +52,8 @@ struct App {
     preedit: Option<Preedit>,
     /// Set when nvim's stdout ends. From then on the GUI may quit (R1.4).
     nvim_exited: bool,
+    /// Whether the first frame brings the app to the front. Only `run_inactive` clears it.
+    activate: bool,
 }
 
 /// The renderer exists from the first frame on. Until then the GPU thread may still be making
@@ -196,9 +198,11 @@ fn on_output(output: Output) {
             return;
         }
         if with_app(App::flushed) {
-            let window = with_app(|app| app.window.clone());
+            let (window, activate) = with_app(|app| (app.window.clone(), app.activate));
             window.makeKeyAndOrderFront(None);
-            NSApplication::sharedApplication(mtm).activate();
+            if activate {
+                NSApplication::sharedApplication(mtm).activate();
+            }
         }
     }
 }
@@ -409,6 +413,16 @@ fn fail(message: &str) -> ! {
 /// Runs the GUI with the arguments that follow the program name. Returns only if NSApplication
 /// stops its run loop, since the GUI ends by terminating the process when nvim exits (R1.4).
 pub fn run(args: impl Iterator<Item = String>) {
+    start(args, true);
+}
+
+/// Runs the GUI as `run` does, but never activates the app. The active app takes the keys that
+/// the person at the keyboard types, so the AppKit test runs the GUI this way (D17).
+pub fn run_inactive(args: impl Iterator<Item = String>) {
+    start(args, false);
+}
+
+fn start(args: impl Iterator<Item = String>, activate: bool) {
     let (instance, nvim_args) = parse_args(args).unwrap_or_else(|err| fail(&err));
     // R1.2: nvim starts first, and the window is built while it boots.
     let nvim = nvim::spawn(&nvim_args, |output| {
@@ -438,6 +452,7 @@ pub fn run(args: impl Iterator<Item = String>) {
         shown: false,
         preedit: None,
         nvim_exited: false,
+        activate,
     }));
     // The delegate goes on last, because restoring the frame above resizes the window before APP
     // is set.

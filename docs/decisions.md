@@ -290,7 +290,9 @@ AppKit がキーをどのメソッドに渡すかを調べた。NSView のサブ
 - GUI は非公開のメソッドに頼らない。key window では、Ctrl か Cmd を含むキーはどれも、`keyDown:` より先に `performKeyEquivalent:` に届いた。そこで GUI は、そのキーを `performKeyEquivalent:` で受けて YES を返す。
 - key でないウィンドウのキーは、どれも `performKeyEquivalent:` を通らずに `keyDown:` に届いた。
 
-ウィンドウを key にするには、試験のアプリを前面に出す必要があった。前面に出ている約 1 秒の間に、別のアプリに向けた実際のキー入力が 2 回とも試験のアプリに届いた。そのため、`crates/app` の AppKit のテストは自分では前面に出ない ([testing.md](testing.md#cratesapp-の-appkit-テスト))。
+ウィンドウを key にするには、試験のアプリを前面に出す必要があった。前面に出ている約 1 秒の間に、別のアプリに向けた実際のキー入力が 2 回とも試験のアプリに届いた。そのため、`crates/app` の AppKit のテストはアプリを前面に出さない ([testing.md](testing.md#cratesapp-の-appkit-テスト))。
+
+GUI は最初のフレームで `activate` を呼ぶ。以前の AppKit テストは bin と同じ `run` で GUI を起動していたので、`activate` が成功することがあった。テスト中に、使う人が別のアプリで打ったキーが GUI に 2 回届いた。今のテストは、`activate` を呼ばない `run_inactive` で GUI を起動し、条件を待つ間 `NSApp.isActive()` が false であることを確かめる。
 
 ## D18 ウィンドウの四辺に 6 ポイントの余白を付ける
 

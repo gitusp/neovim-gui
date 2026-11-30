@@ -315,12 +315,13 @@ cargo test -p neovim-gui
 cargo test -p neovim-gui --test appkit
 ```
 
-- `crates/app` は lib と、lib の `run` を呼ぶだけの bin に分かれている。テストは `harness = false` の実行ファイルで、main スレッドで `run` を呼ぶ。手順は別のスレッドから main のキューに送り、`with_ui` で画面の状態を確かめる。
+- `crates/app` は lib と、lib の `run` を呼ぶだけの bin に分かれている。テストは `harness = false` の実行ファイルで、main スレッドで lib の `run_inactive` を呼ぶ。手順は別のスレッドから main のキューに送り、`with_ui` で画面の状態を確かめる。
+- `run_inactive` は `run` と同じ GUI を動かすが、最初のフレームで `activate` を呼ばない。bin は `run` を呼ぶので、アプリを前面に出す。
 - nvim は `--clean -n -i NONE` と、確かめるための `-c` で起動する。`--instance` には空文字列を渡す。保存名が空なら AppKit はウィンドウの位置を保存しないので、テストは defaults に何も残さない。
-- テストは自分ではアプリを前面に出さない。前面に出ると、ほかのアプリに向けたキーが届くからである ([D17](decisions.md#d17-ctrl-と-cmd-のキーは-performkeyequivalent-で受ける))。
-- ただし GUI は、最初のフレームで `activate` を呼ぶ。テストと同じ方法で起動した GUI に、だれも送っていないキー `k` が届いたことが 1 回ある。GUI が前面に出て、別のアプリに向けたキー入力を受けたと見ている。
-- テスト中は、キーボードとマウスに触らない。
-- キーは `NSEvent` の `keyEventWithType:…` で作る。前面にないアプリでは、AppKit は `performKeyEquivalent:` を呼ばない。そこでテストは、key window の AppKit と同じ順に、まずウィンドウの `performKeyEquivalent:` に渡し、NO なら `NSApp` の `sendEvent:` に渡す。前面に出たときも、同じ順で届く。
+- テスト中、アプリは一度も前面に出ない。前面に出ると、ほかのアプリに向けたキーが届くからである ([D17](decisions.md#d17-ctrl-と-cmd-のキーは-performkeyequivalent-で受ける))。
+- 条件を待つ間、テストは確かめるたびに `NSApp.isActive()` が false であることも確かめる。true なら失敗とする。
+- テスト中にウィンドウをクリックすると前面に出るので、触らない。ほかのアプリでキーを打つのはかまわない。
+- キーは `NSEvent` の `keyEventWithType:…` で作る。前面にないアプリでは、AppKit は `performKeyEquivalent:` を呼ばない。そこでテストは、key window の AppKit と同じ順に、まずウィンドウの `performKeyEquivalent:` に渡し、NO なら `NSApp` の `sendEvent:` に渡す。
 - IME は、macSKK が呼ぶのと同じ `NSTextInputClient` のメソッドをビューに直接呼んで確かめる。
 - 条件は次の順に確かめる。どの条件も、10 秒待って満たされなければ失敗とする。
 	1. 最初のフレームで、行 0 が `10` になる。

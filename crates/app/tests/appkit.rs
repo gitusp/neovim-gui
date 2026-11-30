@@ -1,10 +1,10 @@
 //! Runs the GUI on the main thread with a real nvim, and drives it from another thread the way
 //! AppKit and an input method would (testing.md 「crates/app の AppKit テスト」).
 //!
-//! The test never brings the app to the front, because the front app takes the keys meant for
-//! the app that the person at the keyboard is using (D17). The GUI's own activate at the first
-//! frame can still succeed, so nobody should type while it runs. The empty instance name keeps
-//! AppKit from saving the window's frame, so the test leaves nothing in the defaults.
+//! The app never becomes active, because the active app takes the keys meant for the app that
+//! the person at the keyboard is using (D17). The test starts the GUI with `run_inactive`, and
+//! every wait fails if the app is active. The empty instance name keeps AppKit from saving the
+//! window's frame, so the test leaves nothing in the defaults.
 
 use std::ffi::c_int;
 use std::panic::AssertUnwindSafe;
@@ -74,7 +74,7 @@ fn main() {
         }
     });
     let args = ["--instance", ""].iter().chain(NVIM_ARGS);
-    neovim_gui::run(args.map(|arg| arg.to_string()));
+    neovim_gui::run_inactive(args.map(|arg| arg.to_string()));
     eprintln!("appkit: the run loop stopped");
     process::exit(1);
 }
@@ -198,6 +198,7 @@ fn checks() {
     wait("the buffer has no changes", |ui| {
         !row(ui, ui.size().1 - 2).contains("[+]")
     });
+    println!("ok: the app was not active at any wait, from the first frame to the end");
     CHECKED.store(true, Ordering::SeqCst);
     terminate();
     thread::sleep(WAIT);
@@ -234,10 +235,17 @@ fn main_thread<R: Send>(f: impl FnOnce(MainThreadMarker) -> R + Send) -> R {
         .unwrap_or_else(|payload| panic::resume_unwind(payload))
 }
 
-/// Waits until `done` holds for the GUI's screen state.
+/// Waits until `done` holds for the GUI's screen state. Every check also asserts that the app is
+/// not active.
 fn wait(what: &str, done: impl Fn(&Ui) -> bool + Sync) {
     let deadline = Instant::now() + WAIT;
-    while !main_thread(|_| with_ui(&done)) {
+    while !main_thread(|mtm| {
+        assert!(
+            !NSApplication::sharedApplication(mtm).isActive(),
+            "the app became active before {what}"
+        );
+        with_ui(&done)
+    }) {
         if Instant::now() > deadline {
             let screen = main_thread(|_| with_ui(dump));
             panic!("no {what} within {WAIT:?}. The screen:\n{screen}");
