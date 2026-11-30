@@ -292,7 +292,7 @@ expect = [106, 37]
 | かなモードのまま `/` で日本語を入力して検索 | 一致した位置に移動する | R3.1 |
 | Karabiner の `<Esc>` の規則から GUI を除外した後、insert のかなモードで `<Esc>`、`i`、`a` | 「あ」が入力される | R3.11 |
 | `:terminal` の terminal モードで日本語を入力 | shell に日本語が入る | R3.1 |
-| Dock から起動して `:!which macism` | パスが表示される | R1.1 |
+| Dock から起動して `:!which macism node clangd` | 3 つのパスが表示される | R1.1 |
 
 ## 速さの測定
 

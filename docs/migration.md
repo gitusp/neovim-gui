@@ -1,8 +1,17 @@
 # WezTerm からの移行
 
-この文書は、GUI を日常的に使い始めるときに、dot-files と Karabiner-Elements で変える設定の一覧である。GUI が動くまでは、どれも変えない。今の設定は WezTerm と WezNote で使っているからである。
+この文書は、GUI を日常的に使い始めるときに、dot-files と Karabiner-Elements で変える設定の一覧である。[先に済ませた変更](#先に済ませた変更) を除き、GUI が動くまでは、どれも変えない。今の設定は WezTerm と WezNote で使っているからである。
 
 GUI の bundle ID は `local.neovim-gui` とする。
+
+## 先に済ませた変更
+
+次の変更は WezTerm と WezNote に害がないので、GUI が動く前に済ませた。`~/.zprofile` と `~/.zshrc` は dot-files の管理外である。
+
+| 設定 | 場所 | 作業 | 理由 |
+|---|---|---|---|
+| `export PATH="/opt/homebrew/opt/llvm/bin:$PATH"` | `~/.zshrc` から `~/.zprofile` へ | 移した。 | `zsh -lc` は `.zshrc` を読まないので、`-lc` で起動した nvim に clangd が渡らなかった。[decisions.md の D10](decisions.md#d10-nvim-は-login-shell-経由で起動する) を参照。 |
+| `eval "$(mise activate zsh)"` | `~/.zshrc` | 消した。代わりに `~/.zprofile` で `$HOME/.local/share/mise/shims` を `PATH` に足した。 | hook で動く形では、`zsh -lc` に node が渡らない。shims は hook なしで動き、作業ディレクトリの `mise.toml` でバージョンを選ぶ。mise のヘルプによると、shims は `mise activate` のすべての機能には対応しない。`mise.toml` の `[env]` と `[hooks]` は、今は使っていない。 |
 
 ## 残す設定
 

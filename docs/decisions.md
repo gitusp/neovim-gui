@@ -116,7 +116,24 @@ PlemolJP の Medium は、ファミリー名 `PlemolJP Console NF Medium` とし
 
 Dock から起動したアプリには、shell で設定した `PATH` が渡らない。`launchctl getenv PATH` は空だった。WezNote も `zsh -lc` で nvim を起動している。
 
-`zsh -lc true` は、初回が 320 ms、2 回目以降が約 50 ms だった (5 回)。起動が約 50 ms 遅れるが、まずはこの方法を使う。遅いと分かったら、環境変数をキャッシュする方法を検討する。
+`zsh -lc` は login shell だが、対話 shell ではない。だから `.zprofile` は読むが、`.zshrc` は読まない。nvim と、nvim が起動する LSP に要る `PATH` は `.zprofile` に置く。
+
+2026-11-30 に確かめると、`.zshrc` にあった 2 つの設定が `-lc` に渡っていなかった。1 つは llvm の `PATH` で、もう 1 つは `mise activate zsh` である。そのため node、npm、clangd が見つからなかった。`mise activate zsh` は、プロンプトの hook で `PATH` を書き換えるので、プロンプトの出ない `-lc` では働かない。2 つとも `.zprofile` に移した。mise は、hook を使わない shims のディレクトリを `PATH` に足す形にした。作業は [migration.md の先に済ませた変更](migration.md#先に済ませた変更) にある。
+
+shell の起動にかかる時間を測った。条件は、`HOME`、`USER`、`SHELL`、`TERM` だけの環境で `true` を実行する、各 15 回、先に 2 回捨てる、である。macOS 27.0.1、zsh 5.9 で、nvim は起動していない。
+
+| コマンド | 中央値 | 範囲 |
+|---|---|---|
+| `zsh -fc true` (rc を読まない) | 3.2 ms | 2.9–3.5 ms |
+| `zsh -lc true` | 16.7 ms | 16.1–17.9 ms |
+| `zsh -ilc true` | 61.6 ms | 59.9–63.4 ms |
+
+- `-lc` は、rc を読まない場合より約 14 ms 遅い。nvim の起動中に window と GPU を準備するので (R1.2)、この差の多くはその準備に隠れると見ている。これは測っていない。
+- `-ilc` なら `.zshrc` も読めるが、約 60 ms かかるので使わない。
+- `.zprofile` で `eval "$(mise activate zsh --shims)"` を実行すると、mise の起動だけで 9.0 ms かかった (15 回、8.5–10.2 ms)。出力は shims のディレクトリを `PATH` に足す 1 行なので、その 1 行を直接書いた。
+- 以前の記録では、`zsh -lc true` は初回が 320 ms、2 回目以降が約 50 ms だった (5 回)。今回の 16.7 ms との差の原因は確かめていない。
+
+まずはこの方法を使う。遅いと分かったら、環境変数をキャッシュする方法を検討する。
 
 ## D11 macSKK を扱う terminal の失敗から規則を作る
 
