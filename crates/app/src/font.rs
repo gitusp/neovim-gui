@@ -431,6 +431,35 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "fails until the atlas rasterizes without font smoothing (D21)"]
+    fn a_stem_covers_its_outline_width_and_no_more() {
+        // Font smoothing would widen it as light text on a dark background (D21).
+        let font = Font::load("Menlo:h12", 0);
+        let (ct, glyphs) = font.face(false, false).glyphs("|");
+        // SAFETY: `glyphs` holds the one glyph that count names, and a null pointer skips the
+        // per-glyph rects.
+        let outline = unsafe {
+            ct.bounding_rects_for_glyphs(
+                CTFontOrientation::Horizontal,
+                NonNull::from(&glyphs[0]),
+                ptr::null_mut(),
+                1,
+            )
+        };
+        let bar = font.rasterize("|", false, false, 2.0).unwrap();
+        let middle = bar.height / 2 * bar.width * 4;
+        let covered: f64 = bar.pixels[middle..middle + bar.width * 4]
+            .chunks(4)
+            .map(|px| f64::from(px[3]) / 255.0)
+            .sum();
+        let width = outline.size.width * 2.0;
+        assert!(
+            (covered - width).abs() < 0.1,
+            "the bar's middle row covers {covered:.2} pixels of a {width:.2}-pixel outline"
+        );
+    }
+
+    #[test]
     fn rasterizes_at_the_backing_scale_with_fallback_and_color() {
         let font = Font::load("Menlo:h12", 0);
         let a1 = font.rasterize("a", false, false, 1.0).unwrap();
