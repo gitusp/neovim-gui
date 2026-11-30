@@ -359,8 +359,9 @@ GUI は最初のフレームで `activate` を呼ぶ。以前の AppKit テス�
 
 再現する手順を作った。GUI を `run_inactive` で起動し、AppKit テストと同じ経路でキーを送った。nvim は v0.12.6 で、`--clean -n -i NONE` を付けた。`vsplit` でウィンドウを左右に分け、lualine と同じ仕組みで statusline を書き直す設定を足した。lualine は `WinEnter` で書き直しを予約し、16 ms ごとのタイマーで予約を実行する。`<C-w>l` と `<C-w>h` を交互に 30 回送った。毎回、`Ui` の statusline が書き直された後で 200 ms 待ち、その間はキーもほかのイベントも送らなかった。それから、ウィンドウサーバーからウィンドウの画像を取り、今のウィンドウとして描かれた statusline が `Ui` と同じかを比べた。macOS 27.0.1 で、表示倍率は 2 である。
 
-- 5220af6 の debug ビルドでは、30 回中 15 回、画面が前の状態のままだった。
-- 遅れた回では、最後のフレームの `MTLDrawable` の presented handler が、次のキーを送るまで呼ばれなかった。呼ばれたときの `presentedTime` は 0 で、そのフレームは一度も画面に出なかった。
+5220af6 の debug ビルドでは、30 回中 15 回、画面が前の状態のままだった。計測コードを入れた実行で、遅れた回を調べた。
+
+- 遅れた回のすべてで、最後のフレームの `MTLDrawable` の presented handler が、次のキーを送るまで呼ばれなかった。呼ばれたときの `presentedTime` は 0 で、そのフレームは一度も画面に出なかった。
 - 遅れた回でも、nvim は `flush` を送り、GUI はそのフレームを描いて `present` していた。`nextDrawable` が nil を返したことはなかった。[描く flush](spec.md#描く-flush-r47) の規則で描かなかった `flush` もなかった。
 - 遅れたフレームは、後から空の transaction を commit しても、`CATransaction.flush` を呼んでも、画面に出なかった (7 回中 7 回)。
 
@@ -410,7 +411,7 @@ GUI は、`present` の直後に `CATransaction.flush` を呼ぶ。
 
 修正の前後で、再現の手順を計測コードなしで 1 回ずつ実行した。debug ビルドで、ウィンドウが見えていたかは記録していない。2 つの `flush` の手順は、AppKit テストの 2 番目の条件と同じ形である。`<D-r>` で CursorLine を赤にして `redraw` し、青にする。main は、Cmd+r を送ったブロックの中で 200 ms 待つ。
 
-| 手順 | 5220af6 (修正の前) | 修正の後 |
+| 手順 | 5220af6 (修正の前) | bbb3021 (修正の後) |
 |---|---|---|
 | lualine の設定でウィンドウを移る | 30 回中 15 回 | 30 回中 0 回 |
 | 2 つの `flush` を run loop の 1 回で描く | 10 回中 10 回 | 10 回中 0 回 |
