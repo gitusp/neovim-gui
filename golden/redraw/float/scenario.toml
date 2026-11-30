@@ -1,0 +1,15 @@
+description = "枠付きのフローティングウィンドウ。grid 1 に合成される"
+requirements = ["R2.4"]
+size = [40, 10]
+
+[[step]]
+lua = "local t = {} for i = 1, 8 do t[i] = ('background line %d'):format(i) end vim.api.nvim_buf_set_lines(0, 0, -1, false, t)"
+
+[[step]]
+lua = "local buf = vim.api.nvim_create_buf(false, true) vim.api.nvim_buf_set_lines(buf, 0, -1, false, { 'float', '日本語' }) vim.g.golden_float = vim.api.nvim_open_win(buf, true, { relative = 'editor', row = 2, col = 6, width = 12, height = 2, border = 'single', style = 'minimal' })"
+
+[[step]]
+input = "j$"
+
+[[step]]
+lua = "vim.api.nvim_win_close(vim.g.golden_float, true)"

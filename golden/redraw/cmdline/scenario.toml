@@ -1,0 +1,51 @@
+description = ":、/、?、input()、: の中の <C-r>= で cmdline の種類が変わる。/ で日本語を検索する。cmdline のカーソル"
+requirements = ["R2.4", "R3.1", "R3.13"]
+size = [40, 8]
+
+[[step]]
+lua = "vim.api.nvim_buf_set_lines(0, 0, -1, false, { 'first line', '日本語のテキスト', 'last line' })"
+
+# : は種類 :
+[[step]]
+input = ":"
+
+[[step]]
+input = "echo '日本'"
+
+# : の中の <C-r>= は種類 =
+[[step]]
+input = "<C-r>="
+
+[[step]]
+input = "1+1"
+
+# <Esc> で = を出ると種類 : に戻る
+[[step]]
+input = "<Esc>"
+
+[[step]]
+input = "<Esc>"
+
+# / は種類 /。日本語を検索する
+[[step]]
+input = "/本語"
+
+[[step]]
+input = "<CR>"
+
+# ? は種類 ?
+[[step]]
+input = "?first"
+
+[[step]]
+input = "<Esc>"
+
+# input() は種類 @
+[[step]]
+input = ":call input('名前: ')<CR>"
+
+[[step]]
+input = "abc"
+
+[[step]]
+input = "<Esc>"

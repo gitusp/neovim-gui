@@ -1,0 +1,27 @@
+description = "100 行のバッファでの G、gg、<C-d>、<C-u>、<C-e>"
+requirements = ["R2.4"]
+size = [30, 8]
+
+[[step]]
+lua = "local t = {} for i = 1, 100 do t[i] = ('line %d'):format(i) end vim.api.nvim_buf_set_lines(0, 0, -1, false, t)"
+
+[[step]]
+input = "G"
+
+[[step]]
+input = "gg"
+
+[[step]]
+input = "<C-d>"
+
+[[step]]
+input = "<C-d>"
+
+[[step]]
+input = "<C-u>"
+
+[[step]]
+input = "<C-e>"
+
+[[step]]
+input = "<C-e>"

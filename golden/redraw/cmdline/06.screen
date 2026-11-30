@@ -1,0 +1,15 @@
+size 40x8
+cursor 7 12
+mode cmdline_normal
+cmdtype :
+guifont SF Mono,Menlo,Monaco,Courier New,monospace
+linespace 0
+--
+|first line                              |
+|日本語のテキスト                        |
+|last line                               |
+|~                                       |
+|~                                       |
+|~                                       |
+|[No Name] [+]         1,1            All|
+|:echo '日本'                            |

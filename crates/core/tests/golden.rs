@@ -1,0 +1,740 @@
+//! Golden tests. The fixtures live in golden/ and docs/testing.md defines them.
+//! Each test prints `category: X/Y passed` and the first five failures.
+
+use std::cell::Cell;
+use std::fmt;
+use std::fs;
+use std::panic::{self, AssertUnwindSafe};
+use std::path::{Path, PathBuf};
+use std::rc::Rc;
+use std::sync::Once;
+
+use neovim_gui_core::font::{self, FontSpec};
+use neovim_gui_core::input::{self, Effect, Input, KeyDown, Route};
+use neovim_gui_core::keys::{self, KeyEvent, Mods};
+use neovim_gui_core::ui::Ui;
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+
+// ---------------------------------------------------------------- runner
+
+struct Case {
+    name: String,
+    expected: String,
+    actual: Box<dyn FnOnce() -> String>,
+}
+
+fn case(
+    name: impl Into<String>,
+    expected: String,
+    actual: impl FnOnce() -> String + 'static,
+) -> Case {
+    Case {
+        name: name.into(),
+        expected,
+        actual: Box::new(actual),
+    }
+}
+
+thread_local! {
+    static IN_CASE: Cell<bool> = const { Cell::new(false) };
+}
+
+fn silence_case_panics() {
+    static HOOK: Once = Once::new();
+    HOOK.call_once(|| {
+        let default = panic::take_hook();
+        panic::set_hook(Box::new(move |info| {
+            if !IN_CASE.get() {
+                default(info);
+            }
+        }));
+    });
+}
+
+fn run(category: &str, cases: Vec<Case>) {
+    silence_case_panics();
+    let total = cases.len();
+    let mut failures = Vec::new();
+    for Case {
+        name,
+        expected,
+        actual,
+    } in cases
+    {
+        IN_CASE.set(true);
+        let result = panic::catch_unwind(AssertUnwindSafe(actual));
+        IN_CASE.set(false);
+        let actual = match result {
+            Ok(actual) if actual == expected => continue,
+            Ok(actual) => actual,
+            Err(payload) => {
+                let message = payload
+                    .downcast_ref::<&str>()
+                    .map(|s| s.to_string())
+                    .or_else(|| payload.downcast_ref::<String>().cloned())
+                    .unwrap_or_default();
+                format!("panicked: {message}")
+            }
+        };
+        failures.push((name, expected, actual));
+    }
+    println!("{category}: {}/{total} passed", total - failures.len());
+    for (name, expected, actual) in failures.iter().take(5) {
+        println!(
+            "\n--- {name}\nexpected:\n{}\nactual:\n{}",
+            indent(expected),
+            indent(actual)
+        );
+    }
+    assert!(
+        failures.is_empty(),
+        "{category}: {} of {total} cases failed",
+        failures.len()
+    );
+}
+
+fn indent(text: &str) -> String {
+    text.lines()
+        .map(|line| format!("    {line}"))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+// ---------------------------------------------------------------- fixtures
+
+fn golden() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../golden")
+}
+
+fn load<T: DeserializeOwned>(path: &Path) -> T {
+    let text = fs::read_to_string(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    toml::from_str(&text).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+fn mods(names: &[String]) -> Mods {
+    for name in names {
+        assert!(
+            ["shift", "ctrl", "alt", "cmd"].contains(&name.as_str()),
+            "unknown modifier {name:?}"
+        );
+    }
+    let has = |m: &str| names.iter().any(|n| n == m);
+    Mods {
+        shift: has("shift"),
+        ctrl: has("ctrl"),
+        alt: has("alt"),
+        cmd: has("cmd"),
+    }
+}
+
+#[derive(Deserialize)]
+struct KeySpec {
+    keycode: u16,
+    chars: String,
+    chars_ignoring_mods: String,
+    #[serde(default)]
+    mods: Vec<String>,
+}
+
+impl KeySpec {
+    fn event(&self) -> KeyEvent {
+        KeyEvent {
+            keycode: self.keycode,
+            chars: self.chars.clone(),
+            chars_ignoring_mods: self.chars_ignoring_mods.clone(),
+            mods: mods(&self.mods),
+        }
+    }
+}
+
+// ---------------------------------------------------------------- redraw
+
+#[derive(Deserialize)]
+struct Scenario {
+    #[serde(default)]
+    probe: Vec<Probe>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Probe {
+    step: usize,
+    row: Option<u16>,
+    col: Option<u16>,
+    foreground: Option<Color>,
+    background: Option<Color>,
+    special: Option<Color>,
+    bold: Option<bool>,
+    italic: Option<bool>,
+    underline: Option<bool>,
+    undercurl: Option<bool>,
+    strikethrough: Option<bool>,
+    reverse: Option<bool>,
+    title: Option<String>,
+    default_colors: Option<[u32; 3]>,
+}
+
+/// A probe color is an RGB integer, or "none" for a color the hl_attr_define did not set.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Color {
+    Rgb(u32),
+    Name(String),
+}
+
+impl Color {
+    fn value(&self) -> Option<u32> {
+        match self {
+            Color::Rgb(rgb) => Some(*rgb),
+            Color::Name(name) if name == "none" => None,
+            Color::Name(name) => panic!("probe color must be an integer or \"none\", got {name:?}"),
+        }
+    }
+}
+
+#[derive(PartialEq)]
+enum Value {
+    Color(Option<u32>),
+    Flag(bool),
+    Text(String),
+    Colors(u32, u32, u32),
+}
+
+impl fmt::Display for Value {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        let hex = |c: u32| format!("{c:#08x}");
+        match self {
+            Value::Color(c) => write!(f, "{}", c.map_or("none".to_string(), hex)),
+            Value::Flag(b) => write!(f, "{b}"),
+            Value::Text(t) => write!(f, "{t:?}"),
+            Value::Colors(fg, bg, sp) => write!(f, "{} {} {}", hex(*fg), hex(*bg), hex(*sp)),
+        }
+    }
+}
+
+impl Probe {
+    /// The fields this probe names, with the values written in the probe.
+    fn wanted(&self) -> Vec<(&'static str, Value)> {
+        let colors = [
+            ("foreground", &self.foreground),
+            ("background", &self.background),
+            ("special", &self.special),
+        ];
+        let flags = [
+            ("bold", self.bold),
+            ("italic", self.italic),
+            ("underline", self.underline),
+            ("undercurl", self.undercurl),
+            ("strikethrough", self.strikethrough),
+            ("reverse", self.reverse),
+        ];
+        let mut out = Vec::new();
+        out.extend(
+            colors
+                .into_iter()
+                .filter_map(|(field, c)| Some((field, Value::Color(c.as_ref()?.value())))),
+        );
+        out.extend(
+            flags
+                .into_iter()
+                .filter_map(|(field, b)| Some((field, Value::Flag(b?)))),
+        );
+        out.extend(self.title.clone().map(|t| ("title", Value::Text(t))));
+        out.extend(
+            self.default_colors
+                .map(|[fg, bg, sp]| ("default_colors", Value::Colors(fg, bg, sp))),
+        );
+        out
+    }
+
+    /// The same field read back through the public API.
+    fn observed(&self, field: &str, ui: &Ui) -> Value {
+        let hl = || {
+            ui.hl(
+                self.row.expect("probe needs row"),
+                self.col.expect("probe needs col"),
+            )
+        };
+        match field {
+            "foreground" => Value::Color(hl().foreground),
+            "background" => Value::Color(hl().background),
+            "special" => Value::Color(hl().special),
+            "bold" => Value::Flag(hl().bold),
+            "italic" => Value::Flag(hl().italic),
+            "underline" => Value::Flag(hl().underline),
+            "undercurl" => Value::Flag(hl().undercurl),
+            "strikethrough" => Value::Flag(hl().strikethrough),
+            "reverse" => Value::Flag(hl().reverse),
+            "title" => Value::Text(ui.title().to_string()),
+            _ => {
+                let (fg, bg, sp) = ui.default_colors();
+                Value::Colors(fg, bg, sp)
+            }
+        }
+    }
+}
+
+fn fields(values: impl Iterator<Item = (&'static str, Value)>) -> String {
+    values
+        .map(|(field, value)| format!("{field}={value}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn screen(ui: &Ui) -> String {
+    let (cols, rows) = ui.size();
+    let (row, col) = ui.cursor();
+    let mut out = format!(
+        "size {cols}x{rows}\ncursor {row} {col}\nmode {}\ncmdtype {}\nguifont {}\nlinespace {}\n--\n",
+        ui.mode(),
+        ui.cmdtype(),
+        ui.guifont(),
+        ui.linespace()
+    );
+    for r in 0..rows {
+        out.push('|');
+        for c in 0..cols {
+            out.push_str(ui.cell(r, c));
+        }
+        out.push_str("|\n");
+    }
+    out
+}
+
+/// A fresh Ui fed steps 0..=last, each step split into chunks of `chunk` bytes.
+fn replay(steps: &[Vec<u8>], last: usize, chunk: Option<usize>) -> Ui {
+    let mut ui = Ui::new();
+    for bytes in &steps[..=last] {
+        match chunk {
+            Some(n) => bytes.chunks(n).for_each(|c| ui.feed(c)),
+            None => ui.feed(bytes),
+        }
+    }
+    ui
+}
+
+#[test]
+fn redraw() {
+    let mut dirs: Vec<PathBuf> = fs::read_dir(golden().join("redraw"))
+        .expect("golden/redraw")
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.join("scenario.toml").is_file())
+        .collect();
+    dirs.sort();
+    let mut cases = Vec::new();
+    for dir in dirs {
+        let name = dir.file_name().unwrap().to_string_lossy().into_owned();
+        let scenario: Scenario = load(&dir.join("scenario.toml"));
+        let mut steps = Vec::new();
+        let mut screens = Vec::new();
+        while let Ok(bytes) = fs::read(dir.join(format!("{:02}.msgpack", steps.len()))) {
+            let path = dir.join(format!("{:02}.screen", steps.len()));
+            screens.push(
+                fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display())),
+            );
+            steps.push(bytes);
+        }
+        assert!(
+            !steps.is_empty(),
+            "{name}: no recordings. Run python3 tools/golden/golden.py record {name}"
+        );
+        let steps = Rc::new(steps);
+        for (step, expected) in screens.into_iter().enumerate() {
+            for (label, chunk) in [("1 byte", Some(1)), ("7 bytes", Some(7)), ("whole", None)] {
+                let steps = steps.clone();
+                cases.push(case(
+                    format!("{name} {step:02} fed {label} at a time"),
+                    expected.clone(),
+                    move || screen(&replay(&steps, step, chunk)),
+                ));
+            }
+        }
+        for (i, probe) in scenario.probe.into_iter().enumerate() {
+            assert!(
+                probe.step < steps.len(),
+                "{name}: probe {i} names step {} that was not recorded",
+                probe.step
+            );
+            let steps = steps.clone();
+            let expected = fields(probe.wanted().into_iter());
+            cases.push(case(
+                format!("{name} probe {i} at step {:02}", probe.step),
+                expected,
+                move || {
+                    let ui = replay(&steps, probe.step, None);
+                    fields(
+                        probe
+                            .wanted()
+                            .into_iter()
+                            .map(|(field, _)| (field, probe.observed(field, &ui))),
+                    )
+                },
+            ));
+        }
+    }
+    run("redraw", cases);
+}
+
+// ---------------------------------------------------------------- keys and text
+
+#[derive(Deserialize)]
+struct KeysFile {
+    key: Vec<KeyCase>,
+    text: Vec<TextCase>,
+}
+
+#[derive(Deserialize)]
+struct KeyCase {
+    name: String,
+    #[serde(flatten)]
+    key: KeySpec,
+    expect: Option<String>,
+    #[serde(default)]
+    expect_none: bool,
+}
+
+#[derive(Deserialize)]
+struct TextCase {
+    name: String,
+    input: String,
+    expect: String,
+}
+
+#[test]
+fn keys() {
+    let file: KeysFile = load(&golden().join("keys.toml"));
+    let cases = file
+        .key
+        .into_iter()
+        .map(|k| {
+            assert!(
+                k.expect.is_some() != k.expect_none,
+                "{}: needs exactly one of expect and expect_none",
+                k.name
+            );
+            let event = k.key.event();
+            case(k.name, format!("{:?}", k.expect), move || {
+                format!("{:?}", keys::encode(&event))
+            })
+        })
+        .collect();
+    run("keys", cases);
+}
+
+#[test]
+fn text() {
+    let file: KeysFile = load(&golden().join("keys.toml"));
+    let cases = file
+        .text
+        .into_iter()
+        .map(|t| {
+            case(t.name, format!("{:?}", t.expect), move || {
+                format!("{:?}", keys::escape_text(&t.input))
+            })
+        })
+        .collect();
+    run("text", cases);
+}
+
+// ---------------------------------------------------------------- route and input
+
+#[derive(Deserialize)]
+struct InputFile {
+    route: Vec<RouteCase>,
+    case: Vec<InputCase>,
+}
+
+#[derive(Deserialize)]
+struct RouteCase {
+    mode: String,
+    #[serde(default)]
+    cmdtype: String,
+    mods: Vec<String>,
+    expect: String,
+}
+
+#[derive(Deserialize)]
+struct InputCase {
+    name: String,
+    step: Vec<Step>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Step {
+    mode: Option<String>,
+    cmdtype: Option<String>,
+    key: Option<KeySpec>,
+    route: Option<String>,
+    #[serde(default)]
+    ime: Vec<Ime>,
+    expect: Vec<EffectSpec>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Ime {
+    insert_text: Option<String>,
+    set_marked_text: Option<String>,
+    selected: Option<usize>,
+    unmark_text: Option<bool>,
+    do_command: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct EffectSpec {
+    send_key: Option<String>,
+    send_text: Option<String>,
+    preedit: Option<String>,
+    cursor: Option<usize>,
+    clear_preedit: Option<bool>,
+    discard_marked_text: Option<bool>,
+}
+
+impl EffectSpec {
+    fn effect(&self) -> Effect {
+        let named = [
+            self.send_key.is_some(),
+            self.send_text.is_some(),
+            self.preedit.is_some(),
+            self.clear_preedit.is_some(),
+            self.discard_marked_text.is_some(),
+        ];
+        assert_eq!(
+            named.iter().filter(|n| **n).count(),
+            1,
+            "an expect element names exactly one effect"
+        );
+        match self {
+            EffectSpec {
+                send_key: Some(s), ..
+            }
+            | EffectSpec {
+                send_text: Some(s), ..
+            } => Effect::Send(s.clone()),
+            EffectSpec {
+                preedit: Some(text),
+                cursor: Some(cursor),
+                ..
+            } => Effect::Preedit {
+                text: text.clone(),
+                cursor_utf16: *cursor,
+            },
+            EffectSpec {
+                clear_preedit: Some(true),
+                ..
+            } => Effect::ClearPreedit,
+            EffectSpec {
+                discard_marked_text: Some(true),
+                ..
+            } => Effect::DiscardMarkedText,
+            _ => panic!(
+                "preedit needs cursor, and clear_preedit and discard_marked_text must be true"
+            ),
+        }
+    }
+}
+
+fn route_name(name: &str) -> Route {
+    match name {
+        "ime" => Route::Ime,
+        "raw" => Route::Raw,
+        _ => panic!("route must be \"ime\" or \"raw\", got {name:?}"),
+    }
+}
+
+#[test]
+fn route() {
+    let file: InputFile = load(&golden().join("input.toml"));
+    let cases = file
+        .route
+        .into_iter()
+        .map(|r| {
+            let name = format!("route {} {:?} [{}]", r.mode, r.cmdtype, r.mods.join(", "));
+            let expected = format!("{:?}", route_name(&r.expect));
+            let m = mods(&r.mods);
+            case(name, expected, move || {
+                format!("{:?}", input::route(&r.mode, &r.cmdtype, &m))
+            })
+        })
+        .collect();
+    run("route", cases);
+}
+
+/// One line per step: what was done, the route a key took, and the effects in order.
+fn step_line(index: usize, step: &Step, route: Option<&Route>, effects: &[Effect]) -> String {
+    let what = match (&step.mode, &step.cmdtype, &step.key) {
+        (Some(mode), None, None) => format!("set_mode({mode:?})"),
+        (None, Some(cmdtype), None) => format!("set_cmdtype({cmdtype:?})"),
+        (None, None, Some(key)) => {
+            format!(
+                "key 0x{:02X} {:?} {:?} route {:?}",
+                key.keycode,
+                key.chars_ignoring_mods,
+                key.mods,
+                route.unwrap()
+            )
+        }
+        _ => panic!("step {index} needs exactly one of mode, cmdtype and key"),
+    };
+    format!("step {index} {what} -> {effects:?}")
+}
+
+fn run_input(steps: &[Step]) -> String {
+    let mut input = Input::new();
+    let mut lines = Vec::new();
+    for (index, step) in steps.iter().enumerate() {
+        if let Some(mode) = &step.mode {
+            lines.push(step_line(index, step, None, &input.set_mode(mode)));
+            continue;
+        }
+        if let Some(cmdtype) = &step.cmdtype {
+            lines.push(step_line(index, step, None, &input.set_cmdtype(cmdtype)));
+            continue;
+        }
+        let ev = step
+            .key
+            .as_ref()
+            .map(KeySpec::event)
+            .expect("step needs mode, cmdtype or key");
+        let (route, effects) = match input.key_down(&ev) {
+            KeyDown::Done(effects) => (Route::Raw, effects),
+            KeyDown::AskIme => {
+                let mut effects = Vec::new();
+                for call in &step.ime {
+                    match call {
+                        Ime {
+                            insert_text: Some(s),
+                            ..
+                        } => effects.extend(input.insert_text(s)),
+                        Ime {
+                            set_marked_text: Some(s),
+                            selected: Some(n),
+                            ..
+                        } => effects.extend(input.set_marked_text(s, *n)),
+                        Ime {
+                            unmark_text: Some(true),
+                            ..
+                        } => effects.extend(input.unmark_text()),
+                        Ime {
+                            do_command: Some(sel),
+                            ..
+                        } => input.do_command(sel),
+                        _ => panic!("step {index}: unknown ime call"),
+                    }
+                }
+                effects.extend(input.finish_ime(&ev));
+                (Route::Ime, effects)
+            }
+        };
+        lines.push(step_line(index, step, Some(&route), &effects));
+    }
+    lines.join("\n")
+}
+
+#[test]
+fn input() {
+    let file: InputFile = load(&golden().join("input.toml"));
+    let cases = file
+        .case
+        .into_iter()
+        .map(|c| {
+            let expected = c
+                .step
+                .iter()
+                .enumerate()
+                .map(|(index, step)| {
+                    let effects: Vec<Effect> = step.expect.iter().map(EffectSpec::effect).collect();
+                    let route = step.route.as_deref().map(route_name);
+                    assert_eq!(
+                        route.is_some(),
+                        step.key.is_some(),
+                        "{}: step {index} needs route exactly when it has key",
+                        c.name
+                    );
+                    step_line(index, step, route.as_ref(), &effects)
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            let steps = c.step;
+            case(c.name, expected, move || run_input(&steps))
+        })
+        .collect();
+    run("input", cases);
+}
+
+// ---------------------------------------------------------------- guifont and layout
+
+#[derive(Deserialize)]
+struct GuifontFile {
+    case: Vec<GuifontCase>,
+}
+
+#[derive(Deserialize)]
+struct GuifontCase {
+    name: String,
+    input: String,
+    expect: Vec<FontExpect>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FontExpect {
+    name: String,
+    height: Option<f64>,
+    width: Option<f64>,
+}
+
+#[test]
+fn guifont() {
+    let file: GuifontFile = load(&golden().join("guifont.toml"));
+    let cases = file
+        .case
+        .into_iter()
+        .map(|c| {
+            let expected: Vec<FontSpec> = c
+                .expect
+                .into_iter()
+                .map(|f| FontSpec {
+                    name: f.name,
+                    height: f.height,
+                    width: f.width,
+                })
+                .collect();
+            case(c.name, format!("{expected:?}"), move || {
+                format!("{:?}", font::parse_guifont(&c.input))
+            })
+        })
+        .collect();
+    run("guifont", cases);
+}
+
+#[derive(Deserialize)]
+struct LayoutFile {
+    case: Vec<LayoutCase>,
+}
+
+#[derive(Deserialize)]
+struct LayoutCase {
+    name: String,
+    window: (f64, f64),
+    cell: (f64, f64),
+    expect: (u16, u16),
+}
+
+#[test]
+fn layout() {
+    let file: LayoutFile = load(&golden().join("layout.toml"));
+    let cases = file
+        .case
+        .into_iter()
+        .map(|c| {
+            case(c.name, format!("{:?}", c.expect), move || {
+                format!("{:?}", font::grid_size(c.window, c.cell))
+            })
+        })
+        .collect();
+    run("layout", cases);
+}

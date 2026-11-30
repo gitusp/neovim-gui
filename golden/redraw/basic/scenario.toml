@@ -1,0 +1,9 @@
+description = "文字の入力と、空行の ~"
+requirements = ["R2.2", "R2.4"]
+size = [40, 8]
+
+[[step]]
+input = "iHello, world"
+
+[[step]]
+input = "<CR>second line<Esc>"

@@ -1,0 +1,17 @@
+size 50x10
+cursor 0 13
+mode normal
+cmdtype 
+guifont SF Mono,Menlo,Monaco,Courier New,monospace
+linespace 0
+--
+|resize の前の行                                   |
+|~                                                 |
+|~                                                 |
+|~                                                 |
+|~                                                 |
+|~                                                 |
+|~                                                 |
+|~                                                 |
+|[No Name] [+]                   1,17-14        All|
+|                                                  |

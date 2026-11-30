@@ -1,0 +1,15 @@
+description = "日本語と絵文字の行。全角の右半分のセル"
+requirements = ["R4.2"]
+size = [40, 8]
+
+[[step]]
+input = "iaあb😀c<Esc>"
+
+[[step]]
+input = "o日本語の行、全角。<Esc>"
+
+[[step]]
+lua = "vim.api.nvim_buf_set_lines(0, -1, -1, false, { string.rep('x', 39) .. 'あい' })"
+
+[[step]]
+input = "ocafé<Esc>"

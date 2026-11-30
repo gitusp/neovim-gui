@@ -1,0 +1,15 @@
+size 40x8
+cursor 0 12
+mode insert
+cmdtype 
+guifont SF Mono,Menlo,Monaco,Courier New,monospace
+linespace 0
+--
+|Hello, world                            |
+|~                                       |
+|~                                       |
+|~                                       |
+|~                                       |
+|~                                       |
+|[No Name] [+]         1,13           All|
+|-- INSERT --                            |

@@ -1,0 +1,15 @@
+size 40x8
+cursor 1 10
+mode normal
+cmdtype 
+guifont SF Mono,Menlo,Monaco,Courier New,monospace
+linespace 0
+--
+|Hello, world                            |
+|second line                             |
+|~                                       |
+|~                                       |
+|~                                       |
+|~                                       |
+|[No Name] [+]         2,11           All|
+|                                        |

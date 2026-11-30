@@ -1,0 +1,15 @@
+size 40x8
+cursor 2 3
+mode normal
+cmdtype 
+guifont SF Mono,Menlo,Monaco,Courier New,monospace
+linespace 0
+--
+|aあb😀c                                 |
+|日本語の行、全角。                      |
+|café                                    |
+|xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx>|
+|あい                                    |
+|~                                       |
+|[No Name] [+]         3,4            All|
+|                                        |

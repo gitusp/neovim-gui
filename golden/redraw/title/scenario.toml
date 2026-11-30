@@ -1,0 +1,17 @@
+description = "set title titlestring=… で set_title を通す"
+requirements = ["R6.3"]
+size = [40, 6]
+
+[[step]]
+command = "set title titlestring=日本語のタイトル"
+
+[[step]]
+command = "set titlestring=second\\ title"
+
+[[probe]]
+step = 1
+title = "日本語のタイトル"
+
+[[probe]]
+step = 2
+title = "second title"

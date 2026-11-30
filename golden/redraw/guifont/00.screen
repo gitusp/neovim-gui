@@ -1,0 +1,13 @@
+size 40x6
+cursor 0 0
+mode normal
+cmdtype 
+guifont PlemolJP Console NF Medium:h12
+linespace 2
+--
+|                                        |
+|~                                       |
+|~                                       |
+|~                                       |
+|[No Name]             0,0-1          All|
+|                                        |

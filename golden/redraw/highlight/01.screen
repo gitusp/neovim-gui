@@ -1,0 +1,13 @@
+size 40x6
+cursor 0 0
+mode normal
+cmdtype 
+guifont SF Mono,Menlo,Monaco,Courier New,monospace
+linespace 0
+--
+|fg bg sp bold italic under              |
+|strike rev all plain                    |
+|~                                       |
+|~                                       |
+|[No Name] [+]         1,1            All|
+|                                        |

@@ -1,0 +1,16 @@
+description = ":terminal cat で terminal モードに入る"
+requirements = ["R2.4", "R3.1"]
+size = [40, 6]
+args = ["--cmd", "set laststatus=0"]
+
+[[step]]
+command = "terminal cat"
+
+[[step]]
+input = "i"
+
+[[step]]
+input = "abc"
+
+[[step]]
+input = "<C-\\><C-n>"

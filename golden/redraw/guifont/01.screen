@@ -1,0 +1,13 @@
+size 40x6
+cursor 0 0
+mode normal
+cmdtype 
+guifont Foo\,Bar:h11.5:w7, Menlo
+linespace -1
+--
+|                                        |
+|~                                       |
+|~                                       |
+|~                                       |
+|[No Name]             0,0-1          All|
+|                                        |

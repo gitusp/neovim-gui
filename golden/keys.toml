@@ -1,0 +1,1301 @@
+# 生のキーの変換 (keys::encode) と、確定した文字列の記法 (keys::escape_text)。
+# 期待値は spec.md の「生のキーの記法」と「IME が確定した文字列の記法」から手で書いた。
+# keycode は US 配列の macOS の仮想キーコード、chars と chars_ignoring_mods は NSEvent の
+# characters と charactersIgnoringModifiers である。mods は shift、ctrl、alt (Option)、cmd。
+# golden.py check は、すべての expect を nvim_input と getcharstr と keytrans で確かめる。
+
+# ---------------------------------------------------------------- 修飾なし
+
+[[key]]
+name = "修飾なしの英字"
+req = ["R3.3"]
+keycode = 0x00
+chars = "a"
+chars_ignoring_mods = "a"
+mods = []
+expect = "a"
+
+[[key]]
+name = "修飾なしの英字 z"
+req = ["R3.3"]
+keycode = 0x06
+chars = "z"
+chars_ignoring_mods = "z"
+mods = []
+expect = "z"
+
+[[key]]
+name = "修飾なしの数字"
+req = ["R3.3"]
+keycode = 0x12
+chars = "1"
+chars_ignoring_mods = "1"
+mods = []
+expect = "1"
+
+[[key]]
+name = "修飾なしの数字 0"
+req = ["R3.3"]
+keycode = 0x1D
+chars = "0"
+chars_ignoring_mods = "0"
+mods = []
+expect = "0"
+
+[[key]]
+name = "修飾なしの記号 ;"
+req = ["R3.3"]
+keycode = 0x29
+chars = ";"
+chars_ignoring_mods = ";"
+mods = []
+expect = ";"
+
+[[key]]
+name = "修飾なしの記号 /"
+req = ["R3.3"]
+keycode = 0x2C
+chars = "/"
+chars_ignoring_mods = "/"
+mods = []
+expect = "/"
+
+[[key]]
+name = "修飾なしの記号 -"
+req = ["R3.3"]
+keycode = 0x1B
+chars = "-"
+chars_ignoring_mods = "-"
+mods = []
+expect = "-"
+
+[[key]]
+name = "修飾なしの記号 ="
+req = ["R3.3"]
+keycode = 0x18
+chars = "="
+chars_ignoring_mods = "="
+mods = []
+expect = "="
+
+[[key]]
+name = "修飾なしの記号 ["
+req = ["R3.3"]
+keycode = 0x21
+chars = "["
+chars_ignoring_mods = "["
+mods = []
+expect = "["
+
+[[key]]
+name = "修飾なしの記号 ]"
+req = ["R3.3"]
+keycode = 0x1E
+chars = "]"
+chars_ignoring_mods = "]"
+mods = []
+expect = "]"
+
+[[key]]
+name = "修飾なしの記号 \\ はそのまま"
+req = ["R3.3"]
+keycode = 0x2A
+chars = "\\"
+chars_ignoring_mods = "\\"
+mods = []
+expect = "\\"
+
+[[key]]
+name = "修飾なしの記号 '"
+req = ["R3.3"]
+keycode = 0x27
+chars = "'"
+chars_ignoring_mods = "'"
+mods = []
+expect = "'"
+
+[[key]]
+name = "修飾なしの記号 ,"
+req = ["R3.3"]
+keycode = 0x2B
+chars = ","
+chars_ignoring_mods = ","
+mods = []
+expect = ","
+
+[[key]]
+name = "修飾なしの記号 ."
+req = ["R3.3"]
+keycode = 0x2F
+chars = "."
+chars_ignoring_mods = "."
+mods = []
+expect = "."
+
+[[key]]
+name = "修飾なしの記号 `"
+req = ["R3.3"]
+keycode = 0x32
+chars = "`"
+chars_ignoring_mods = "`"
+mods = []
+expect = "`"
+
+[[key]]
+name = "修飾なしの < は <lt> にする (ISO 配列の Z の左のキー)"
+req = ["R3.3"]
+keycode = 0x0A
+chars = "<"
+chars_ignoring_mods = "<"
+mods = []
+expect = "<lt>"
+
+[[key]]
+name = "空白は特殊キーの Space にする"
+req = ["R3.3"]
+keycode = 0x31
+chars = " "
+chars_ignoring_mods = " "
+mods = []
+expect = "<Space>"
+
+# ---------------------------------------------------------------- Shift だけ
+
+[[key]]
+name = "Shift と英字は characters の大文字"
+req = ["R3.3"]
+keycode = 0x00
+chars = "A"
+chars_ignoring_mods = "A"
+mods = ["shift"]
+expect = "A"
+
+[[key]]
+name = "Shift と 1 は !"
+req = ["R3.3"]
+keycode = 0x12
+chars = "!"
+chars_ignoring_mods = "!"
+mods = ["shift"]
+expect = "!"
+
+[[key]]
+name = "Shift と 2 は @"
+req = ["R3.3"]
+keycode = 0x13
+chars = "@"
+chars_ignoring_mods = "@"
+mods = ["shift"]
+expect = "@"
+
+[[key]]
+name = "Shift と ; は :"
+req = ["R3.3"]
+keycode = 0x29
+chars = ":"
+chars_ignoring_mods = ":"
+mods = ["shift"]
+expect = ":"
+
+[[key]]
+name = "Shift と \\ は | のまま"
+req = ["R3.3"]
+keycode = 0x2A
+chars = "|"
+chars_ignoring_mods = "|"
+mods = ["shift"]
+expect = "|"
+
+[[key]]
+name = "Shift と , は <lt>。S- は付けない"
+req = ["R3.3"]
+keycode = 0x2B
+chars = "<"
+chars_ignoring_mods = "<"
+mods = ["shift"]
+expect = "<lt>"
+
+[[key]]
+name = "Shift と . は >"
+req = ["R3.3"]
+keycode = 0x2F
+chars = ">"
+chars_ignoring_mods = ">"
+mods = ["shift"]
+expect = ">"
+
+[[key]]
+name = "Shift と / は ?"
+req = ["R3.3"]
+keycode = 0x2C
+chars = "?"
+chars_ignoring_mods = "?"
+mods = ["shift"]
+expect = "?"
+
+[[key]]
+name = "Shift と ' は \""
+req = ["R3.3"]
+keycode = 0x27
+chars = "\""
+chars_ignoring_mods = "\""
+mods = ["shift"]
+expect = "\""
+
+[[key]]
+name = "Shift と ` は ~"
+req = ["R3.3"]
+keycode = 0x32
+chars = "~"
+chars_ignoring_mods = "~"
+mods = ["shift"]
+expect = "~"
+
+[[key]]
+name = "Shift と - は _"
+req = ["R3.3"]
+keycode = 0x1B
+chars = "_"
+chars_ignoring_mods = "_"
+mods = ["shift"]
+expect = "_"
+
+[[key]]
+name = "Shift と = は +"
+req = ["R3.3"]
+keycode = 0x18
+chars = "+"
+chars_ignoring_mods = "+"
+mods = ["shift"]
+expect = "+"
+
+[[key]]
+name = "Shift と [ は {"
+req = ["R3.3"]
+keycode = 0x21
+chars = "{"
+chars_ignoring_mods = "{"
+mods = ["shift"]
+expect = "{"
+
+# ---------------------------------------------------------------- Ctrl
+
+[[key]]
+name = "Ctrl と英字は大文字にする"
+req = ["R3.3"]
+keycode = 0x00
+chars = "\u0001"
+chars_ignoring_mods = "a"
+mods = ["ctrl"]
+expect = "<C-A>"
+
+[[key]]
+name = "Ctrl と z"
+req = ["R3.3"]
+keycode = 0x06
+chars = "\u001a"
+chars_ignoring_mods = "z"
+mods = ["ctrl"]
+expect = "<C-Z>"
+
+[[key]]
+name = "Ctrl と h は <BS> と区別する"
+req = ["R3.3"]
+keycode = 0x04
+chars = "\u0008"
+chars_ignoring_mods = "h"
+mods = ["ctrl"]
+expect = "<C-H>"
+
+[[key]]
+name = "Ctrl と c"
+req = ["R3.3"]
+keycode = 0x08
+chars = "\u0003"
+chars_ignoring_mods = "c"
+mods = ["ctrl"]
+expect = "<C-C>"
+
+[[key]]
+name = "Ctrl と Shift と英字は S- を付ける"
+req = ["R3.3"]
+keycode = 0x00
+chars = "\u0001"
+chars_ignoring_mods = "A"
+mods = ["ctrl", "shift"]
+expect = "<C-S-A>"
+
+[[key]]
+name = "Ctrl と Shift と z"
+req = ["R3.3"]
+keycode = 0x06
+chars = "\u001a"
+chars_ignoring_mods = "Z"
+mods = ["ctrl", "shift"]
+expect = "<C-S-Z>"
+
+[[key]]
+name = "Ctrl と記号 ;"
+req = ["R3.3"]
+keycode = 0x29
+chars = ";"
+chars_ignoring_mods = ";"
+mods = ["ctrl"]
+expect = "<C-;>"
+
+[[key]]
+name = "Ctrl と記号 /"
+req = ["R3.3"]
+keycode = 0x2C
+chars = "\u001f"
+chars_ignoring_mods = "/"
+mods = ["ctrl"]
+expect = "<C-/>"
+
+[[key]]
+name = "Ctrl と記号 ]"
+req = ["R3.3"]
+keycode = 0x1E
+chars = "\u001d"
+chars_ignoring_mods = "]"
+mods = ["ctrl"]
+expect = "<C-]>"
+
+[[key]]
+name = "Ctrl と記号 -"
+req = ["R3.3"]
+keycode = 0x1B
+chars = "-"
+chars_ignoring_mods = "-"
+mods = ["ctrl"]
+expect = "<C-->"
+
+[[key]]
+name = "Ctrl と数字"
+req = ["R3.3"]
+keycode = 0x12
+chars = "1"
+chars_ignoring_mods = "1"
+mods = ["ctrl"]
+expect = "<C-1>"
+
+[[key]]
+name = "Ctrl と \\ は Bslash と書く。keytrans がそう戻す"
+req = ["R3.3"]
+keycode = 0x2A
+chars = "\u001c"
+chars_ignoring_mods = "\\"
+mods = ["ctrl"]
+expect = "<C-Bslash>"
+
+[[key]]
+name = "Ctrl と Shift と記号 ; は <C-:>。S- は付けない"
+req = ["R3.3"]
+keycode = 0x29
+chars = ":"
+chars_ignoring_mods = ":"
+mods = ["ctrl", "shift"]
+expect = "<C-:>"
+
+[[key]]
+name = "Ctrl と Shift と 1"
+req = ["R3.3"]
+keycode = 0x12
+chars = "!"
+chars_ignoring_mods = "!"
+mods = ["ctrl", "shift"]
+expect = "<C-!>"
+
+[[key]]
+name = "Ctrl と Shift と -"
+req = ["R3.3"]
+keycode = 0x1B
+chars = "\u001f"
+chars_ignoring_mods = "_"
+mods = ["ctrl", "shift"]
+expect = "<C-_>"
+
+[[key]]
+name = "Ctrl と Shift と \\ は Bar と書く。keytrans がそう戻す"
+req = ["R3.3"]
+keycode = 0x2A
+chars = "\u001c"
+chars_ignoring_mods = "|"
+mods = ["ctrl", "shift"]
+expect = "<C-Bar>"
+
+# ---------------------------------------------------------------- C-i、C-m、C-[、C-j
+
+[[key]]
+name = "C-i は <Tab> と区別する"
+req = ["R3.3"]
+keycode = 0x22
+chars = "\t"
+chars_ignoring_mods = "i"
+mods = ["ctrl"]
+expect = "<C-I>"
+
+[[key]]
+name = "C-m は <CR> と区別する"
+req = ["R3.3"]
+keycode = 0x2E
+chars = "\r"
+chars_ignoring_mods = "m"
+mods = ["ctrl"]
+expect = "<C-M>"
+
+[[key]]
+name = "C-[ は <Esc> と区別する"
+req = ["R3.3"]
+keycode = 0x21
+chars = "\u001b"
+chars_ignoring_mods = "["
+mods = ["ctrl"]
+expect = "<C-[>"
+
+[[key]]
+name = "C-j は <NL> と区別する"
+req = ["R3.3"]
+keycode = 0x26
+chars = "\n"
+chars_ignoring_mods = "j"
+mods = ["ctrl"]
+expect = "<C-J>"
+
+# ---------------------------------------------------------------- Option
+
+[[key]]
+name = "Option と英字は charactersIgnoringModifiers を使う"
+req = ["R3.3"]
+keycode = 0x07
+chars = "≈"
+chars_ignoring_mods = "x"
+mods = ["alt"]
+expect = "<M-x>"
+
+[[key]]
+name = "Option と Shift と英字"
+req = ["R3.3"]
+keycode = 0x07
+chars = "˛"
+chars_ignoring_mods = "X"
+mods = ["alt", "shift"]
+expect = "<M-X>"
+
+[[key]]
+name = "Option で characters が å になる a"
+req = ["R3.3"]
+keycode = 0x00
+chars = "å"
+chars_ignoring_mods = "a"
+mods = ["alt"]
+expect = "<M-a>"
+
+[[key]]
+name = "Option と数字"
+req = ["R3.3"]
+keycode = 0x12
+chars = "¡"
+chars_ignoring_mods = "1"
+mods = ["alt"]
+expect = "<M-1>"
+
+[[key]]
+name = "Option と記号"
+req = ["R3.3"]
+keycode = 0x29
+chars = "…"
+chars_ignoring_mods = ";"
+mods = ["alt"]
+expect = "<M-;>"
+
+[[key]]
+name = "Option と Shift と記号"
+req = ["R3.3"]
+keycode = 0x29
+chars = "Ú"
+chars_ignoring_mods = ":"
+mods = ["alt", "shift"]
+expect = "<M-:>"
+
+[[key]]
+name = "Option と \\ は Bslash と書く"
+req = ["R3.3"]
+keycode = 0x2A
+chars = "«"
+chars_ignoring_mods = "\\"
+mods = ["alt"]
+expect = "<M-Bslash>"
+
+[[key]]
+name = "Option と Shift と \\ は Bar と書く"
+req = ["R3.3"]
+keycode = 0x2A
+chars = "»"
+chars_ignoring_mods = "|"
+mods = ["alt", "shift"]
+expect = "<M-Bar>"
+
+# ---------------------------------------------------------------- Cmd
+
+[[key]]
+name = "Cmd と英字"
+req = ["R3.3", "R3.10"]
+keycode = 0x01
+chars = "s"
+chars_ignoring_mods = "s"
+mods = ["cmd"]
+expect = "<D-s>"
+
+[[key]]
+name = "Cmd と Shift と英字"
+req = ["R3.3", "R3.10"]
+keycode = 0x01
+chars = "S"
+chars_ignoring_mods = "S"
+mods = ["cmd", "shift"]
+expect = "<D-S>"
+
+[[key]]
+name = "Cmd と ="
+req = ["R3.3", "R3.10"]
+keycode = 0x18
+chars = "="
+chars_ignoring_mods = "="
+mods = ["cmd"]
+expect = "<D-=>"
+
+[[key]]
+name = "Cmd と -"
+req = ["R3.3", "R3.10"]
+keycode = 0x1B
+chars = "-"
+chars_ignoring_mods = "-"
+mods = ["cmd"]
+expect = "<D-->"
+
+[[key]]
+name = "Cmd と Shift と ="
+req = ["R3.3", "R3.10"]
+keycode = 0x18
+chars = "+"
+chars_ignoring_mods = "+"
+mods = ["cmd", "shift"]
+expect = "<D-+>"
+
+[[key]]
+name = "Cmd と ,"
+req = ["R3.3", "R3.10"]
+keycode = 0x2B
+chars = ","
+chars_ignoring_mods = ","
+mods = ["cmd"]
+expect = "<D-,>"
+
+[[key]]
+name = "Cmd と数字"
+req = ["R3.3", "R3.10"]
+keycode = 0x12
+chars = "1"
+chars_ignoring_mods = "1"
+mods = ["cmd"]
+expect = "<D-1>"
+
+[[key]]
+name = "Cmd と \\ は Bslash と書く"
+req = ["R3.3", "R3.10"]
+keycode = 0x2A
+chars = "\\"
+chars_ignoring_mods = "\\"
+mods = ["cmd"]
+expect = "<D-Bslash>"
+
+# ---------------------------------------------------------------- 修飾の組み合わせ
+
+[[key]]
+name = "4 つの修飾をすべて押した英字"
+req = ["R3.3", "R3.10"]
+keycode = 0x00
+chars = "\u0001"
+chars_ignoring_mods = "A"
+mods = ["shift", "ctrl", "alt", "cmd"]
+expect = "<M-C-S-D-A>"
+
+[[key]]
+name = "Option と Ctrl と英字は大文字にする"
+req = ["R3.3"]
+keycode = 0x00
+chars = "\u0001"
+chars_ignoring_mods = "a"
+mods = ["ctrl", "alt"]
+expect = "<M-C-A>"
+
+[[key]]
+name = "Ctrl と Cmd と英字"
+req = ["R3.3", "R3.10"]
+keycode = 0x00
+chars = "\u0001"
+chars_ignoring_mods = "a"
+mods = ["ctrl", "cmd"]
+expect = "<C-D-A>"
+
+[[key]]
+name = "Option と Cmd と英字は小文字のまま"
+req = ["R3.3", "R3.10"]
+keycode = 0x00
+chars = "å"
+chars_ignoring_mods = "a"
+mods = ["alt", "cmd"]
+expect = "<M-D-a>"
+
+[[key]]
+name = "Option と Ctrl と記号"
+req = ["R3.3"]
+keycode = 0x29
+chars = ";"
+chars_ignoring_mods = ";"
+mods = ["ctrl", "alt"]
+expect = "<M-C-;>"
+
+# ---------------------------------------------------------------- 修飾付きの <
+
+[[key]]
+name = "Ctrl と Shift と , は <C-lt>"
+req = ["R3.3"]
+keycode = 0x2B
+chars = "<"
+chars_ignoring_mods = "<"
+mods = ["ctrl", "shift"]
+expect = "<C-lt>"
+
+[[key]]
+name = "Ctrl と ISO 配列の < は <C-lt>"
+req = ["R3.3"]
+keycode = 0x0A
+chars = "<"
+chars_ignoring_mods = "<"
+mods = ["ctrl"]
+expect = "<C-lt>"
+
+[[key]]
+name = "Option と Shift と , は <M-lt>"
+req = ["R3.3"]
+keycode = 0x2B
+chars = "¯"
+chars_ignoring_mods = "<"
+mods = ["alt", "shift"]
+expect = "<M-lt>"
+
+[[key]]
+name = "Cmd と Shift と , は <D-lt>"
+req = ["R3.3", "R3.10"]
+keycode = 0x2B
+chars = "<"
+chars_ignoring_mods = "<"
+mods = ["cmd", "shift"]
+expect = "<D-lt>"
+
+# ---------------------------------------------------------------- 特殊キー
+
+[[key]]
+name = "Return"
+req = ["R3.3"]
+keycode = 0x24
+chars = "\r"
+chars_ignoring_mods = "\r"
+mods = []
+expect = "<CR>"
+
+[[key]]
+name = "テンキーの Enter は <CR>"
+req = ["R3.3"]
+keycode = 0x4C
+chars = "\u0003"
+chars_ignoring_mods = "\u0003"
+mods = []
+expect = "<CR>"
+
+[[key]]
+name = "Tab"
+req = ["R3.3"]
+keycode = 0x30
+chars = "\t"
+chars_ignoring_mods = "\t"
+mods = []
+expect = "<Tab>"
+
+[[key]]
+name = "Delete は BS"
+req = ["R3.3"]
+keycode = 0x33
+chars = "\u007f"
+chars_ignoring_mods = "\u007f"
+mods = []
+expect = "<BS>"
+
+[[key]]
+name = "Esc"
+req = ["R3.3"]
+keycode = 0x35
+chars = "\u001b"
+chars_ignoring_mods = "\u001b"
+mods = []
+expect = "<Esc>"
+
+[[key]]
+name = "Forward Delete は Del"
+req = ["R3.3"]
+keycode = 0x75
+chars = ""
+chars_ignoring_mods = ""
+mods = []
+expect = "<Del>"
+
+[[key]]
+name = "Help"
+req = ["R3.3"]
+keycode = 0x72
+chars = ""
+chars_ignoring_mods = ""
+mods = []
+expect = "<Help>"
+
+[[key]]
+name = "Left"
+req = ["R3.3"]
+keycode = 0x7B
+chars = ""
+chars_ignoring_mods = ""
+mods = []
+expect = "<Left>"
+
+[[key]]
+name = "Right"
+req = ["R3.3"]
+keycode = 0x7C
+chars = ""
+chars_ignoring_mods = ""
+mods = []
+expect = "<Right>"
+
+[[key]]
+name = "Down"
+req = ["R3.3"]
+keycode = 0x7D
+chars = ""
+chars_ignoring_mods = ""
+mods = []
+expect = "<Down>"
+
+[[key]]
+name = "Up"
+req = ["R3.3"]
+keycode = 0x7E
+chars = ""
+chars_ignoring_mods = ""
+mods = []
+expect = "<Up>"
+
+[[key]]
+name = "Home"
+req = ["R3.3"]
+keycode = 0x73
+chars = ""
+chars_ignoring_mods = ""
+mods = []
+expect = "<Home>"
+
+[[key]]
+name = "End"
+req = ["R3.3"]
+keycode = 0x77
+chars = ""
+chars_ignoring_mods = ""
+mods = []
+expect = "<End>"
+
+[[key]]
+name = "PageUp"
+req = ["R3.3"]
+keycode = 0x74
+chars = ""
+chars_ignoring_mods = ""
+mods = []
+expect = "<PageUp>"
+
+[[key]]
+name = "PageDown"
+req = ["R3.3"]
+keycode = 0x79
+chars = ""
+chars_ignoring_mods = ""
+mods = []
+expect = "<PageDown>"
+
+[[key]]
+name = "F1"
+req = ["R3.3"]
+keycode = 0x7A
+chars = ""
+chars_ignoring_mods = ""
+mods = []
+expect = "<F1>"
+
+[[key]]
+name = "F2"
+req = ["R3.3"]
+keycode = 0x78
+chars = ""
+chars_ignoring_mods = ""
+mods = []
+expect = "<F2>"
+
+[[key]]
+name = "F3"
+req = ["R3.3"]
+keycode = 0x63
+chars = ""
+chars_ignoring_mods = ""
+mods = []
+expect = "<F3>"
+
+[[key]]
+name = "F4"
+req = ["R3.3"]
+keycode = 0x76
+chars = ""
+chars_ignoring_mods = ""
+mods = []
+expect = "<F4>"
+
+[[key]]
+name = "F5"
+req = ["R3.3"]
+keycode = 0x60
+chars = ""
+chars_ignoring_mods = ""
+mods = []
+expect = "<F5>"
+
+[[key]]
+name = "F6"
+req = ["R3.3"]
+keycode = 0x61
+chars = ""
+chars_ignoring_mods = ""
+mods = []
+expect = "<F6>"
+
+[[key]]
+name = "F7"
+req = ["R3.3"]
+keycode = 0x62
+chars = ""
+chars_ignoring_mods = ""
+mods = []
+expect = "<F7>"
+
+[[key]]
+name = "F8"
+req = ["R3.3"]
+keycode = 0x64
+chars = ""
+chars_ignoring_mods = ""
+mods = []
+expect = "<F8>"
+
+[[key]]
+name = "F9"
+req = ["R3.3"]
+keycode = 0x65
+chars = ""
+chars_ignoring_mods = ""
+mods = []
+expect = "<F9>"
+
+[[key]]
+name = "F10"
+req = ["R3.3"]
+keycode = 0x6D
+chars = ""
+chars_ignoring_mods = ""
+mods = []
+expect = "<F10>"
+
+[[key]]
+name = "F11"
+req = ["R3.3"]
+keycode = 0x67
+chars = ""
+chars_ignoring_mods = ""
+mods = []
+expect = "<F11>"
+
+[[key]]
+name = "F12"
+req = ["R3.3"]
+keycode = 0x6F
+chars = ""
+chars_ignoring_mods = ""
+mods = []
+expect = "<F12>"
+
+# ---------------------------------------------------------------- 修飾付きの特殊キー
+
+[[key]]
+name = "Shift と Tab は <S-Tab>"
+req = ["R3.3"]
+keycode = 0x30
+chars = "\u0019"
+chars_ignoring_mods = "\u0019"
+mods = ["shift"]
+expect = "<S-Tab>"
+
+[[key]]
+name = "Ctrl と Return は <C-CR>"
+req = ["R3.3"]
+keycode = 0x24
+chars = "\r"
+chars_ignoring_mods = "\r"
+mods = ["ctrl"]
+expect = "<C-CR>"
+
+[[key]]
+name = "Shift と F12 は <S-F12>"
+req = ["R3.3"]
+keycode = 0x6F
+chars = ""
+chars_ignoring_mods = ""
+mods = ["shift"]
+expect = "<S-F12>"
+
+[[key]]
+name = "Shift と Return"
+req = ["R3.3"]
+keycode = 0x24
+chars = "\r"
+chars_ignoring_mods = "\r"
+mods = ["shift"]
+expect = "<S-CR>"
+
+[[key]]
+name = "Shift とテンキーの Enter"
+req = ["R3.3"]
+keycode = 0x4C
+chars = "\u0003"
+chars_ignoring_mods = "\u0003"
+mods = ["shift"]
+expect = "<S-CR>"
+
+[[key]]
+name = "Shift と空白"
+req = ["R3.3"]
+keycode = 0x31
+chars = " "
+chars_ignoring_mods = " "
+mods = ["shift"]
+expect = "<S-Space>"
+
+[[key]]
+name = "Ctrl と空白"
+req = ["R3.3"]
+keycode = 0x31
+chars = "\u0000"
+chars_ignoring_mods = " "
+mods = ["ctrl"]
+expect = "<C-Space>"
+
+[[key]]
+name = "Option と空白"
+req = ["R3.3"]
+keycode = 0x31
+chars = " "
+chars_ignoring_mods = " "
+mods = ["alt"]
+expect = "<M-Space>"
+
+[[key]]
+name = "Ctrl と Shift と Tab"
+req = ["R3.3"]
+keycode = 0x30
+chars = "\u0019"
+chars_ignoring_mods = "\u0019"
+mods = ["ctrl", "shift"]
+expect = "<C-S-Tab>"
+
+[[key]]
+name = "Option と Left"
+req = ["R3.3"]
+keycode = 0x7B
+chars = ""
+chars_ignoring_mods = ""
+mods = ["alt"]
+expect = "<M-Left>"
+
+[[key]]
+name = "Cmd と Up"
+req = ["R3.3", "R3.10"]
+keycode = 0x7E
+chars = ""
+chars_ignoring_mods = ""
+mods = ["cmd"]
+expect = "<D-Up>"
+
+[[key]]
+name = "Option と Shift と Up"
+req = ["R3.3"]
+keycode = 0x7E
+chars = ""
+chars_ignoring_mods = ""
+mods = ["alt", "shift"]
+expect = "<M-S-Up>"
+
+[[key]]
+name = "Shift と Left"
+req = ["R3.3"]
+keycode = 0x7B
+chars = ""
+chars_ignoring_mods = ""
+mods = ["shift"]
+expect = "<S-Left>"
+
+[[key]]
+name = "Option と Delete"
+req = ["R3.3"]
+keycode = 0x33
+chars = "\u007f"
+chars_ignoring_mods = "\u007f"
+mods = ["alt"]
+expect = "<M-BS>"
+
+[[key]]
+name = "Cmd と Delete"
+req = ["R3.3", "R3.10"]
+keycode = 0x33
+chars = "\u007f"
+chars_ignoring_mods = "\u007f"
+mods = ["cmd"]
+expect = "<D-BS>"
+
+[[key]]
+name = "Shift と Esc"
+req = ["R3.3"]
+keycode = 0x35
+chars = "\u001b"
+chars_ignoring_mods = "\u001b"
+mods = ["shift"]
+expect = "<S-Esc>"
+
+[[key]]
+name = "Ctrl と Home"
+req = ["R3.3"]
+keycode = 0x73
+chars = ""
+chars_ignoring_mods = ""
+mods = ["ctrl"]
+expect = "<C-Home>"
+
+[[key]]
+name = "Shift と Forward Delete"
+req = ["R3.3"]
+keycode = 0x75
+chars = ""
+chars_ignoring_mods = ""
+mods = ["shift"]
+expect = "<S-Del>"
+
+[[key]]
+name = "Ctrl と F1"
+req = ["R3.3"]
+keycode = 0x7A
+chars = ""
+chars_ignoring_mods = ""
+mods = ["ctrl"]
+expect = "<C-F1>"
+
+[[key]]
+name = "Cmd と F5"
+req = ["R3.3", "R3.10"]
+keycode = 0x60
+chars = ""
+chars_ignoring_mods = ""
+mods = ["cmd"]
+expect = "<D-F5>"
+
+[[key]]
+name = "4 つの修飾をすべて押した Left"
+req = ["R3.3", "R3.10"]
+keycode = 0x7B
+chars = ""
+chars_ignoring_mods = ""
+mods = ["shift", "ctrl", "alt", "cmd"]
+expect = "<M-C-S-D-Left>"
+
+# ---------------------------------------------------------------- 修飾キーだけ
+
+[[key]]
+name = "Shift キーだけでは何も送らない"
+req = ["R3.3"]
+keycode = 0x38
+chars = ""
+chars_ignoring_mods = ""
+mods = ["shift"]
+expect_none = true
+
+[[key]]
+name = "右 Shift キーだけ"
+req = ["R3.3"]
+keycode = 0x3C
+chars = ""
+chars_ignoring_mods = ""
+mods = ["shift"]
+expect_none = true
+
+[[key]]
+name = "Ctrl キーだけ"
+req = ["R3.3"]
+keycode = 0x3B
+chars = ""
+chars_ignoring_mods = ""
+mods = ["ctrl"]
+expect_none = true
+
+[[key]]
+name = "Option キーだけ"
+req = ["R3.3"]
+keycode = 0x3A
+chars = ""
+chars_ignoring_mods = ""
+mods = ["alt"]
+expect_none = true
+
+[[key]]
+name = "Cmd キーだけ"
+req = ["R3.3"]
+keycode = 0x37
+chars = ""
+chars_ignoring_mods = ""
+mods = ["cmd"]
+expect_none = true
+
+[[key]]
+name = "右 Cmd キーだけ"
+req = ["R3.3"]
+keycode = 0x36
+chars = ""
+chars_ignoring_mods = ""
+mods = ["cmd"]
+expect_none = true
+
+[[key]]
+name = "Ctrl を押したまま Shift を足す"
+req = ["R3.3"]
+keycode = 0x38
+chars = ""
+chars_ignoring_mods = ""
+mods = ["ctrl", "shift"]
+expect_none = true
+
+[[key]]
+name = "CapsLock キーだけ"
+req = ["R3.3"]
+keycode = 0x39
+chars = ""
+chars_ignoring_mods = ""
+mods = []
+expect_none = true
+
+[[key]]
+name = "fn キーだけ"
+req = ["R3.3"]
+keycode = 0x3F
+chars = ""
+chars_ignoring_mods = ""
+mods = []
+expect_none = true
+
+# ---------------------------------------------------------------- 確定した文字列
+
+[[text]]
+name = "確定した文字列の < だけを置き換える"
+req = ["R3.5"]
+input = "a<b|c"
+expect = "a<lt>b|c"
+
+[[text]]
+name = "日本語はそのまま"
+req = ["R3.5"]
+input = "日本語"
+expect = "日本語"
+
+[[text]]
+name = "全角の句読点と括弧はそのまま"
+req = ["R3.5"]
+input = "「、」。"
+expect = "「、」。"
+
+[[text]]
+name = "絵文字と肌色の修飾はそのまま"
+req = ["R3.5"]
+input = "😀👍🏽"
+expect = "😀👍🏽"
+
+[[text]]
+name = "結合文字はそのまま"
+req = ["R3.5"]
+input = "é"
+expect = "é"
+
+[[text]]
+name = "< だけの文字列"
+req = ["R3.5"]
+input = "<"
+expect = "<lt>"
+
+[[text]]
+name = "続く < はそれぞれ置き換える"
+req = ["R3.5"]
+input = "<<"
+expect = "<lt><lt>"
+
+[[text]]
+name = "キー記法に見える文字列は文字列のまま送る"
+req = ["R3.5"]
+input = "<Esc>"
+expect = "<lt>Esc>"
+
+[[text]]
+name = "<lt> という文字列"
+req = ["R3.5"]
+input = "<lt>"
+expect = "<lt>lt>"
+
+[[text]]
+name = "> はそのまま"
+req = ["R3.5"]
+input = "a>b"
+expect = "a>b"
+
+[[text]]
+name = "\\ と | はそのまま"
+req = ["R3.5"]
+input = "\\|"
+expect = "\\|"
+
+[[text]]
+name = "空白はそのまま"
+req = ["R3.5"]
+input = "a b"
+expect = "a b"
+
+[[text]]
+name = "タブはそのまま"
+req = ["R3.5"]
+input = "a\tb"
+expect = "a\tb"
+
+[[text]]
+name = "空の文字列"
+req = ["R3.5"]
+input = ""
+expect = ""

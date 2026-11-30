@@ -1,0 +1,12 @@
+description = "nvim_ui_try_resize で大きさを 2 回変える"
+requirements = ["R2.4", "R6.1"]
+size = [40, 8]
+
+[[step]]
+input = "iresize の前の行<Esc>"
+
+[[step]]
+resize = [30, 6]
+
+[[step]]
+resize = [50, 10]

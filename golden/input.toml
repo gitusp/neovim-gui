@@ -1,0 +1,2703 @@
+# キーの経路 (input::route) と IME の扱い (input::Input)。
+# 期待値は spec.md の「ルート表」「cmdline の種類」「IME を通すときの扱い」から手で書いた。
+# cmdtype の手順は、フックの neovim_gui_cmdtype 通知である。通知は同じ操作の mode_change より前に届く。
+# 入力ソースを切り替える効果は Effect にないので、どの expect にも現れない (R3.11)。
+# ime は macSKK が呼ぶ callback の並びである。macSKK は多くの setMarkedText で
+# selectionRange に NSNotFound を渡すので、selected = 9223372036854775807 (NSNotFound) を使う。
+# golden.py check は、すべての send_key を keys.toml と同じ方法で nvim で確かめる。
+
+# ---------------------------------------------------------------- normal と生の経路
+
+[[case]]
+name = "Input::new は normal なので、かなモードの IME があっても j は生で届く"
+req = ["R3.1", "R3.2"]
+source = "decisions.md D5"
+
+[[case.step]]
+key = { keycode = 0x26, chars = "j", chars_ignoring_mods = "j" }
+route = "raw"
+ime = [{ set_marked_text = "j", selected = 9223372036854775807 }]
+expect = [{ send_key = "j" }]
+
+[[case.step]]
+key = { keycode = 0x26, chars = "j", chars_ignoring_mods = "j" }
+route = "raw"
+ime = [{ set_marked_text = "j", selected = 9223372036854775807 }]
+expect = [{ send_key = "j" }]
+
+[[case]]
+name = "r の後の replace では、かなモードの IME があっても生で届く"
+req = ["R3.1", "R3.2"]
+source = "spec.md ルート表"
+
+[[case.step]]
+mode = "replace"
+expect = []
+
+[[case.step]]
+key = { keycode = 0x00, chars = "a", chars_ignoring_mods = "a" }
+route = "raw"
+ime = [{ insert_text = "あ" }]
+expect = [{ send_key = "a" }]
+
+[[case]]
+name = "insert モードの Option 付きのキーは生で届く"
+req = ["R3.1", "R3.2"]
+
+[[case.step]]
+mode = "insert"
+expect = []
+
+[[case.step]]
+key = { keycode = 0x07, chars = "≈", chars_ignoring_mods = "x", mods = ["alt"] }
+route = "raw"
+ime = [{ insert_text = "≈" }]
+expect = [{ send_key = "<M-x>" }]
+
+[[case]]
+name = "insert モードの Cmd 付きのキーは生で届く"
+req = ["R3.1", "R3.2", "R3.10"]
+
+[[case.step]]
+mode = "insert"
+expect = []
+
+[[case.step]]
+key = { keycode = 0x01, chars = "s", chars_ignoring_mods = "s", mods = ["cmd"] }
+route = "raw"
+ime = []
+expect = [{ send_key = "<D-s>" }]
+
+# ---------------------------------------------------------------- 確定
+
+[[case]]
+name = "かなモードで a を押すと、marked text なしで「あ」が確定する"
+req = ["R3.5"]
+source = "decisions.md D1、macSKK InputController.swift の fixedText"
+
+[[case.step]]
+mode = "insert"
+expect = []
+
+[[case.step]]
+key = { keycode = 0x00, chars = "a", chars_ignoring_mods = "a" }
+route = "ime"
+ime = [{ insert_text = "あ" }]
+expect = [{ send_text = "あ" }]
+
+[[case]]
+name = "k で marked text が出て、a で「か」が確定し、preedit が消える"
+req = ["R3.5", "R3.6"]
+
+[[case.step]]
+mode = "insert"
+expect = []
+
+[[case.step]]
+key = { keycode = 0x28, chars = "k", chars_ignoring_mods = "k" }
+route = "ime"
+ime = [{ set_marked_text = "k", selected = 9223372036854775807 }]
+expect = [{ preedit = "k", cursor = 1 }]
+
+[[case.step]]
+key = { keycode = 0x00, chars = "a", chars_ignoring_mods = "a" }
+route = "ime"
+ime = [{ insert_text = "か" }]
+expect = [{ clear_preedit = true }, { send_text = "か" }]
+
+[[case]]
+name = "ascii モードで < を打つと <lt> が送られる"
+req = ["R3.5"]
+
+[[case.step]]
+mode = "insert"
+expect = []
+
+[[case.step]]
+key = { keycode = 0x2B, chars = "<", chars_ignoring_mods = "<", mods = ["shift"] }
+route = "ime"
+ime = [{ insert_text = "<" }]
+expect = [{ send_text = "<lt>" }]
+
+[[case]]
+name = "insertText の制御文字は取り除き、残りがなければ何も送らない"
+req = ["R3.5"]
+source = "spec.md の Disposition の表"
+
+[[case.step]]
+mode = "insert"
+expect = []
+
+[[case.step]]
+key = { keycode = 0x00, chars = "a", chars_ignoring_mods = "a" }
+route = "ime"
+ime = [{ insert_text = "あ\u0007" }]
+expect = [{ send_text = "あ" }]
+
+[[case.step]]
+key = { keycode = 0x24, chars = "\r", chars_ignoring_mods = "\r" }
+route = "ime"
+ime = [{ insert_text = "\r" }]
+expect = []
+
+# ---------------------------------------------------------------- IME が何も呼ばない
+
+[[case]]
+name = "かなモードの l は何も送らない"
+req = ["R3.4"]
+source = "macSKK #119"
+
+[[case.step]]
+mode = "insert"
+expect = []
+
+[[case.step]]
+key = { keycode = 0x25, chars = "l", chars_ignoring_mods = "l" }
+route = "ime"
+ime = []
+expect = []
+
+[[case]]
+name = "かなモードの q は何も送らない"
+req = ["R3.4"]
+source = "macSKK #119"
+
+[[case.step]]
+mode = "insert"
+expect = []
+
+[[case.step]]
+key = { keycode = 0x0C, chars = "q", chars_ignoring_mods = "q" }
+route = "ime"
+ime = []
+expect = []
+
+[[case]]
+name = "ascii モードの C-j は何も送らない"
+req = ["R3.1", "R3.4"]
+source = "macSKK #119"
+
+[[case.step]]
+mode = "insert"
+expect = []
+
+[[case.step]]
+key = { keycode = 0x26, chars = "\n", chars_ignoring_mods = "j", mods = ["ctrl"] }
+route = "ime"
+ime = []
+expect = []
+
+[[case]]
+name = "macSKK の互換モードが送る \\x0c と空の marked text は、preedit を残さず、何も送らない"
+req = ["R3.4", "R3.6"]
+source = "macSKK InputController.swift の modeChanged (insertBlankString)"
+
+[[case.step]]
+mode = "insert"
+expect = []
+
+[[case.step]]
+key = { keycode = 0x25, chars = "l", chars_ignoring_mods = "l" }
+route = "ime"
+ime = [
+  { set_marked_text = "\u000c", selected = 9223372036854775807 },
+  { set_marked_text = "", selected = 9223372036854775807 },
+]
+expect = []
+
+[[case]]
+name = "preedit があるときに互換モードの marked text が届くと、preedit を消す"
+req = ["R3.6"]
+source = "macSKK InputController.swift の modeChanged (insertBlankString)"
+
+[[case.step]]
+mode = "insert"
+expect = []
+
+[[case.step]]
+key = { keycode = 0x28, chars = "k", chars_ignoring_mods = "k" }
+route = "ime"
+ime = [{ set_marked_text = "k", selected = 9223372036854775807 }]
+expect = [{ preedit = "k", cursor = 1 }]
+
+[[case.step]]
+key = { keycode = 0x25, chars = "l", chars_ignoring_mods = "l" }
+route = "ime"
+ime = [
+  { set_marked_text = "\u000c", selected = 9223372036854775807 },
+  { set_marked_text = "", selected = 9223372036854775807 },
+]
+expect = [{ clear_preedit = true }]
+
+# ---------------------------------------------------------------- ▽ の状態
+
+[[case]]
+name = "▽ の状態で C-j を押すと、確定した文字列だけが送られ、改行は送られない"
+req = ["R3.1", "R3.5"]
+source = "macSKK #442"
+
+[[case.step]]
+mode = "insert"
+expect = []
+
+[[case.step]]
+key = { keycode = 0x00, chars = "A", chars_ignoring_mods = "A", mods = ["shift"] }
+route = "ime"
+ime = [
+  { set_marked_text = "▽", selected = 9223372036854775807 },
+  { set_marked_text = "▽あ", selected = 9223372036854775807 },
+]
+expect = [{ preedit = "▽", cursor = 1 }, { preedit = "▽あ", cursor = 2 }]
+
+[[case.step]]
+key = { keycode = 0x26, chars = "\n", chars_ignoring_mods = "j", mods = ["ctrl"] }
+route = "ime"
+ime = [{ insert_text = "あ" }]
+expect = [{ clear_preedit = true }, { send_text = "あ" }]
+
+[[case]]
+name = "確定の後に doCommandBySelector が呼ばれると、確定した文字列と元のキーの両方が送られる"
+req = ["R3.5", "R3.7"]
+
+[[case.step]]
+mode = "insert"
+expect = []
+
+[[case.step]]
+key = { keycode = 0x00, chars = "A", chars_ignoring_mods = "A", mods = ["shift"] }
+route = "ime"
+ime = [
+  { set_marked_text = "▽", selected = 9223372036854775807 },
+  { set_marked_text = "▽あ", selected = 9223372036854775807 },
+]
+expect = [{ preedit = "▽", cursor = 1 }, { preedit = "▽あ", cursor = 2 }]
+
+[[case.step]]
+key = { keycode = 0x24, chars = "\r", chars_ignoring_mods = "\r" }
+route = "ime"
+ime = [{ insert_text = "あ" }, { do_command = "insertNewline:" }]
+expect = [{ clear_preedit = true }, { send_text = "あ" }, { send_key = "<CR>" }]
+
+[[case]]
+name = "doCommandBySelector の後に insertText が来たら、最後の Acted に従い元のキーは送らない"
+req = ["R3.5", "R3.7"]
+source = "spec.md の「最後の Disposition」の表"
+
+[[case.step]]
+mode = "insert"
+expect = []
+
+[[case.step]]
+key = { keycode = 0x24, chars = "\r", chars_ignoring_mods = "\r" }
+route = "ime"
+ime = [{ do_command = "insertNewline:" }, { insert_text = "あ" }]
+expect = [{ send_text = "あ" }]
+
+[[case]]
+name = "IME が <Esc> で marked text を空にしたら、preedit を消し、<Esc> は送らない"
+req = ["R3.6"]
+source = "spec.md の Disposition の表。macSKK が実際にこう動くかは手動確認で見る"
+
+[[case.step]]
+mode = "insert"
+expect = []
+
+[[case.step]]
+key = { keycode = 0x28, chars = "K", chars_ignoring_mods = "K", mods = ["shift"] }
+route = "ime"
+ime = [{ set_marked_text = "▽k", selected = 9223372036854775807 }]
+expect = [{ preedit = "▽k", cursor = 2 }]
+
+[[case.step]]
+key = { keycode = 0x35, chars = "\u001b", chars_ignoring_mods = "\u001b" }
+route = "ime"
+ime = [{ set_marked_text = "", selected = 9223372036854775807 }]
+expect = [{ clear_preedit = true }]
+
+[[case]]
+name = "unmarkText は preedit を消し、何も送らない"
+req = ["R3.6"]
+source = "spec.md の Disposition の表"
+
+[[case.step]]
+mode = "insert"
+expect = []
+
+[[case.step]]
+key = { keycode = 0x28, chars = "k", chars_ignoring_mods = "k" }
+route = "ime"
+ime = [{ set_marked_text = "k", selected = 9223372036854775807 }]
+expect = [{ preedit = "k", cursor = 1 }]
+
+[[case.step]]
+key = { keycode = 0x35, chars = "\u001b", chars_ignoring_mods = "\u001b" }
+route = "ime"
+ime = [{ unmark_text = true }]
+expect = [{ clear_preedit = true }]
+
+# ---------------------------------------------------------------- preedit のカーソル
+
+[[case]]
+name = "preedit のカーソルは UTF-16 で数え、長さを超えないように切り詰める"
+req = ["R3.6"]
+
+[[case.step]]
+mode = "insert"
+expect = []
+
+[[case.step]]
+key = { keycode = 0x00, chars = "A", chars_ignoring_mods = "A", mods = ["shift"] }
+route = "ime"
+ime = [{ set_marked_text = "▽😀", selected = 1 }]
+expect = [{ preedit = "▽😀", cursor = 1 }]
+
+[[case.step]]
+key = { keycode = 0x7C, chars = "", chars_ignoring_mods = "" }
+route = "ime"
+ime = [{ set_marked_text = "▽😀", selected = 3 }]
+expect = [{ preedit = "▽😀", cursor = 3 }]
+
+[[case.step]]
+key = { keycode = 0x7C, chars = "", chars_ignoring_mods = "" }
+route = "ime"
+ime = [{ set_marked_text = "▽😀", selected = 4 }]
+expect = [{ preedit = "▽😀", cursor = 3 }]
+
+[[case.step]]
+key = { keycode = 0x7B, chars = "", chars_ignoring_mods = "" }
+route = "ime"
+ime = [{ set_marked_text = "▽😀", selected = 0 }]
+expect = [{ preedit = "▽😀", cursor = 0 }]
+
+[[case]]
+name = "setMarkedText の制御文字は取り除く"
+req = ["R3.6"]
+
+[[case.step]]
+mode = "insert"
+expect = []
+
+[[case.step]]
+key = { keycode = 0x28, chars = "k", chars_ignoring_mods = "k" }
+route = "ime"
+ime = [{ set_marked_text = "\u000ck", selected = 9223372036854775807 }]
+expect = [{ preedit = "k", cursor = 1 }]
+
+# ---------------------------------------------------------------- composition のないキー
+
+[[case]]
+name = "composition のない <Esc> は doCommandBySelector を経由して生のキーとして届く"
+req = ["R3.7"]
+
+[[case.step]]
+mode = "insert"
+expect = []
+
+[[case.step]]
+key = { keycode = 0x35, chars = "\u001b", chars_ignoring_mods = "\u001b" }
+route = "ime"
+ime = [{ do_command = "cancelOperation:" }]
+expect = [{ send_key = "<Esc>" }]
+
+[[case]]
+name = "composition のない矢印は doCommandBySelector を経由して生のキーとして届く"
+req = ["R3.7"]
+
+[[case.step]]
+mode = "insert"
+expect = []
+
+[[case.step]]
+key = { keycode = 0x7B, chars = "", chars_ignoring_mods = "" }
+route = "ime"
+ime = [{ do_command = "moveLeft:" }]
+expect = [{ send_key = "<Left>" }]
+
+[[case]]
+name = "composition のない C-c は doCommandBySelector を経由して生のキーとして届く"
+req = ["R3.1", "R3.7"]
+
+[[case.step]]
+mode = "insert"
+expect = []
+
+[[case.step]]
+key = { keycode = 0x08, chars = "\u0003", chars_ignoring_mods = "c", mods = ["ctrl"] }
+route = "ime"
+ime = [{ do_command = "noop:" }]
+expect = [{ send_key = "<C-C>" }]
+
+# ---------------------------------------------------------------- モードの変化
+
+[[case]]
+name = "preedit が残ったまま insert から normal に変わると、marked text を破棄し、preedit を消す"
+req = ["R3.8"]
+
+[[case.step]]
+mode = "insert"
+expect = []
+
+[[case.step]]
+key = { keycode = 0x28, chars = "k", chars_ignoring_mods = "k" }
+route = "ime"
+ime = [{ set_marked_text = "k", selected = 9223372036854775807 }]
+expect = [{ preedit = "k", cursor = 1 }]
+
+[[case.step]]
+mode = "normal"
+expect = [{ discard_marked_text = true }, { clear_preedit = true }]
+
+[[case.step]]
+key = { keycode = 0x26, chars = "j", chars_ignoring_mods = "j" }
+route = "raw"
+ime = [{ set_marked_text = "j", selected = 9223372036854775807 }]
+expect = [{ send_key = "j" }]
+
+[[case]]
+name = "preedit がなければ、insert から normal に変わっても何もしない"
+req = ["R3.8"]
+
+[[case.step]]
+mode = "insert"
+expect = []
+
+[[case.step]]
+key = { keycode = 0x00, chars = "a", chars_ignoring_mods = "a" }
+route = "ime"
+ime = [{ insert_text = "あ" }]
+expect = [{ send_text = "あ" }]
+
+[[case.step]]
+mode = "normal"
+expect = []
+
+[[case]]
+name = "経路が IME のまま変わるモードでは preedit を残し、生に変わるときに破棄する"
+req = ["R3.8"]
+
+[[case.step]]
+mode = "insert"
+expect = []
+
+[[case.step]]
+key = { keycode = 0x28, chars = "k", chars_ignoring_mods = "k" }
+route = "ime"
+ime = [{ set_marked_text = "k", selected = 9223372036854775807 }]
+expect = [{ preedit = "k", cursor = 1 }]
+
+[[case.step]]
+mode = "showmatch"
+expect = []
+
+[[case.step]]
+mode = "insert"
+expect = []
+
+[[case.step]]
+mode = "normal"
+expect = [{ discard_marked_text = true }, { clear_preedit = true }]
+
+[[case]]
+name = "insert で <C-o> を押すと、normal の間のキーは生で届き、insert に戻ると IME を通す"
+req = ["R3.1", "R3.2", "R3.11"]
+source = "decisions.md D7、testing.md の手動確認「<C-o>l の後に a」"
+
+[[case.step]]
+mode = "insert"
+expect = []
+
+[[case.step]]
+key = { keycode = 0x1F, chars = "\u000f", chars_ignoring_mods = "o", mods = ["ctrl"] }
+route = "ime"
+ime = [{ do_command = "insertNewlineIgnoringFieldEditor:" }]
+expect = [{ send_key = "<C-O>" }]
+
+[[case.step]]
+mode = "normal"
+expect = []
+
+[[case.step]]
+key = { keycode = 0x25, chars = "l", chars_ignoring_mods = "l" }
+route = "raw"
+ime = []
+expect = [{ send_key = "l" }]
+
+[[case.step]]
+mode = "insert"
+expect = []
+
+[[case.step]]
+key = { keycode = 0x00, chars = "a", chars_ignoring_mods = "a" }
+route = "ime"
+ime = [{ insert_text = "あ" }]
+expect = [{ send_text = "あ" }]
+
+# ---------------------------------------------------------------- cmdline の種類
+
+[[case]]
+name = ": の cmdline では、IME がかなモードでも w が生で届く"
+req = ["R3.1", "R3.2", "R3.11"]
+source = "decisions.md D7"
+
+[[case.step]]
+cmdtype = ":"
+expect = []
+
+[[case.step]]
+mode = "cmdline_normal"
+expect = []
+
+[[case.step]]
+key = { keycode = 0x0D, chars = "w", chars_ignoring_mods = "w" }
+route = "raw"
+ime = [{ set_marked_text = "w", selected = 9223372036854775807 }]
+expect = [{ send_key = "w" }]
+
+[[case.step]]
+key = { keycode = 0x24, chars = "\r", chars_ignoring_mods = "\r" }
+route = "raw"
+ime = [{ do_command = "insertNewline:" }]
+expect = [{ send_key = "<CR>" }]
+
+[[case.step]]
+cmdtype = ""
+expect = []
+
+[[case.step]]
+mode = "normal"
+expect = []
+
+[[case]]
+name = ": の中で <C-r>= に入ると生のまま、<Esc> で : に戻っても生のまま"
+req = ["R3.1", "R3.13"]
+source = "decisions.md D7 の「: の中で <C-r>=、<Esc>」"
+
+[[case.step]]
+cmdtype = ":"
+expect = []
+
+[[case.step]]
+mode = "cmdline_normal"
+expect = []
+
+[[case.step]]
+key = { keycode = 0x0F, chars = "\u0012", chars_ignoring_mods = "r", mods = ["ctrl"] }
+route = "raw"
+ime = []
+expect = [{ send_key = "<C-R>" }]
+
+[[case.step]]
+key = { keycode = 0x18, chars = "=", chars_ignoring_mods = "=" }
+route = "raw"
+ime = [{ insert_text = "＝" }]
+expect = [{ send_key = "=" }]
+
+[[case.step]]
+cmdtype = "="
+expect = []
+
+[[case.step]]
+key = { keycode = 0x12, chars = "1", chars_ignoring_mods = "1" }
+route = "raw"
+ime = [{ insert_text = "１" }]
+expect = [{ send_key = "1" }]
+
+[[case.step]]
+key = { keycode = 0x35, chars = "\u001b", chars_ignoring_mods = "\u001b" }
+route = "raw"
+ime = [{ do_command = "cancelOperation:" }]
+expect = [{ send_key = "<Esc>" }]
+
+[[case.step]]
+cmdtype = ":"
+expect = []
+
+[[case.step]]
+key = { keycode = 0x0D, chars = "w", chars_ignoring_mods = "w" }
+route = "raw"
+ime = [{ set_marked_text = "w", selected = 9223372036854775807 }]
+expect = [{ send_key = "w" }]
+
+[[case]]
+name = "/ の cmdline では IME を通す"
+req = ["R3.1", "R3.13"]
+source = "decisions.md D7"
+
+[[case.step]]
+cmdtype = "/"
+expect = []
+
+[[case.step]]
+mode = "cmdline_normal"
+expect = []
+
+[[case.step]]
+key = { keycode = 0x00, chars = "a", chars_ignoring_mods = "a" }
+route = "ime"
+ime = [{ insert_text = "あ" }]
+expect = [{ send_text = "あ" }]
+
+[[case.step]]
+key = { keycode = 0x28, chars = "k", chars_ignoring_mods = "k" }
+route = "ime"
+ime = [{ set_marked_text = "k", selected = 9223372036854775807 }]
+expect = [{ preedit = "k", cursor = 1 }]
+
+[[case.step]]
+key = { keycode = 0x00, chars = "a", chars_ignoring_mods = "a" }
+route = "ime"
+ime = [{ insert_text = "か" }]
+expect = [{ clear_preedit = true }, { send_text = "か" }]
+
+[[case.step]]
+key = { keycode = 0x24, chars = "\r", chars_ignoring_mods = "\r" }
+route = "ime"
+ime = [{ do_command = "insertNewline:" }]
+expect = [{ send_key = "<CR>" }]
+
+[[case]]
+name = "? の cmdline では IME を通す"
+req = ["R3.1", "R3.13"]
+
+[[case.step]]
+cmdtype = "?"
+expect = []
+
+[[case.step]]
+mode = "cmdline_normal"
+expect = []
+
+[[case.step]]
+key = { keycode = 0x00, chars = "a", chars_ignoring_mods = "a" }
+route = "ime"
+ime = [{ insert_text = "あ" }]
+expect = [{ send_text = "あ" }]
+
+[[case]]
+name = "input() の @ の cmdline では IME を通す"
+req = ["R3.1", "R3.13"]
+source = "decisions.md D7 の「:call input('x')<CR>」"
+
+[[case.step]]
+cmdtype = ":"
+expect = []
+
+[[case.step]]
+mode = "cmdline_normal"
+expect = []
+
+[[case.step]]
+key = { keycode = 0x24, chars = "\r", chars_ignoring_mods = "\r" }
+route = "raw"
+ime = [{ do_command = "insertNewline:" }]
+expect = [{ send_key = "<CR>" }]
+
+[[case.step]]
+cmdtype = ""
+expect = []
+
+[[case.step]]
+cmdtype = "@"
+expect = []
+
+[[case.step]]
+mode = "cmdline_normal"
+expect = []
+
+[[case.step]]
+key = { keycode = 0x00, chars = "a", chars_ignoring_mods = "a" }
+route = "ime"
+ime = [{ insert_text = "あ" }]
+expect = [{ send_text = "あ" }]
+
+[[case]]
+name = ":insert の - の cmdline では IME を通す"
+req = ["R3.1", "R3.13"]
+
+[[case.step]]
+cmdtype = "-"
+expect = []
+
+[[case.step]]
+mode = "cmdline_normal"
+expect = []
+
+[[case.step]]
+key = { keycode = 0x00, chars = "a", chars_ignoring_mods = "a" }
+route = "ime"
+ime = [{ insert_text = "あ" }]
+expect = [{ send_text = "あ" }]
+
+[[case]]
+name = "フックが入る前の cmdline は、種類が空文字列なので IME を通す"
+req = ["R3.1", "R3.13"]
+source = "spec.md の cmdline の種類"
+
+[[case.step]]
+mode = "cmdline_normal"
+expect = []
+
+[[case.step]]
+key = { keycode = 0x00, chars = "a", chars_ignoring_mods = "a" }
+route = "ime"
+ime = [{ insert_text = "あ" }]
+expect = [{ send_text = "あ" }]
+
+[[case]]
+name = "/ の cmdline で preedit が残ったまま種類が空になり normal に戻ると、marked text を破棄し、preedit を消す"
+req = ["R3.8"]
+
+[[case.step]]
+cmdtype = "/"
+expect = []
+
+[[case.step]]
+mode = "cmdline_normal"
+expect = []
+
+[[case.step]]
+key = { keycode = 0x28, chars = "k", chars_ignoring_mods = "k" }
+route = "ime"
+ime = [{ set_marked_text = "k", selected = 9223372036854775807 }]
+expect = [{ preedit = "k", cursor = 1 }]
+
+[[case.step]]
+cmdtype = ""
+expect = []
+
+[[case.step]]
+mode = "normal"
+expect = [{ discard_marked_text = true }, { clear_preedit = true }]
+
+[[case]]
+name = "/ で preedit があるときに種類が = に変わると、経路が生になり、marked text を破棄する"
+req = ["R3.8", "R3.13"]
+
+[[case.step]]
+cmdtype = "/"
+expect = []
+
+[[case.step]]
+mode = "cmdline_normal"
+expect = []
+
+[[case.step]]
+key = { keycode = 0x28, chars = "k", chars_ignoring_mods = "k" }
+route = "ime"
+ime = [{ set_marked_text = "k", selected = 9223372036854775807 }]
+expect = [{ preedit = "k", cursor = 1 }]
+
+[[case.step]]
+cmdtype = "="
+expect = [{ discard_marked_text = true }, { clear_preedit = true }]
+
+[[case.step]]
+key = { keycode = 0x12, chars = "1", chars_ignoring_mods = "1" }
+route = "raw"
+ime = [{ insert_text = "１" }]
+expect = [{ send_key = "1" }]
+
+[[case.step]]
+cmdtype = "/"
+expect = []
+
+[[case]]
+name = "insert の <C-r>= の式は生で打ち、insert に戻ると IME を通す"
+req = ["R3.1", "R3.13"]
+
+[[case.step]]
+mode = "insert"
+expect = []
+
+[[case.step]]
+cmdtype = "="
+expect = []
+
+[[case.step]]
+mode = "cmdline_normal"
+expect = []
+
+[[case.step]]
+key = { keycode = 0x12, chars = "1", chars_ignoring_mods = "1" }
+route = "raw"
+ime = [{ insert_text = "１" }]
+expect = [{ send_key = "1" }]
+
+[[case.step]]
+key = { keycode = 0x24, chars = "\r", chars_ignoring_mods = "\r" }
+route = "raw"
+ime = [{ do_command = "insertNewline:" }]
+expect = [{ send_key = "<CR>" }]
+
+[[case.step]]
+cmdtype = ""
+expect = []
+
+[[case.step]]
+mode = "insert"
+expect = []
+
+[[case.step]]
+key = { keycode = 0x00, chars = "a", chars_ignoring_mods = "a" }
+route = "ime"
+ime = [{ insert_text = "あ" }]
+expect = [{ send_text = "あ" }]
+
+# ---------------------------------------------------------------- terminal
+
+[[case]]
+name = "terminal のモードでも IME を通し、C-\\ C-n は生のキーとして届く"
+req = ["R3.1", "R3.7"]
+source = "decisions.md D9"
+
+[[case.step]]
+mode = "terminal"
+expect = []
+
+[[case.step]]
+key = { keycode = 0x00, chars = "a", chars_ignoring_mods = "a" }
+route = "ime"
+ime = [{ insert_text = "あ" }]
+expect = [{ send_text = "あ" }]
+
+[[case.step]]
+key = { keycode = 0x2A, chars = "\u001c", chars_ignoring_mods = "\\", mods = ["ctrl"] }
+route = "ime"
+ime = [{ do_command = "noop:" }]
+expect = [{ send_key = "<C-Bslash>" }]
+
+[[case.step]]
+key = { keycode = 0x2D, chars = "\u000e", chars_ignoring_mods = "n", mods = ["ctrl"] }
+route = "ime"
+ime = [{ do_command = "moveDown:" }]
+expect = [{ send_key = "<C-N>" }]
+
+[[case.step]]
+mode = "normal"
+expect = []
+
+# ---------------------------------------------------------------- ルート表
+# spec.md のルート表の各行を、cmdline の種類と修飾キーの組み合わせごとに並べた。
+# cmdline の種類は「cmdline の種類」の表のすべてと空文字列を含む。
+# 「問わない」行は、種類が空でない場合も並べた。
+# cmdline_hover は cmdline_ で始まるが表にないので「上記以外」に入る。
+
+[[route]]
+req = ["R3.1"]
+mode = "insert"
+cmdtype = ""
+mods = []
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "insert"
+cmdtype = ""
+mods = ["shift"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "insert"
+cmdtype = ""
+mods = ["ctrl"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "insert"
+cmdtype = ""
+mods = ["shift", "ctrl"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "insert"
+cmdtype = ""
+mods = ["alt"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "insert"
+cmdtype = ""
+mods = ["cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "insert"
+cmdtype = ""
+mods = ["shift", "ctrl", "alt", "cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "insert"
+cmdtype = "="
+mods = []
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "insert"
+cmdtype = "="
+mods = ["shift"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "insert"
+cmdtype = "="
+mods = ["ctrl"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "insert"
+cmdtype = "="
+mods = ["shift", "ctrl"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "insert"
+cmdtype = "="
+mods = ["alt"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "insert"
+cmdtype = "="
+mods = ["cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "insert"
+cmdtype = "="
+mods = ["shift", "ctrl", "alt", "cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "showmatch"
+cmdtype = ""
+mods = []
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "showmatch"
+cmdtype = ""
+mods = ["ctrl"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "showmatch"
+cmdtype = ""
+mods = ["alt"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "showmatch"
+cmdtype = ""
+mods = ["cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "showmatch"
+cmdtype = "="
+mods = []
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "showmatch"
+cmdtype = "="
+mods = ["ctrl"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "showmatch"
+cmdtype = "="
+mods = ["alt"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "showmatch"
+cmdtype = "="
+mods = ["cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_normal"
+cmdtype = ":"
+mods = []
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_normal"
+cmdtype = ":"
+mods = ["shift"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_normal"
+cmdtype = ":"
+mods = ["ctrl"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_normal"
+cmdtype = ":"
+mods = ["shift", "ctrl"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_normal"
+cmdtype = ":"
+mods = ["alt"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "cmdline_normal"
+cmdtype = ":"
+mods = ["cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "cmdline_normal"
+cmdtype = ":"
+mods = ["shift", "ctrl", "alt", "cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_normal"
+cmdtype = "="
+mods = []
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_normal"
+cmdtype = "="
+mods = ["shift"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_normal"
+cmdtype = "="
+mods = ["ctrl"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_normal"
+cmdtype = "="
+mods = ["shift", "ctrl"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_normal"
+cmdtype = "="
+mods = ["alt"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "cmdline_normal"
+cmdtype = "="
+mods = ["cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "cmdline_normal"
+cmdtype = "="
+mods = ["shift", "ctrl", "alt", "cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_normal"
+cmdtype = ">"
+mods = []
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_normal"
+cmdtype = ">"
+mods = ["shift"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_normal"
+cmdtype = ">"
+mods = ["ctrl"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_normal"
+cmdtype = ">"
+mods = ["shift", "ctrl"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_normal"
+cmdtype = ">"
+mods = ["alt"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "cmdline_normal"
+cmdtype = ">"
+mods = ["cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "cmdline_normal"
+cmdtype = ">"
+mods = ["shift", "ctrl", "alt", "cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_insert"
+cmdtype = ":"
+mods = []
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_insert"
+cmdtype = ":"
+mods = ["shift"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_insert"
+cmdtype = ":"
+mods = ["ctrl"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_insert"
+cmdtype = ":"
+mods = ["shift", "ctrl"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_insert"
+cmdtype = ":"
+mods = ["alt"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "cmdline_insert"
+cmdtype = ":"
+mods = ["cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "cmdline_insert"
+cmdtype = ":"
+mods = ["shift", "ctrl", "alt", "cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_insert"
+cmdtype = "="
+mods = []
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_insert"
+cmdtype = "="
+mods = ["shift"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_insert"
+cmdtype = "="
+mods = ["ctrl"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_insert"
+cmdtype = "="
+mods = ["shift", "ctrl"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_insert"
+cmdtype = "="
+mods = ["alt"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "cmdline_insert"
+cmdtype = "="
+mods = ["cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "cmdline_insert"
+cmdtype = "="
+mods = ["shift", "ctrl", "alt", "cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_insert"
+cmdtype = ">"
+mods = []
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_insert"
+cmdtype = ">"
+mods = ["shift"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_insert"
+cmdtype = ">"
+mods = ["ctrl"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_insert"
+cmdtype = ">"
+mods = ["shift", "ctrl"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_insert"
+cmdtype = ">"
+mods = ["alt"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "cmdline_insert"
+cmdtype = ">"
+mods = ["cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "cmdline_insert"
+cmdtype = ">"
+mods = ["shift", "ctrl", "alt", "cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_replace"
+cmdtype = ":"
+mods = []
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_replace"
+cmdtype = ":"
+mods = ["shift"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_replace"
+cmdtype = ":"
+mods = ["ctrl"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_replace"
+cmdtype = ":"
+mods = ["shift", "ctrl"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_replace"
+cmdtype = ":"
+mods = ["alt"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "cmdline_replace"
+cmdtype = ":"
+mods = ["cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "cmdline_replace"
+cmdtype = ":"
+mods = ["shift", "ctrl", "alt", "cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_replace"
+cmdtype = "="
+mods = []
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_replace"
+cmdtype = "="
+mods = ["shift"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_replace"
+cmdtype = "="
+mods = ["ctrl"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_replace"
+cmdtype = "="
+mods = ["shift", "ctrl"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_replace"
+cmdtype = "="
+mods = ["alt"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "cmdline_replace"
+cmdtype = "="
+mods = ["cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "cmdline_replace"
+cmdtype = "="
+mods = ["shift", "ctrl", "alt", "cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_replace"
+cmdtype = ">"
+mods = []
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_replace"
+cmdtype = ">"
+mods = ["shift"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_replace"
+cmdtype = ">"
+mods = ["ctrl"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_replace"
+cmdtype = ">"
+mods = ["shift", "ctrl"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_replace"
+cmdtype = ">"
+mods = ["alt"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "cmdline_replace"
+cmdtype = ">"
+mods = ["cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "cmdline_replace"
+cmdtype = ">"
+mods = ["shift", "ctrl", "alt", "cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_normal"
+cmdtype = "/"
+mods = []
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_normal"
+cmdtype = "/"
+mods = ["shift"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_normal"
+cmdtype = "/"
+mods = ["ctrl"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_normal"
+cmdtype = "/"
+mods = ["shift", "ctrl"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_normal"
+cmdtype = "/"
+mods = ["alt"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "cmdline_normal"
+cmdtype = "/"
+mods = ["cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "cmdline_normal"
+cmdtype = "/"
+mods = ["shift", "ctrl", "alt", "cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_normal"
+cmdtype = "?"
+mods = []
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_normal"
+cmdtype = "?"
+mods = ["shift"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_normal"
+cmdtype = "?"
+mods = ["ctrl"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_normal"
+cmdtype = "?"
+mods = ["shift", "ctrl"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_normal"
+cmdtype = "?"
+mods = ["alt"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "cmdline_normal"
+cmdtype = "?"
+mods = ["cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "cmdline_normal"
+cmdtype = "?"
+mods = ["shift", "ctrl", "alt", "cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_normal"
+cmdtype = "@"
+mods = []
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_normal"
+cmdtype = "@"
+mods = ["shift"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_normal"
+cmdtype = "@"
+mods = ["ctrl"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_normal"
+cmdtype = "@"
+mods = ["shift", "ctrl"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_normal"
+cmdtype = "@"
+mods = ["alt"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "cmdline_normal"
+cmdtype = "@"
+mods = ["cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "cmdline_normal"
+cmdtype = "@"
+mods = ["shift", "ctrl", "alt", "cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_normal"
+cmdtype = "-"
+mods = []
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_normal"
+cmdtype = "-"
+mods = ["shift"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_normal"
+cmdtype = "-"
+mods = ["ctrl"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_normal"
+cmdtype = "-"
+mods = ["shift", "ctrl"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_normal"
+cmdtype = "-"
+mods = ["alt"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "cmdline_normal"
+cmdtype = "-"
+mods = ["cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "cmdline_normal"
+cmdtype = "-"
+mods = ["shift", "ctrl", "alt", "cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_normal"
+cmdtype = ""
+mods = []
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_normal"
+cmdtype = ""
+mods = ["shift"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_normal"
+cmdtype = ""
+mods = ["ctrl"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_normal"
+cmdtype = ""
+mods = ["shift", "ctrl"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_normal"
+cmdtype = ""
+mods = ["alt"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "cmdline_normal"
+cmdtype = ""
+mods = ["cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "cmdline_normal"
+cmdtype = ""
+mods = ["shift", "ctrl", "alt", "cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_insert"
+cmdtype = "/"
+mods = []
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_insert"
+cmdtype = "/"
+mods = ["shift"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_insert"
+cmdtype = "/"
+mods = ["ctrl"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_insert"
+cmdtype = "/"
+mods = ["shift", "ctrl"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_insert"
+cmdtype = "/"
+mods = ["alt"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "cmdline_insert"
+cmdtype = "/"
+mods = ["cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "cmdline_insert"
+cmdtype = "/"
+mods = ["shift", "ctrl", "alt", "cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_insert"
+cmdtype = "?"
+mods = []
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_insert"
+cmdtype = "?"
+mods = ["shift"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_insert"
+cmdtype = "?"
+mods = ["ctrl"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_insert"
+cmdtype = "?"
+mods = ["shift", "ctrl"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_insert"
+cmdtype = "?"
+mods = ["alt"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "cmdline_insert"
+cmdtype = "?"
+mods = ["cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "cmdline_insert"
+cmdtype = "?"
+mods = ["shift", "ctrl", "alt", "cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_insert"
+cmdtype = "@"
+mods = []
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_insert"
+cmdtype = "@"
+mods = ["shift"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_insert"
+cmdtype = "@"
+mods = ["ctrl"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_insert"
+cmdtype = "@"
+mods = ["shift", "ctrl"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_insert"
+cmdtype = "@"
+mods = ["alt"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "cmdline_insert"
+cmdtype = "@"
+mods = ["cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "cmdline_insert"
+cmdtype = "@"
+mods = ["shift", "ctrl", "alt", "cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_insert"
+cmdtype = "-"
+mods = []
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_insert"
+cmdtype = "-"
+mods = ["shift"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_insert"
+cmdtype = "-"
+mods = ["ctrl"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_insert"
+cmdtype = "-"
+mods = ["shift", "ctrl"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_insert"
+cmdtype = "-"
+mods = ["alt"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "cmdline_insert"
+cmdtype = "-"
+mods = ["cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "cmdline_insert"
+cmdtype = "-"
+mods = ["shift", "ctrl", "alt", "cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_insert"
+cmdtype = ""
+mods = []
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_insert"
+cmdtype = ""
+mods = ["shift"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_insert"
+cmdtype = ""
+mods = ["ctrl"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_insert"
+cmdtype = ""
+mods = ["shift", "ctrl"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_insert"
+cmdtype = ""
+mods = ["alt"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "cmdline_insert"
+cmdtype = ""
+mods = ["cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "cmdline_insert"
+cmdtype = ""
+mods = ["shift", "ctrl", "alt", "cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_replace"
+cmdtype = "/"
+mods = []
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_replace"
+cmdtype = "/"
+mods = ["shift"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_replace"
+cmdtype = "/"
+mods = ["ctrl"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_replace"
+cmdtype = "/"
+mods = ["shift", "ctrl"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_replace"
+cmdtype = "/"
+mods = ["alt"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "cmdline_replace"
+cmdtype = "/"
+mods = ["cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "cmdline_replace"
+cmdtype = "/"
+mods = ["shift", "ctrl", "alt", "cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_replace"
+cmdtype = "?"
+mods = []
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_replace"
+cmdtype = "?"
+mods = ["shift"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_replace"
+cmdtype = "?"
+mods = ["ctrl"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_replace"
+cmdtype = "?"
+mods = ["shift", "ctrl"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_replace"
+cmdtype = "?"
+mods = ["alt"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "cmdline_replace"
+cmdtype = "?"
+mods = ["cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "cmdline_replace"
+cmdtype = "?"
+mods = ["shift", "ctrl", "alt", "cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_replace"
+cmdtype = "@"
+mods = []
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_replace"
+cmdtype = "@"
+mods = ["shift"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_replace"
+cmdtype = "@"
+mods = ["ctrl"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_replace"
+cmdtype = "@"
+mods = ["shift", "ctrl"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_replace"
+cmdtype = "@"
+mods = ["alt"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "cmdline_replace"
+cmdtype = "@"
+mods = ["cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "cmdline_replace"
+cmdtype = "@"
+mods = ["shift", "ctrl", "alt", "cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_replace"
+cmdtype = "-"
+mods = []
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_replace"
+cmdtype = "-"
+mods = ["shift"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_replace"
+cmdtype = "-"
+mods = ["ctrl"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_replace"
+cmdtype = "-"
+mods = ["shift", "ctrl"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_replace"
+cmdtype = "-"
+mods = ["alt"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "cmdline_replace"
+cmdtype = "-"
+mods = ["cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "cmdline_replace"
+cmdtype = "-"
+mods = ["shift", "ctrl", "alt", "cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_replace"
+cmdtype = ""
+mods = []
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_replace"
+cmdtype = ""
+mods = ["shift"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_replace"
+cmdtype = ""
+mods = ["ctrl"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_replace"
+cmdtype = ""
+mods = ["shift", "ctrl"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_replace"
+cmdtype = ""
+mods = ["alt"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "cmdline_replace"
+cmdtype = ""
+mods = ["cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "cmdline_replace"
+cmdtype = ""
+mods = ["shift", "ctrl", "alt", "cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "terminal"
+cmdtype = ""
+mods = []
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "terminal"
+cmdtype = ""
+mods = ["shift"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "terminal"
+cmdtype = ""
+mods = ["ctrl"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "terminal"
+cmdtype = ""
+mods = ["shift", "ctrl"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "terminal"
+cmdtype = ""
+mods = ["alt"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "terminal"
+cmdtype = ""
+mods = ["cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "terminal"
+cmdtype = ""
+mods = ["shift", "ctrl", "alt", "cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "terminal"
+cmdtype = ":"
+mods = []
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "terminal"
+cmdtype = ":"
+mods = ["shift"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "terminal"
+cmdtype = ":"
+mods = ["ctrl"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "terminal"
+cmdtype = ":"
+mods = ["shift", "ctrl"]
+expect = "ime"
+
+[[route]]
+req = ["R3.1"]
+mode = "terminal"
+cmdtype = ":"
+mods = ["alt"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "terminal"
+cmdtype = ":"
+mods = ["cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "terminal"
+cmdtype = ":"
+mods = ["shift", "ctrl", "alt", "cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "normal"
+cmdtype = ""
+mods = []
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "normal"
+cmdtype = ""
+mods = ["shift"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "normal"
+cmdtype = ""
+mods = ["ctrl"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "normal"
+cmdtype = ""
+mods = ["shift", "ctrl"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "normal"
+cmdtype = ""
+mods = ["alt"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "normal"
+cmdtype = ""
+mods = ["cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "normal"
+cmdtype = ""
+mods = ["shift", "ctrl", "alt", "cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "normal"
+cmdtype = ":"
+mods = []
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "normal"
+cmdtype = ":"
+mods = ["shift"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "normal"
+cmdtype = ":"
+mods = ["ctrl"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "normal"
+cmdtype = ":"
+mods = ["shift", "ctrl"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "normal"
+cmdtype = ":"
+mods = ["alt"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "normal"
+cmdtype = ":"
+mods = ["cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "normal"
+cmdtype = ":"
+mods = ["shift", "ctrl", "alt", "cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "normal"
+cmdtype = "/"
+mods = []
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "normal"
+cmdtype = "/"
+mods = ["shift"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "normal"
+cmdtype = "/"
+mods = ["ctrl"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "normal"
+cmdtype = "/"
+mods = ["shift", "ctrl"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "normal"
+cmdtype = "/"
+mods = ["alt"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "normal"
+cmdtype = "/"
+mods = ["cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "normal"
+cmdtype = "/"
+mods = ["shift", "ctrl", "alt", "cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "visual"
+cmdtype = ""
+mods = []
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "visual"
+cmdtype = ""
+mods = ["ctrl"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "visual"
+cmdtype = ""
+mods = ["alt"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "visual"
+cmdtype = ""
+mods = ["cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "operator"
+cmdtype = ""
+mods = []
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "operator"
+cmdtype = ""
+mods = ["ctrl"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "operator"
+cmdtype = ""
+mods = ["alt"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "operator"
+cmdtype = ""
+mods = ["cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "replace"
+cmdtype = ""
+mods = []
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "replace"
+cmdtype = ""
+mods = ["ctrl"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "replace"
+cmdtype = ""
+mods = ["alt"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "replace"
+cmdtype = ""
+mods = ["cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "more"
+cmdtype = ""
+mods = []
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "more"
+cmdtype = ""
+mods = ["ctrl"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "more"
+cmdtype = ""
+mods = ["alt"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "more"
+cmdtype = ""
+mods = ["cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "visual_select"
+cmdtype = ""
+mods = []
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "visual_select"
+cmdtype = ""
+mods = ["ctrl"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "visual_select"
+cmdtype = ""
+mods = ["alt"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "visual_select"
+cmdtype = ""
+mods = ["cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_hover"
+cmdtype = ""
+mods = []
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_hover"
+cmdtype = ""
+mods = ["shift"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_hover"
+cmdtype = ""
+mods = ["ctrl"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_hover"
+cmdtype = ""
+mods = ["shift", "ctrl"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "cmdline_hover"
+cmdtype = ""
+mods = ["alt"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "cmdline_hover"
+cmdtype = ""
+mods = ["cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "cmdline_hover"
+cmdtype = ""
+mods = ["shift", "ctrl", "alt", "cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "more_lastline"
+cmdtype = ""
+mods = []
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "more_lastline"
+cmdtype = ""
+mods = ["ctrl"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "more_lastline"
+cmdtype = ""
+mods = ["alt"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "more_lastline"
+cmdtype = ""
+mods = ["cmd"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "unknown_mode"
+cmdtype = ""
+mods = []
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "unknown_mode"
+cmdtype = ""
+mods = ["ctrl"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1"]
+mode = "unknown_mode"
+cmdtype = ""
+mods = ["alt"]
+expect = "raw"
+
+[[route]]
+req = ["R3.1", "R3.10"]
+mode = "unknown_mode"
+cmdtype = ""
+mods = ["cmd"]
+expect = "raw"

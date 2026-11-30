@@ -1,0 +1,15 @@
+size 30x8
+cursor 5 0
+mode normal
+cmdtype 
+guifont SF Mono,Menlo,Monaco,Courier New,monospace
+linespace 0
+--
+|line 95                       |
+|line 96                       |
+|line 97                       |
+|line 98                       |
+|line 99                       |
+|line 100                      |
+|< Name] [+] 100,1          Bot|
+|                              |

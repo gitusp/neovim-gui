@@ -1,0 +1,151 @@
+description = "色と属性を probe で確かめる。既定の色も確かめる"
+requirements = ["R4.4"]
+size = [40, 6]
+
+[[step]]
+lua = '''
+vim.cmd([[
+  hi Normal guifg=#e0e0e0 guibg=#202020 guisp=#ff00ff
+  hi GoldenFg guifg=#ff0000
+  hi GoldenBg guibg=#00ff00
+  hi GoldenSp gui=undercurl guisp=#0000ff
+  hi GoldenBold gui=bold
+  hi GoldenItalic gui=italic
+  hi GoldenUnder gui=underline
+  hi GoldenStrike gui=strikethrough
+  hi GoldenRev gui=reverse
+  hi GoldenAll guifg=#123456 guibg=#abcdef guisp=#fedcba gui=bold,italic,underline,strikethrough,reverse
+]])
+vim.api.nvim_buf_set_lines(0, 0, -1, false, { 'fg bg sp bold italic under', 'strike rev all plain' })
+local ns = vim.api.nvim_create_namespace('golden')
+for _, m in ipairs({
+  { 0, 0, 2, 'GoldenFg' }, { 0, 3, 2, 'GoldenBg' }, { 0, 6, 2, 'GoldenSp' }, { 0, 9, 4, 'GoldenBold' },
+  { 0, 14, 6, 'GoldenItalic' }, { 0, 21, 5, 'GoldenUnder' }, { 1, 0, 6, 'GoldenStrike' }, { 1, 7, 3, 'GoldenRev' },
+  { 1, 11, 3, 'GoldenAll' },
+}) do
+  vim.api.nvim_buf_set_extmark(0, ns, m[1], m[2], { end_col = m[2] + m[3], hl_group = m[4] })
+end
+'''
+
+[[step]]
+command = "hi Normal guifg=#000000 guibg=#ffffff guisp=#00ffff"
+
+# fg
+[[probe]]
+step = 1
+row = 0
+col = 0
+foreground = 0xff0000
+background = "none"
+special = "none"
+bold = false
+
+# bg
+[[probe]]
+step = 1
+row = 0
+col = 4
+foreground = "none"
+background = 0x00ff00
+
+# sp: undercurl with a special color
+[[probe]]
+step = 1
+row = 0
+col = 6
+special = 0x0000ff
+undercurl = true
+underline = false
+
+# bold
+[[probe]]
+step = 1
+row = 0
+col = 12
+bold = true
+italic = false
+
+# italic
+[[probe]]
+step = 1
+row = 0
+col = 14
+italic = true
+bold = false
+
+# under
+[[probe]]
+step = 1
+row = 0
+col = 21
+underline = true
+undercurl = false
+
+# strike
+[[probe]]
+step = 1
+row = 1
+col = 0
+strikethrough = true
+reverse = false
+
+# rev
+[[probe]]
+step = 1
+row = 1
+col = 7
+reverse = true
+strikethrough = false
+
+# all
+[[probe]]
+step = 1
+row = 1
+col = 13
+foreground = 0x123456
+background = 0xabcdef
+special = 0xfedcba
+bold = true
+italic = true
+underline = true
+undercurl = false
+strikethrough = true
+reverse = true
+
+# plain: no hl_attr_define colors, the default colors come from default_colors_set
+[[probe]]
+step = 1
+row = 1
+col = 15
+foreground = "none"
+background = "none"
+special = "none"
+bold = false
+italic = false
+underline = false
+undercurl = false
+strikethrough = false
+reverse = false
+default_colors = [0xe0e0e0, 0x202020, 0xff00ff]
+
+# the space between words keeps the default colors too
+[[probe]]
+step = 1
+row = 0
+col = 2
+foreground = "none"
+background = "none"
+
+[[probe]]
+step = 2
+row = 1
+col = 15
+foreground = "none"
+background = "none"
+default_colors = [0x000000, 0xffffff, 0x00ffff]
+
+[[probe]]
+step = 2
+row = 0
+col = 0
+foreground = 0xff0000

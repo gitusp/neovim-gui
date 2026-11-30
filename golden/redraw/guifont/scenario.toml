@@ -1,0 +1,7 @@
+description = "起動中に設定した guifont と linespace"
+requirements = ["R5.1", "R5.2"]
+size = [40, 6]
+args = ["--cmd", "set guifont=PlemolJP\\ Console\\ NF\\ Medium:h12 linespace=2"]
+
+[[step]]
+command = "set guifont=Foo\\\\,Bar:h11.5:w7,\\ Menlo linespace=-1"

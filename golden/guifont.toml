@@ -1,0 +1,131 @@
+# font::parse_guifont。期待値は spec.md の「guifont の書式」から手で書いた。
+# 高さや幅のない要素は None になる。12 ポイントや「0 の送り幅」を補うのは呼び出し側である。
+
+[[case]]
+name = "testing.md の例"
+req = ["R5.1"]
+input = "Foo\\,Bar:h11.5:w7, Menlo"
+expect = [{ name = "Foo,Bar", height = 11.5, width = 7.0 }, { name = "Menlo" }]
+
+[[case]]
+name = "名前と高さ"
+req = ["R5.1"]
+input = "PlemolJP Console NF Medium:h12"
+expect = [{ name = "PlemolJP Console NF Medium", height = 12.0 }]
+
+[[case]]
+name = "5 つの名前。高さと幅はなし"
+req = ["R5.1"]
+input = "SF Mono,Menlo,Monaco,Courier New,monospace"
+expect = [
+  { name = "SF Mono" },
+  { name = "Menlo" },
+  { name = "Monaco" },
+  { name = "Courier New" },
+  { name = "monospace" },
+]
+
+[[case]]
+name = "\\, はカンマそのもの"
+req = ["R5.1"]
+input = "Foo\\,Bar:h11.5:w7"
+expect = [{ name = "Foo,Bar", height = 11.5, width = 7.0 }]
+
+[[case]]
+name = "名前の途中の \\, と区切りのカンマ"
+req = ["R5.1"]
+input = "A\\,B\\,C,D"
+expect = [{ name = "A,B,C" }, { name = "D" }]
+
+[[case]]
+name = "カンマの後の空白は無視する"
+req = ["R5.1"]
+input = "Menlo,   Monaco"
+expect = [{ name = "Menlo" }, { name = "Monaco" }]
+
+[[case]]
+name = "名前の中の空白は残す"
+req = ["R5.1"]
+input = "Courier New:h14, Hiragino Sans"
+expect = [{ name = "Courier New", height = 14.0 }, { name = "Hiragino Sans" }]
+
+[[case]]
+name = "要素ごとに高さと幅を持つ"
+req = ["R5.1"]
+input = "PlemolJP Console NF Medium:h12,Menlo:h13:w8"
+expect = [
+  { name = "PlemolJP Console NF Medium", height = 12.0 },
+  { name = "Menlo", height = 13.0, width = 8.0 },
+]
+
+[[case]]
+name = "幅だけ"
+req = ["R5.1"]
+input = "Menlo:w8"
+expect = [{ name = "Menlo", width = 8.0 }]
+
+[[case]]
+name = "幅が先、高さが後"
+req = ["R5.1"]
+input = "Menlo:w7.5:h14"
+expect = [{ name = "Menlo", height = 14.0, width = 7.5 }]
+
+[[case]]
+name = "小数の高さ"
+req = ["R5.1"]
+input = "Menlo:h10.25"
+expect = [{ name = "Menlo", height = 10.25 }]
+
+[[case]]
+name = "ほかのオプションは無視する"
+req = ["R5.1"]
+input = "Menlo:h13:b:i:cANSI:qDRAFT"
+expect = [{ name = "Menlo", height = 13.0 }]
+
+[[case]]
+name = "ほかのオプションの間の高さと幅も読む"
+req = ["R5.1"]
+input = "Menlo:b:w8:i:h15"
+expect = [{ name = "Menlo", height = 15.0, width = 8.0 }]
+
+[[case]]
+name = "空の文字列は空の一覧"
+req = ["R5.1"]
+input = ""
+expect = []
+
+[[case]]
+name = "空の要素は飛ばす"
+req = ["R5.1"]
+input = "Menlo,,Monaco"
+expect = [{ name = "Menlo" }, { name = "Monaco" }]
+
+[[case]]
+name = "先頭と末尾の空の要素は飛ばす"
+req = ["R5.1"]
+input = ",Menlo,"
+expect = [{ name = "Menlo" }]
+
+[[case]]
+name = "カンマの後が空白だけの要素は空の要素として飛ばす"
+req = ["R5.1"]
+input = "Menlo, "
+expect = [{ name = "Menlo" }]
+
+[[case]]
+name = "* だけは空の一覧"
+req = ["R5.1"]
+input = "*"
+expect = []
+
+[[case]]
+name = "* の要素は飛ばす"
+req = ["R5.1"]
+input = "*,Menlo,*"
+expect = [{ name = "Menlo" }]
+
+[[case]]
+name = "日本語の名前"
+req = ["R5.1"]
+input = "ヒラギノ角ゴシック W3:h12"
+expect = [{ name = "ヒラギノ角ゴシック W3", height = 12.0 }]

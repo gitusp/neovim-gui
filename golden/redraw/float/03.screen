@@ -1,0 +1,17 @@
+size 40x10
+cursor 4 11
+mode normal
+cmdtype 
+guifont SF Mono,Menlo,Monaco,Courier New,monospace
+linespace 0
+--
+|background line 1                       |
+|background line 2                       |
+|backgr┌────────────┐                    |
+|backgr│float       │                    |
+|backgr│日本語      │                    |
+|backgr└────────────┘                    |
+|background line 7                       |
+|background line 8                       |
+|[No Name] [+]         1,1            All|
+|                      2,7-5         All |
