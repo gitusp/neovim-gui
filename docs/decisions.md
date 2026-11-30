@@ -148,6 +148,7 @@ macSKK の issue に、terminal での失敗が記録されている。GUI は�
 | `l`、`q`、`C-j` でモードを切り替えると、その文字や改行が入る | Kitty、Alacritty、LINE。#119 | IME が callback を呼ばなければ何も送らない。R3.4 |
 | `C-j` で確定すると文字が消え、改行が入る | Ghostty 1.1.1 から 1.4.0 未満。#442 | Ctrl 付きのキーも先に IME に渡す。R3.1 |
 | marked text のない確定が落ちる | winit。D1 | `insertText` は常に送る。R3.5 |
+| `cancel` に割り当てていない `<Esc>` が落ちる | この GUI。issue #4、D20 | `insertText` の制御文字も送る。R3.5 |
 
 WezTerm は `ImeDisposition` という 3 つの状態で同じ規則を実装している。`window/src/os/macos/window.rs` の 2761 行目付近で確認した。同じ箇所には、IME が b、f、j、m、p、q、v、x のキーリピートを飲み込むという記述がある。これらはアクセント候補のない文字なので、原因は長押しのアクセント入力だと推測している。GUI は `ApplePressAndHoldEnabled = NO` を登録する。
 
@@ -351,6 +352,58 @@ GUI は最初のフレームで `activate` を呼ぶ。以前の AppKit テス�
 - 余白が p のとき、角のセルの角の点が円弧の内側にある条件は `p ≥ r × (1 - 1/√2)` である。r が 16 ポイントなら、p は 4.7 ポイント以上になる。
 - 円弧の縁は約 1 ピクセルぼかして描かれるので、5 ポイントでは縁に触れる。そこで 6 ポイントにした。
 - 角の丸みの半径を得る公開の API はない。macOS の版で半径が変わったら、この値を測り直す。
+
+## D20 insertText の制御文字は取り除かない
+
+issue #4 では、insert モードで `<Esc>` を押しても normal モードに戻らなかった。使う人の macSKK 2.18.3 はかなモードで、`cancel` を Ctrl+g だけに割り当てている。macSKK の既定の設定は、`<Esc>` と Ctrl+g を `cancel` に割り当てる。
+
+macSKK 2.18.3 のソースで、どの操作にも割り当てていない `<Esc>` の扱いを確かめた。表の文字列は、使う人の設定 `showsMarkedTextMarker = NO` のときのものである。
+
+| 状態 | macSKK が呼ぶ callback |
+|---|---|
+| 未確定の文字列がない | `insertText("\u{1b}")` |
+| `k` の後 | `setMarkedText("\u{1b}")` |
+| `K` の後 (▽) | `setMarkedText("")`、`setMarkedText("\u{1b}")` |
+
+- 未確定の文字列がないと、[`StateMachine.swift`](https://github.com/mtgto/macSKK/blob/2.18.3/macSKK/StateMachine.swift) の `handleNormal` は `handleNormalPrintable` に進む。ESC はローマ字の規則にないので、`addFixedText` が `event.characters` をそのまま確定する。
+- 未確定の文字列があると、`handleComposingPrintable` が ESC を未確定の文字列に足す。
+- どの状態でも、macSKK はキーを処理したと返す。そのため AppKit は `doCommandBySelector` を呼ばない。
+- 3 行目の空文字列は、[`InputController.swift`](https://github.com/mtgto/macSKK/blob/2.18.3/macSKK/InputController.swift) の回避策が送る。この回避策は、未確定の文字列が ▽ と 1 文字だけのときに働く。
+
+WezTerm は、`insertText` の文字列をそのまま pty に書く。`window.rs` の `insert_text_replacement_range` は、1 文字の文字列を `KeyCode::Char` にする。[termwiz の `input.rs`](https://github.com/wezterm/wezterm/blob/main/termwiz/src/input.rs) は、修飾のない `Char` をその文字のまま書く。そのため WezTerm では、ESC が nvim に届き、insert モードを抜ける。
+
+GUI は、`insertText` の文字列から制御文字を取り除いていた。そのため ESC は空になり、GUI は何も送らなかった。この規則に測定の根拠はなかった。
+
+nvim は、`nvim_input` で受けた ESC のバイトを `<Esc>` として扱う。nvim 0.12.6 を `--clean -n -i NONE --headless` で 3 回動かし、3 回とも次の結果だった。
+
+- `nvim_input("\27")` の後の `keytrans(getcharstr(-1, {simplify = false}))` は `<Esc>` だった。先読みは残らなかった。
+- `nvim_input("ix\27")` の後、モードは `n`、行は `x` だった。
+
+そこで GUI は、`insertText` の制御文字を取り除かずに送る。`setMarkedText` の制御文字は、これまでどおり取り除く。macSKK の互換モードが、marked text で `"\x0c"` を送るからである (R3.6)。
+
+未確定の文字列があるときの `<Esc>` では、insert モードを抜けない。macSKK が ESC を未確定の文字列に足すからである。WezTerm にも同じ callback が届き、何も送らない。`<Esc>` で未確定の文字列を取り消したいなら、macSKK の `cancel` に `<Esc>` を割り当てる。
+
+テンキーの Enter も、macSKK のどの操作にも割り当てられていない。WezTerm の `window.rs` によると、テンキーの Enter の `characters` は Ctrl+c と同じ `"\u{3}"` である。macSKK はそれを `insertText` で確定するので、nvim は `<C-C>` として受け取るはずだ。WezTerm でも同じになる。これは確かめていない。
+
+### 前面にないアプリでは、キーは macSKK に届かない
+
+AppKit テストと同じ `run_inactive` で GUI を起動し、`sendEvent:` でキーを送った。macOS 27.0.1、nvim 0.12.6 で、各キーを 1 回ずつ送った。キーは macSKK に届かなかった。
+
+- 入力ソースは macSKK のかなモードだった。ビューの `inputContext` の `selectedKeyboardInputSource` も `net.mtgto.inputmethod.macSKK.hiragana` だった。
+- `NSTextInputContext.currentInputContext` は nil だった。アプリは active でなく、ウィンドウは key でなかった。
+- `k` は `insertText("k")` で届き、`<Esc>` は `doCommandBySelector` の `cancelOperation:` で届いた。macSKK に届いたなら、`k` は marked text になる。
+- ビューの `inputContext` の `activate` を呼んでも、結果は同じだった。
+- AppKit テストの手順 12 でも、かなモードの `a` は `a` のまま入った (1 回)。
+
+そのため、本物の macSKK の動きは AppKit テストでは確かめられない。アプリを前面に出せば届くが、使う人のキーを奪う ([D17](#d17-ctrl-と-cmd-のキーは-performkeyequivalent-で受ける))。そこで、ビューの `interpretKeyEvents:` を、上の表のとおりに callback を呼ぶものに差し替えて確かめた。キーを受けてから nvim に送るまでの残りの経路は、GUI のものをそのまま使った。各状態 1 回である。
+
+| 状態 | 結果 |
+|---|---|
+| 未確定の文字列がない | `insertText("\u{1b}")` の後、何も送らず、insert のまま |
+| `k` の後 | preedit を消し、何も送らず、insert のまま |
+| `K` の後 | preedit を消し、何も送らず、insert のまま |
+
+本物の macSKK での確認は、[testing.md の手動確認](testing.md#手動で確認すること) で行う。
 
 ## D21 文字の形は font smoothing なしでラスタライズする
 
