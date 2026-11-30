@@ -1,6 +1,4 @@
-#![allow(unused_variables)]
-
-use crate::keys::{KeyEvent, Mods};
+use crate::keys::{self, KeyEvent, Mods};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Route {
@@ -22,48 +20,128 @@ pub enum KeyDown {
     AskIme,
 }
 
+const NO_MODS: Mods = Mods {
+    shift: false,
+    ctrl: false,
+    alt: false,
+    cmd: false,
+};
+
 pub fn route(mode: &str, cmdtype: &str, mods: &Mods) -> Route {
-    todo!()
+    if mods.alt || mods.cmd {
+        return Route::Raw;
+    }
+    match mode {
+        "insert" | "showmatch" | "terminal" => Route::Ime,
+        "cmdline_normal" | "cmdline_insert" | "cmdline_replace" => match cmdtype {
+            ":" | "=" | ">" => Route::Raw,
+            _ => Route::Ime,
+        },
+        _ => Route::Raw,
+    }
+}
+
+enum Disposition {
+    Untouched,
+    Acted,
+    Continue,
 }
 
 pub struct Input {
-    _private: (),
+    mode: String,
+    cmdtype: String,
+    preedit: bool,
+    disposition: Disposition,
 }
 
 impl Input {
     pub fn new() -> Input {
-        todo!()
+        Input {
+            mode: "normal".to_string(),
+            cmdtype: String::new(),
+            preedit: false,
+            disposition: Disposition::Untouched,
+        }
     }
 
     pub fn set_mode(&mut self, mode: &str) -> Vec<Effect> {
-        todo!()
+        self.reroute(|input| input.mode = mode.to_string())
     }
 
     pub fn set_cmdtype(&mut self, cmdtype: &str) -> Vec<Effect> {
-        todo!()
+        self.reroute(|input| input.cmdtype = cmdtype.to_string())
+    }
+
+    fn reroute(&mut self, update: impl FnOnce(&mut Input)) -> Vec<Effect> {
+        let before = route(&self.mode, &self.cmdtype, &NO_MODS);
+        update(self);
+        let after = route(&self.mode, &self.cmdtype, &NO_MODS);
+        if before == Route::Ime && after == Route::Raw && self.preedit {
+            self.preedit = false;
+            return vec![Effect::DiscardMarkedText, Effect::ClearPreedit];
+        }
+        Vec::new()
     }
 
     pub fn key_down(&mut self, ev: &KeyEvent) -> KeyDown {
-        todo!()
+        match route(&self.mode, &self.cmdtype, &ev.mods) {
+            Route::Raw => KeyDown::Done(send_key(ev)),
+            Route::Ime => {
+                self.disposition = Disposition::Untouched;
+                KeyDown::AskIme
+            }
+        }
     }
 
     pub fn insert_text(&mut self, s: &str) -> Vec<Effect> {
-        todo!()
+        self.disposition = Disposition::Acted;
+        let text = strip_control(s);
+        let mut effects = self.clear_preedit();
+        if !text.is_empty() {
+            effects.push(Effect::Send(keys::escape_text(&text)));
+        }
+        effects
     }
 
     pub fn set_marked_text(&mut self, s: &str, selected_location_utf16: usize) -> Vec<Effect> {
-        todo!()
+        self.disposition = Disposition::Acted;
+        let text = strip_control(s);
+        if text.is_empty() {
+            return self.clear_preedit();
+        }
+        self.preedit = true;
+        let cursor_utf16 = selected_location_utf16.min(text.encode_utf16().count());
+        vec![Effect::Preedit { text, cursor_utf16 }]
     }
 
     pub fn unmark_text(&mut self) -> Vec<Effect> {
-        todo!()
+        self.disposition = Disposition::Acted;
+        self.clear_preedit()
     }
 
-    pub fn do_command(&mut self, selector: &str) {
-        todo!()
+    pub fn do_command(&mut self, _selector: &str) {
+        self.disposition = Disposition::Continue;
     }
 
     pub fn finish_ime(&mut self, ev: &KeyEvent) -> Vec<Effect> {
-        todo!()
+        match self.disposition {
+            Disposition::Continue => send_key(ev),
+            Disposition::Untouched | Disposition::Acted => Vec::new(),
+        }
     }
+
+    fn clear_preedit(&mut self) -> Vec<Effect> {
+        if !std::mem::take(&mut self.preedit) {
+            return Vec::new();
+        }
+        vec![Effect::ClearPreedit]
+    }
+}
+
+fn send_key(ev: &KeyEvent) -> Vec<Effect> {
+    keys::encode(ev).map(Effect::Send).into_iter().collect()
+}
+
+fn strip_control(s: &str) -> String {
+    s.chars().filter(|c| !c.is_control()).collect()
 }
