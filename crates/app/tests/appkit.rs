@@ -1,9 +1,10 @@
 //! Runs the GUI on the main thread with a real nvim, and drives it from another thread the way
 //! AppKit and an input method would (testing.md 「crates/app の AppKit テスト」).
 //!
-//! The app stays in the background: brought to the front, it would take keys meant for the app
-//! that the person at the keyboard is using (D17). The empty instance name keeps AppKit from
-//! saving the window's frame, so the test leaves nothing in the defaults.
+//! The test never brings the app to the front, because the front app takes the keys meant for
+//! the app that the person at the keyboard is using (D17). The GUI's own activate at the first
+//! frame can still succeed, so nobody should type while it runs. The empty instance name keeps
+//! AppKit from saving the window's frame, so the test leaves nothing in the defaults.
 
 use std::ffi::c_int;
 use std::panic::AssertUnwindSafe;
