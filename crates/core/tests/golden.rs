@@ -12,10 +12,10 @@ use std::sync::Once;
 use neovim_gui_core::font::{self, FontSpec};
 use neovim_gui_core::input::{self, Effect, Input, KeyDown, Route};
 use neovim_gui_core::keys::{self, KeyEvent, Mods};
-use neovim_gui_core::rpc::Decoder;
+use neovim_gui_core::rpc::{self, Decoder, Message, Request};
 use neovim_gui_core::ui::Ui;
 use serde::Deserialize;
-use serde::de::DeserializeOwned;
+use serde::de::{DeserializeOwned, IgnoredAny};
 
 // ---------------------------------------------------------------- runner
 
@@ -153,8 +153,36 @@ impl KeySpec {
 
 #[derive(Deserialize)]
 struct Scenario {
+    size: [u16; 2],
+    #[serde(default)]
+    step: Vec<ScenarioStep>,
     #[serde(default)]
     probe: Vec<Probe>,
+}
+
+/// A `[[step]]` table holds exactly one of these keys.
+#[derive(Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum ScenarioStep {
+    Input(String),
+    Command(String),
+    Lua(IgnoredAny),
+    Resize([u16; 2]),
+}
+
+impl ScenarioStep {
+    /// The request the GUI sends for this step, or None for lua, which the GUI never sends.
+    fn request(&self) -> Option<Request> {
+        match self {
+            ScenarioStep::Input(keys) => Some(Request::Input(keys.clone())),
+            ScenarioStep::Command(command) => Some(Request::Command(command.clone())),
+            ScenarioStep::Lua(_) => None,
+            ScenarioStep::Resize([cols, rows]) => Some(Request::TryResize {
+                cols: *cols,
+                rows: *rows,
+            }),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -303,6 +331,16 @@ fn screen(ui: &Ui) -> String {
     out
 }
 
+fn scenario_dirs() -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = fs::read_dir(golden().join("redraw"))
+        .expect("golden/redraw")
+        .map(|entry| entry.unwrap().path())
+        .filter(|path| path.join("scenario.toml").is_file())
+        .collect();
+    dirs.sort();
+    dirs
+}
+
 /// A fresh Ui handed every message of steps 0..=last, each step pushed to one Decoder in chunks
 /// of `chunk` bytes.
 fn replay(steps: &[Vec<u8>], last: usize, chunk: Option<usize>) -> Ui {
@@ -323,14 +361,8 @@ fn replay(steps: &[Vec<u8>], last: usize, chunk: Option<usize>) -> Ui {
 
 #[test]
 fn redraw() {
-    let mut dirs: Vec<PathBuf> = fs::read_dir(golden().join("redraw"))
-        .expect("golden/redraw")
-        .map(|entry| entry.unwrap().path())
-        .filter(|path| path.join("scenario.toml").is_file())
-        .collect();
-    dirs.sort();
     let mut cases = Vec::new();
-    for dir in dirs {
+    for dir in scenario_dirs() {
         let name = dir.file_name().unwrap().to_string_lossy().into_owned();
         let scenario: Scenario = load(&dir.join("scenario.toml"));
         let mut steps = Vec::new();
@@ -381,6 +413,103 @@ fn redraw() {
         }
     }
     run("redraw", cases);
+}
+
+// ---------------------------------------------------------------- requests
+
+fn read(path: &Path) -> Vec<u8> {
+    fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+}
+
+fn messages(bytes: &[u8]) -> Vec<Message> {
+    let mut decoder = Decoder::new();
+    decoder.push(bytes);
+    decoder.collect()
+}
+
+fn request_ids(bytes: &[u8]) -> Vec<u32> {
+    messages(bytes)
+        .into_iter()
+        .filter_map(|message| match message {
+            Message::Request { id, .. } => Some(id),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The channel number: the first element of the result of the response to `id`.
+fn channel(replies: &[u8], id: u32) -> i64 {
+    messages(replies)
+        .into_iter()
+        .find_map(|message| match message {
+            Message::Response {
+                id: reply,
+                result: rpc::Value::Array(items),
+                ..
+            } if reply == id => match items.first() {
+                Some(rpc::Value::Int(channel)) => Some(*channel),
+                _ => None,
+            },
+            _ => None,
+        })
+        .unwrap_or_else(|| {
+            panic!("no response to request {id} whose result starts with an integer")
+        })
+}
+
+/// The messages decoded from `bytes`, one per line, then the bytes in hex, 16 to a line.
+fn dump(bytes: &[u8]) -> String {
+    let mut out: String = messages(bytes)
+        .iter()
+        .map(|message| format!("{message:?}\n"))
+        .collect();
+    for (line, chunk) in bytes.chunks(16).enumerate() {
+        let hex: Vec<String> = chunk.iter().map(|b| format!("{b:02x}")).collect();
+        out += &format!("{:04x}  {}\n", line * 16, hex.join(" "));
+    }
+    out
+}
+
+#[test]
+fn requests() {
+    let mut cases = Vec::new();
+    for dir in scenario_dirs() {
+        let name = dir.file_name().unwrap().to_string_lossy().into_owned();
+        let scenario: Scenario = load(&dir.join("scenario.toml"));
+        let sent = read(&dir.join("00.sent.msgpack"));
+        let replies = read(&dir.join("00.msgpack"));
+        let [cols, rows] = scenario.size;
+        cases.push(case(format!("{name} 00"), dump(&sent), move || {
+            let ids = request_ids(&sent);
+            let [attach, api_info, hook] = ids[..] else {
+                panic!("step 0 sent {} requests, not 3", ids.len());
+            };
+            let channel = channel(&replies, api_info);
+            dump(
+                &[
+                    rpc::encode(attach, &Request::UiAttach { cols, rows }),
+                    rpc::encode(api_info, &Request::GetApiInfo),
+                    rpc::encode(hook, &Request::InstallCmdtypeHook { channel }),
+                ]
+                .concat(),
+            )
+        }));
+        for (index, step) in scenario.step.iter().enumerate() {
+            let Some(request) = step.request() else {
+                continue;
+            };
+            let step = index + 1;
+            let sent = read(&dir.join(format!("{step:02}.sent.msgpack")));
+            cases.push(case(format!("{name} {step:02}"), dump(&sent), move || {
+                let ids = request_ids(&sent);
+                let [id] = ids[..] else {
+                    panic!("step {step} sent {} requests, not 1", ids.len());
+                };
+                dump(&rpc::encode(id, &request))
+            }));
+        }
+    }
+    run("requests", cases);
 }
 
 // ---------------------------------------------------------------- keys and text

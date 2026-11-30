@@ -205,7 +205,7 @@ def unpack_all(buf):
 
 
 class Nvim:
-    """One nvim --embed process. Keeps every byte it wrote, in order."""
+    """One nvim --embed process. Keeps every byte it wrote and every byte written to it, in order."""
 
     def __init__(self, args, headless=False):
         self.tmp = tempfile.TemporaryDirectory(prefix="golden-nvim-")
@@ -226,6 +226,7 @@ class Nvim:
                                      stderr=self.stderr, cwd="/", env=env)
         self.fd = self.proc.stdout.fileno()
         self.data = bytearray()
+        self.sent = bytearray()
         self.parsed = 0
         self.msgs = []
         self.last_read = time.monotonic()
@@ -255,11 +256,13 @@ class Nvim:
         self.tmp.cleanup()
 
     def _send(self, msg):
+        data = pack(msg)
         try:
-            self.proc.stdin.write(pack(msg))
+            self.proc.stdin.write(data)
             self.proc.stdin.flush()
         except BrokenPipeError:
             raise Fail(f"nvim exited: {self._stderr()}")
+        self.sent += data
 
     def request(self, method, *params):
         msgid = self.next_id
@@ -553,12 +556,13 @@ def record_scenario(name):
     with Nvim(sc.get("args", [])) as nv:
         for index, (method, params) in enumerate(steps):
             where = f"{name} step {index:02}"
-            start, first = len(nv.data), len(nv.msgs)
+            start, sent_start, first = len(nv.data), len(nv.sent), len(nv.msgs)
             if method == "startup":
                 startup(nv, *params)
             else:
                 nv.wait_quiet(nv.request(method, *params), first)
             data = bytes(nv.data[start:])
+            sent = bytes(nv.sent[sent_start:])
             try:
                 oracle = nv.call("nvim_exec_lua", ORACLE, [])
             except Fail as e:
@@ -572,6 +576,7 @@ def record_scenario(name):
                 raise Fail(f"{where}: replay disagrees with nvim:\n  " + "\n  ".join(errors))
             cursor = replay.cursor if replay.mode.startswith("cmdline_") else (oracle["row"], oracle["col"])
             files[f"{index:02}.msgpack"] = data
+            files[f"{index:02}.sent.msgpack"] = sent
             files[f"{index:02}.screen"] = screen_text(
                 oracle["columns"], oracle["lines"], cursor, replay.mode, oracle["cmdtype"],
                 oracle["guifont"], oracle["linespace"], oracle["grid"]).encode()
@@ -703,7 +708,8 @@ def cmd_record(names):
         raise Fail("nothing written:\n" + "\n".join(errors))
     for name, files in recorded.items():
         write_scenario(REDRAW / name, files)
-        print(f"recorded {name}: {len(files) // 2} steps")
+        steps = sum(file.endswith(".screen") for file in files)
+        print(f"recorded {name}: {steps} steps")
     (GOLDEN / "NVIM_VERSION").write_text(nvim_version() + "\n")
 
 
