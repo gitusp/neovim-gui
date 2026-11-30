@@ -88,6 +88,7 @@ objc2-quartz-core = { version = "0.3", default-features = false, features = [
 	"objc2-metal",
 	"CALayer",
 	"CAMetalLayer",
+	"CATransaction",
 ] }
 unicode-width = "0.2"
 

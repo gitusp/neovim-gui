@@ -12,7 +12,7 @@ use objc2_metal::{
     MTLPixelFormat, MTLPrimitiveType, MTLRenderCommandEncoder, MTLRenderPassDescriptor,
     MTLRenderPipelineDescriptor, MTLRenderPipelineState, MTLResourceOptions, MTLStoreAction,
 };
-use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
+use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer, CATransaction};
 
 use crate::atlas::{self, Atlas};
 use crate::font::Font;
@@ -271,10 +271,12 @@ impl Renderer {
         }
         encoder.endEncoding();
         commands.commit();
-        // The layer presents with the Core Animation transaction, so the frame and the window
-        // appear together.
+        // The layer presents with the Core Animation transaction, so the first frame is in place
+        // before the window appears. A transaction shows only the first drawable presented in it,
+        // so each frame commits its own (D19).
         commands.waitUntilScheduled();
         drawable.present();
+        CATransaction::flush();
         self.last = Some(commands);
     }
 
