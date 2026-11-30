@@ -352,6 +352,42 @@ GUI は最初のフレームで `activate` を呼ぶ。以前の AppKit テス�
 - 円弧の縁は約 1 ピクセルぼかして描かれるので、5 ポイントでは縁に触れる。そこで 6 ポイントにした。
 - 角の丸みの半径を得る公開の API はない。macOS の版で半径が変わったら、この値を測り直す。
 
+## D21 文字の形は font smoothing なしでラスタライズする
+
+GitHub issue #5 で、GUI の文字が少しぼやけて見えると報告があった。比べる相手は WezTerm である。WezTerm と同じフォントにした後も、ぼやけて見えると報告があった。
+
+2026-11-30 に、macOS 27.0.1 で調べた。ディスプレイは 3840 × 2560 ピクセルで、表示倍率は 2 である。nvim は 0.12.6 で、`guifont` は `PlemolJP Console NF Medium:h12:w7`、`linespace` は 2 である。文字の色は `#24292f`、背景の色は `#ffffff` にした。使っている github_light の既定の色である。
+
+まず、画面の画素が atlas の形のままかを確かめた。`run_inactive` で GUI を動かし、`screencapture -o -l` でウィンドウを撮った。`書 機 曜 あ m e a g l H |` の 11 文字の画素は、atlas の形を shader と同じ式で背景に重ねた値と、すべて一致した。画面は 3 回撮り、3 枚とも全画素が同じだった。
+
+- 表示倍率、レイヤーの拡大、文字の位置、atlas の標本化は、ぼやけの原因ではない。
+
+次に、文字の形の作り方を比べた。形の比較は、結果が実行で変わらないので 1 回とした。
+
+- GUI の形は、font smoothing を有効にした不透明な context に、黒い背景で白く描いた形と、バイト単位で一致した。Menlo と PlemolJP の 12 文字ずつ、計 24 文字のすべてで一致した。
+- macOS は、透明な context に白で描く文字にも font smoothing を掛け、暗い背景の明るい文字として太らせていた。
+- GUI はこの alpha をすべての前景色に使うので、明るい背景の暗い文字も同じだけ太る。
+- font smoothing を切った CoreText の形は、FreeType 2.13.3 で hinting なしに描いた形とほぼ同じだった。PlemolJP の 12 文字で、coverage の合計は 1560.9 ピクセルと 1570.1 ピクセルだった。画素ごとの差は、8 ビットの値で平均 3.25 だった。
+- WezTerm 20250428 は、dpi が 100 以上のディスプレイでは、FreeType の hinting を使わない。WezTerm は sRGB の surface に描くので、文字の縁は線形の光で重なる。
+- WezTerm は前面に出るので動かさなかった。WezTerm の見た目は、FreeType の形を線形の光で重ねて再現した。
+
+11 文字の濃さと線の数を比べた。濃さは、各画素の文字の色の割合を線形の光で求め、合計したピクセル数である。線の数は、各画素の列と各画素の行で、濃さが 50% 以上の連なりを数えた合計である。隣の線との隙間がつぶれると、線の数は減る。
+
+| 描き方 | 濃さ | 線の数 |
+|---|---|---|
+| 変更前の GUI の画面 | 2167.5 | 631 |
+| CoreText、font smoothing なし、sRGB の値で重ねる | 1689.8 | 775 |
+| CoreText、font smoothing なし、線形の光で重ねる | 1467.5 | 821 |
+| CoreText、font smoothing あり、白い背景に暗い文字を描く | 1919.6 | 732 |
+| WezTerm の再現 | 1474.5 | 820 |
+
+- 変更前の GUI は、WezTerm より 47% 濃く、線の数は 77% だった。
+- 差が一番大きい `書` では、線の数が WezTerm の 146 に対して 54 だった。画の多い漢字では、線の間がつぶれていた。
+- font smoothing を切ると、濃さは WezTerm の 1.15 倍、線の数は 95% になる。
+- 残る差は重ね方である。font smoothing なしの形を線形の光で重ねると、WezTerm とほぼ同じになる。
+- 重ね方は変えない。font smoothing の太りは、白で描いたことによる誤りである。重ね方は誤りではなく、見た目の選択である。
+- macOS の通常の文字は、表の 4 行目である。濃さは、sRGB の値で重ねたときの方が近い。
+
 ## 出典
 
 - [winit PR #4374](https://github.com/rust-windowing/winit/pull/4374)
@@ -361,5 +397,7 @@ GUI は最初のフレームで `activate` を呼ぶ。以前の AppKit テス�
 - [macSKK issue #415](https://github.com/mtgto/macSKK/issues/415)
 - [macSKK issue #442](https://github.com/mtgto/macSKK/issues/442)
 - [WezTerm window/src/os/macos/window.rs](https://github.com/wezterm/wezterm/blob/main/window/src/os/macos/window.rs)
+- [WezTerm freetype_load_flags](https://wezterm.org/config/lua/config/freetype_load_flags.html)
+- [WezTerm wezterm-gui/src/termwindow/webgpu.rs](https://github.com/wezterm/wezterm/blob/main/wezterm-gui/src/termwindow/webgpu.rs)
 - [winit winit-appkit/src/view.rs](https://github.com/rust-windowing/winit/blob/master/winit-appkit/src/view.rs)
 - [Neovim src/nvim/msgpack_rpc/channel.c](https://github.com/neovim/neovim/blob/master/src/nvim/msgpack_rpc/channel.c)
