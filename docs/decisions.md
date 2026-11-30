@@ -276,6 +276,28 @@ shader のキャッシュがない場合も測った。shader のソースの末
 - R7.2 は、main が `flush` を扱ってから数える。`flush` が reader に届いてから main が扱うまでの待ちは、AppKit の起動で決まり、描画では縮められない。
 - shader は、起動のたびにソースからコンパイルする。キャッシュがないのは、ビルドし直した後の最初の起動だけである。そのときの遅れは、最初のフレームで約 11 ms である。metallib にするとビルドに Xcode の `metal` が要るので、そうしない。R7.1 と R7.2 は、shader のキャッシュがある起動で測る。
 
+R7.2 を、この定義で測り直した。af0b513 の release ビルドに、一時的な計測コードを入れた。計測コードはコミットしていない。GUI は `run_inactive` で起動し、アプリを前面に出さなかった。nvim は v0.12.6 で、`--clean -n -i NONE` を付け、`timer_start` の `qa!` で終えた。macOS 27.0.1 で、表示倍率は 2 である。次の 2 つの条件を交互に起動した。
+
+- 追加の引数なし。起動時のフォントと nvim の `guifont` が同じなので、リサイズの往復はない。
+- `--cmd 'set guifont=Menlo:h16'` を足す。最初の `flush` で grid の大きさが変わるので、GUI は `TryResize` を送る。最初のフレームは、その返事の後の `flush` で描く。
+
+条件ごとに、先に 2 回を捨て、続く 10 回を数えた。どれも shader のキャッシュがある起動である。load average は 1.2 から 1.6 だった。単位は ms で、中央値と範囲を示す。
+
+| 区間 | 追加の引数なし | `guifont=Menlo:h16` |
+|---|---|---|
+| main が最初の `flush` を扱ってから、最初のフレームの `present` が戻るまで (R7.2) | 5.1 (4.4–5.2) | 15.1 (14.5–18.5) |
+| main が最初の `flush` を扱ってから、`TryResize` を送るまで | — | 0.2 (0.2–0.2) |
+| `TryResize` を送ってから、次の `flush` が reader に届くまで | — | 0.1 (0.1–0.1) |
+| その `flush` が reader に届いてから、main が扱うまで | — | 10.8 (10.1–13.9) |
+| main が描く `flush` を扱ってから、`present` が戻るまで | 5.1 (4.4–5.2) | 4.1 (3.8–4.3) |
+
+- R7.2 は、リサイズの往復がない起動では満たした。往復がある起動では満たさなかった。
+- 往復がある起動の時間を決めているのは、main のキューでの待ちである。nvim は `TryResize` に約 0.1 ms で応えた。その後の `flush` は、main のキューで約 11 ms 待った。
+- 待ちの間、main は眠っていなかった。main の run loop に observer を足して、別の 2 回で調べた。
+- 2 回とも、待ちのうち 8.2 ms は、run loop に入るときに呼ばれる別の observer の中で過ぎた。その callout は `UC::LoopTapCFRunLoop::onEntry` で、AppKit が `UCLoopTapCFRunLoop` の関数を import している。中で何をしているかは調べていない。ウィンドウの最初の更新だと見ている。
+- 往復がない起動では、最初の `flush` を扱う main のブロックで描くので、フレームはこの待ちより前に出る。
+- 描画の約 4〜5 ms のうち、フレームを作るのは 1.0〜1.9 ms で、atlas へのラスタライズを含む。drawable の取得に約 1 ms、`present` に約 1.8 ms かかった。
+
 ## D17 Ctrl と Cmd のキーは performKeyEquivalent で受ける
 
 AppKit がキーをどのメソッドに渡すかを調べた。NSView のサブクラスを first responder にした小さなアプリを作り、`NSEvent.keyEvent(with:…)` で作ったキーを `NSApp.sendEvent` に渡した。ビューの `performKeyEquivalent:` は NO を返した。macOS 27.0.1 で、各キーを 1 回ずつ試した。
