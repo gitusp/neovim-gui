@@ -172,7 +172,8 @@ fn checks() {
         |ui| row(ui, 2).trim_end() == "漢字" && row(ui, 0).trim_end() == "11",
     );
 
-    // The current input source belongs to the person at the keyboard, so this only reports.
+    // An app that is not active does not pass keys to the input source, even macSKK (D20), so
+    // this only reports.
     press(char_key('A'));
     wait("A appends in insert mode", |ui| ui.mode() == "insert");
     press(char_key('a'));
@@ -183,8 +184,11 @@ fn checks() {
          text {:?}",
         has_marked_text().then(marked_range)
     );
-    press(CMD_E);
-    wait("back in normal mode", |ui| ui.mode() == "normal");
+    // macSKK confirms an Esc that is not bound to cancel as text (issue #4).
+    insert_text("\u{1b}");
+    wait("insertText of ESC leaves insert mode", |ui| {
+        ui.mode() == "normal"
+    });
 
     // Quitting asks nvim first, and the GUI ends only when nvim does.
     terminate();

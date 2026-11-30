@@ -264,6 +264,7 @@ expect = []
 - ▽ の状態で `C-j` を押すと、確定した文字列だけが送られ、改行は送られない。
 - 確定の後に `doCommandBySelector` が呼ばれると、確定した文字列と元のキーの両方が送られる。
 - composition のない `<Esc>`、矢印、`C-c` は `doCommandBySelector` を経由して生のキーとして届く。
+- macSKK が `cancel` に割り当てていない `<Esc>` を `insertText` で確定すると、ESC がそのまま送られる。
 - ascii モードで `<` を打つと `<lt>` が送られる。
 - macSKK の互換モードが送る `"\x0c"` と `""` の marked text は、preedit を残さない。
 - preedit が残ったまま insert から normal に変わると、marked text を破棄し、preedit を消す。
@@ -339,7 +340,7 @@ cargo test -p neovim-gui --test appkit
 	9. `o` で、insert モードになる。`setMarkedText` に `▽か` を渡すと、`markedRange` が `(0, 2)` になる。`firstRectForCharacterRange` は、行 2、列 0 のセルの矩形をスクリーン座標で返す。
 	10. `insertText` に `漢字` を渡すと、行 2 が `漢字` になり、preedit は消える。preedit の `▽か` は nvim に届かない。
 	11. `setMarkedText` に `▽あ` を渡した後、Cmd+e の `<D-e>` を生で送る。`inoremap <D-e> <Esc>` でモードが `normal` になると、経路が生に変わるので、preedit は消える。行 2 は `漢字` のままで、行 0 は `11` のままである。
-	12. `A` で insert モードに入り、`a` を `sendEvent:` で送る。`a` は今の入力ソースの `interpretKeyEvents:` を通る。入力ソースは使う人のものなので、結果は表示するだけで、確かめない。
+	12. `A` で insert モードに入り、`a` を `sendEvent:` で送り、結果を表示する。前面にないアプリでは、入力ソースが macSKK でも、`a` は macSKK に届かない ([D20](decisions.md#前面にないアプリではキーは-macskk-に届かない))。その後、`insertText` に ESC を渡すと、モードが `normal` に戻る。macSKK は、`cancel` に割り当てていない `<Esc>` をこう送る。
 	13. `NSApp` の `terminate:` で、nvim が `confirm qa` の問い合わせを出し、GUI は終わらない。問い合わせの種類は `-` で生のキーを受けるので、テストは `c` のキーを `sendEvent:` で送って取り消す。
 	14. `:set nomod` で変更をなくした後、`terminate:` で nvim が終わり、GUI が終了コード 0 で終わる。
 - 最後の条件より前に GUI が終わると、`atexit` の処理が終了コードを 1 にする。条件を満たさなかったときも、終了コードは 1 である。

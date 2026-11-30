@@ -228,7 +228,7 @@ enum Disposition {
 
 | callback | `Disposition` | 効果 |
 |---|---|---|
-| `insertText(s)` | `Acted` | preedit があれば消す。`s` から制御文字を除いた結果が空でなければ、`<` を `<lt>` にして送る。 |
+| `insertText(s)` | `Acted` | preedit があれば消す。`s` が空でなければ、`<` を `<lt>` にして送る。制御文字は取り除かない ([D20](decisions.md#d20-inserttext-の制御文字は取り除かない))。 |
 | `setMarkedText(s, selected)` | `Acted` | `s` から制御文字を除く。空なら、preedit があれば消す。空でなければ preedit を `s` にし、カーソル位置を `selected.location` にする。位置は UTF-16 単位で、`s` の長さを超えないように切り詰める。 |
 | `unmarkText` | `Acted` | preedit があれば消す。 |
 | `doCommandBySelector(sel)` | `Continue` | なし。 |
@@ -313,6 +313,9 @@ F1 から F12 の keycode は `0x7A`、`0x78`、`0x63`、`0x76`、`0x60`、`0x61
 ### IME が確定した文字列の記法 (R3.5)
 
 `insertText` の文字列は、`<` だけを `<lt>` にして送る。ほかの文字はそのまま送る。
+
+- 制御文字もそのまま送る。macSKK は、どの操作にも割り当てていない `<Esc>` を `insertText("\u{1b}")` で確定する。
+- nvim は、`nvim_input` で受けた ESC のバイトを `<Esc>` として扱う ([D20](decisions.md#d20-inserttext-の制御文字は取り除かない))。
 
 ## 描画 (R4)
 

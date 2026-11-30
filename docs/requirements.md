@@ -38,7 +38,7 @@
 | R3.2 | IME に通さないキーは、IME の状態に関係なく、生のキーとして nvim に送る。 | G |
 | R3.3 | 生のキーは nvim のキー記法に変換する。変換結果は、nvim が受け取って `keytrans` したときに同じ文字列に戻る形にする。 | G |
 | R3.4 | IME に通したキーで、IME が callback を 1 つも呼ばなかった場合、GUI は何も送らない。macSKK の `l`、`q`、`C-j` によるモード切り替えがこれに当たる。 | G |
-| R3.5 | `insertText` で届いた文字列は、marked text の有無に関係なく nvim に送る。`<` は `<lt>` にする。 | G |
+| R3.5 | `insertText` で届いた文字列は、marked text の有無に関係なく nvim に送る。制御文字も取り除かない。`<` は `<lt>` にする。 | G |
 | R3.6 | `setMarkedText` で届いた文字列は preedit として持ち、nvim には送らない。制御文字は取り除く。取り除いた結果が空なら preedit を消す。 | G |
 | R3.7 | `doCommandBySelector` が呼ばれたキーは、selector を使わず、元のキーを生のキーとして変換して送る。 | G |
 | R3.8 | 経路が IME から生に変わったとき、preedit が残っていれば、GUI は IME の marked text を破棄し、preedit を消す。 | G |

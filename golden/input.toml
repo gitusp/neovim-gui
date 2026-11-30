@@ -120,25 +120,19 @@ ime = [{ insert_text = "<" }]
 expect = [{ send_text = "<lt>" }]
 
 [[case]]
-name = "insertText の制御文字は取り除き、残りがなければ何も送らない"
+name = "cancel に割り当てていない <Esc> を macSKK が insertText で確定すると、ESC をそのまま送る"
 req = ["R3.5"]
-source = "spec.md の Disposition の表"
+source = "issue #4、decisions.md D20 (macSKK 2.18.3 の StateMachine.swift の handleNormalPrintable)"
 
 [[case.step]]
 mode = "insert"
 expect = []
 
 [[case.step]]
-key = { keycode = 0x00, chars = "a", chars_ignoring_mods = "a" }
+key = { keycode = 0x35, chars = "\u001b", chars_ignoring_mods = "\u001b" }
 route = "ime"
-ime = [{ insert_text = "あ\u0007" }]
-expect = [{ send_text = "あ" }]
-
-[[case.step]]
-key = { keycode = 0x24, chars = "\r", chars_ignoring_mods = "\r" }
-route = "ime"
-ime = [{ insert_text = "\r" }]
-expect = []
+ime = [{ insert_text = "\u001b" }]
+expect = [{ send_text = "\u001b" }]
 
 # ---------------------------------------------------------------- IME が何も呼ばない
 
