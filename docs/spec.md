@@ -343,7 +343,7 @@ GUI は、大きさを伝える要求として最後に送った `UiAttach` か 
 ### セルの位置
 
 - 単位はピクセルである。ピクセル数は、ポイントに表示倍率を掛けた値である。
-- セル `(row, col)` の左上は `(round(col × cell_width), round(row × cell_height))` である。右下は、次の行と次の列のセルの左上である。
+- セル `(row, col)` の左上は `(p + round(col × cell_width), p + round(row × cell_height))` である。`p` は余白のピクセル数 `round(6 × 表示倍率)` である。右下は、次の行と次の列のセルの左上である。
 - セルの境目をピクセルに揃えるので、隣のセルとの間に隙間も重なりもできない。セルの幅は、列によって 1 ピクセル違うことがある。
 - `linespace` で足した高さは、半分を文字の上に、残りを下に置く。baseline は、行の上端から `linespace / 2 + ascent` の位置にある。baseline の位置はピクセルに丸める。
 - 文字の形は、送り幅の中央がセルの横幅の中央に来るように置く。全角文字では、2 セル分の横幅の中央に合わせる。ずれはピクセルに丸める。
@@ -452,13 +452,19 @@ GUI は、大きさを伝える要求として最後に送った `UiAttach` か 
 
 ### レイアウト (R6.1)
 
-セルの大きさとウィンドウの内側の大きさから grid の大きさを計算する。余白は付けない。
+セルの大きさとウィンドウの内側の大きさから grid の大きさを計算する。ウィンドウの内側の四辺に、6 ポイントの余白を付ける。
 
 ```
+padding = 6
 cell_height = ascent + descent + leading + linespace
-cols = max(1, floor(window_width / cell_width))
-rows = max(1, floor(window_height / cell_height))
+cols = max(1, floor((window_width - 2 × padding) / cell_width))
+rows = max(1, floor((window_height - 2 × padding) / cell_height))
 ```
+
+- 余白は、macOS のウィンドウの角の丸みで、四隅のセルが欠けないようにするためのものである ([D18](decisions.md#d18-ウィンドウの四辺に-6-ポイントの余白を付ける))。
+- 余白の値は GUI が固定で持つ。nvim に対応するオプションがないので、設定にはしない。
+- `font::grid_size` の `window` には、ウィンドウの内側から余白を除いた大きさを渡す。
+- grid で埋まらない端の部分は、右と下に残る。余白とこの部分は、既定の背景色で塗る (R4.6)。
 
 ## ウィンドウとアプリ (R5.5, R6)
 
