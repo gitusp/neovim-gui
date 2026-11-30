@@ -1,0 +1,261 @@
+use std::ptr::NonNull;
+
+use neovim_gui_core::ui::Ui;
+use objc2::rc::Retained;
+use objc2::runtime::ProtocolObject;
+use objc2_core_foundation::CGSize;
+use objc2_core_graphics::CGColor;
+use objc2_foundation::NSString;
+use objc2_metal::{
+    MTLBlendFactor, MTLBuffer, MTLClearColor, MTLCommandBuffer, MTLCommandEncoder, MTLCommandQueue,
+    MTLCreateSystemDefaultDevice, MTLDevice, MTLDrawable, MTLLibrary, MTLLoadAction,
+    MTLPixelFormat, MTLPrimitiveType, MTLRenderCommandEncoder, MTLRenderPassDescriptor,
+    MTLRenderPipelineDescriptor, MTLRenderPipelineState, MTLResourceOptions, MTLStoreAction,
+};
+use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
+
+use crate::atlas::{self, Atlas};
+use crate::font::Font;
+use crate::frame::{self, Instance};
+
+const SHADER: &str = r#"
+#include <metal_stdlib>
+using namespace metal;
+
+struct Instance {
+	float4 rect;
+	float4 atlas;
+	float4 color;
+	uint kind;
+};
+
+struct Uniforms {
+	float2 viewport;
+	float2 atlas;
+};
+
+struct Fragment {
+	float4 position [[position]];
+	float2 uv;
+	float4 color;
+	uint kind [[flat]];
+};
+
+vertex Fragment vertex_main(uint vertex_id [[vertex_id]], uint instance_id [[instance_id]],
+		const device Instance *instances [[buffer(0)]], constant Uniforms &u [[buffer(1)]]) {
+	Instance i = instances[instance_id];
+	float2 corner = float2(vertex_id & 1, vertex_id >> 1);
+	float2 pixel = i.rect.xy + corner * i.rect.zw;
+	Fragment f;
+	f.position = float4(pixel / u.viewport * float2(2, -2) + float2(-1, 1), 0, 1);
+	f.uv = (i.atlas.xy + corner * i.atlas.zw) / u.atlas;
+	f.color = i.color;
+	f.kind = i.kind;
+	return f;
+}
+
+fragment float4 fragment_main(Fragment f [[stage_in]], texture2d<float> atlas [[texture(0)]]) {
+	constexpr sampler linear(filter::linear);
+	if (f.kind == 0) {
+		return f.color;
+	}
+	float4 texel = atlas.sample(linear, f.uv);
+	return f.kind == 1 ? f.color * texel.a : texel;
+}
+"#;
+
+/// The Metal objects that take time to make. The GPU thread makes them while nvim starts (R7.1).
+pub struct Gpu {
+    device: Retained<ProtocolObject<dyn MTLDevice>>,
+    queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
+    pipeline: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+}
+
+impl Gpu {
+    pub fn new() -> Gpu {
+        let device = MTLCreateSystemDefaultDevice().expect("the Mac has a Metal device");
+        let queue = device
+            .newCommandQueue()
+            .expect("Metal makes a command queue");
+        let library = device
+            .newLibraryWithSource_options_error(&NSString::from_str(SHADER), None)
+            .unwrap_or_else(|err| panic!("the shader compiles: {err}"));
+        let function = |name: &str| library.newFunctionWithName(&NSString::from_str(name));
+        let descriptor = MTLRenderPipelineDescriptor::new();
+        descriptor.setVertexFunction(function("vertex_main").as_deref());
+        descriptor.setFragmentFunction(function("fragment_main").as_deref());
+        // SAFETY: a render pipeline has color attachment 0.
+        let color = unsafe { descriptor.colorAttachments().objectAtIndexedSubscript(0) };
+        color.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
+        // The shader returns premultiplied colors.
+        color.setBlendingEnabled(true);
+        color.setSourceRGBBlendFactor(MTLBlendFactor::One);
+        color.setSourceAlphaBlendFactor(MTLBlendFactor::One);
+        color.setDestinationRGBBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
+        color.setDestinationAlphaBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
+        let pipeline = device
+            .newRenderPipelineStateWithDescriptor_error(&descriptor)
+            .unwrap_or_else(|err| panic!("the pipeline builds: {err}"));
+        Gpu {
+            device,
+            queue,
+            pipeline,
+        }
+    }
+}
+
+pub struct Renderer {
+    gpu: Gpu,
+    layer: Retained<CAMetalLayer>,
+    atlas: Atlas,
+    /// The instances of the last frame built from a flush.
+    frame: Vec<Instance>,
+    /// The default background, which fills the frame and the layer outside it (R4.6).
+    background: u32,
+    /// The last frame's commands, which must finish before the atlas reuses its pixels.
+    last: Option<Retained<ProtocolObject<dyn MTLCommandBuffer>>>,
+}
+
+impl Renderer {
+    pub fn new(gpu: Gpu, layer: Retained<CAMetalLayer>, font: &Font, scale: f64) -> Renderer {
+        layer.setDevice(Some(&gpu.device));
+        layer.setContentsScale(scale);
+        let atlas = Atlas::new(&gpu.device, font, scale);
+        Renderer {
+            gpu,
+            layer,
+            atlas,
+            frame: Vec::new(),
+            background: 0,
+            last: None,
+        }
+    }
+
+    /// Rasterizes glyphs for the new font from the next frame on (R5.3).
+    pub fn set_font(&mut self, font: &Font) {
+        self.wait();
+        let scale = self.atlas.scale();
+        self.atlas.reset(font, scale);
+    }
+
+    /// Returns false when `scale` is the one in use already (R5.6).
+    pub fn set_scale(&mut self, font: &Font, scale: f64) -> bool {
+        if scale == self.atlas.scale() {
+            return false;
+        }
+        self.wait();
+        self.layer.setContentsScale(scale);
+        self.atlas.reset(font, scale);
+        true
+    }
+
+    /// Builds a frame from the flushed `ui` and shows it.
+    pub fn draw(&mut self, ui: &Ui) {
+        let background = ui.default_colors().1;
+        if background != self.background || self.last.is_none() {
+            self.background = background;
+            let [r, g, b, _] = frame::rgba(background).map(f64::from);
+            self.layer
+                .setBackgroundColor(Some(&CGColor::new_srgb(r, g, b, 1.0)));
+        }
+        let metrics = self.atlas.metrics;
+        self.frame = frame::build(ui, &metrics, &mut self.atlas);
+        if self.atlas.full() {
+            self.wait();
+            self.atlas.clear();
+            self.frame = frame::build(ui, &metrics, &mut self.atlas);
+        }
+        self.present(&[]);
+    }
+
+    /// Shows the last frame with `overlay` drawn on top. The IME preedit comes this way, so it
+    /// never rebuilds the frame from a Ui in the middle of a batch (R2.2).
+    pub fn present(&mut self, overlay: &[Instance]) {
+        let bounds = self.layer.bounds().size;
+        let scale = self.atlas.scale();
+        let size = CGSize::new(
+            (bounds.width * scale).round(),
+            (bounds.height * scale).round(),
+        );
+        if size.width < 1.0 || size.height < 1.0 {
+            return;
+        }
+        if self.layer.drawableSize() != size {
+            self.layer.setDrawableSize(size);
+        }
+        let Some(drawable) = self.layer.nextDrawable() else {
+            return;
+        };
+        let pass = MTLRenderPassDescriptor::new();
+        // SAFETY: a render pass has color attachment 0.
+        let color = unsafe { pass.colorAttachments().objectAtIndexedSubscript(0) };
+        color.setTexture(Some(&drawable.texture()));
+        color.setLoadAction(MTLLoadAction::Clear);
+        color.setStoreAction(MTLStoreAction::Store);
+        let [red, green, blue, alpha] = frame::rgba(self.background).map(f64::from);
+        color.setClearColor(MTLClearColor {
+            red,
+            green,
+            blue,
+            alpha,
+        });
+        let commands = self
+            .gpu
+            .queue
+            .commandBuffer()
+            .expect("Metal makes a command buffer");
+        let encoder = commands
+            .renderCommandEncoderWithDescriptor(&pass)
+            .expect("Metal makes a render encoder");
+        let count = self.frame.len() + overlay.len();
+        if count > 0 {
+            let length = count * size_of::<Instance>();
+            let buffer = self
+                .gpu
+                .device
+                .newBufferWithLength_options(length, MTLResourceOptions::StorageModeShared)
+                .expect("Metal makes the instance buffer");
+            // SAFETY: the buffer holds `count` instances, and Instance is plain data.
+            unsafe {
+                let instances = buffer.contents().cast::<Instance>().as_ptr();
+                instances.copy_from_nonoverlapping(self.frame.as_ptr(), self.frame.len());
+                instances
+                    .add(self.frame.len())
+                    .copy_from_nonoverlapping(overlay.as_ptr(), overlay.len());
+            }
+            let atlas = atlas::SIZE as f32;
+            let uniforms = [size.width as f32, size.height as f32, atlas, atlas];
+            encoder.setRenderPipelineState(&self.gpu.pipeline);
+            // SAFETY: the buffer and the uniforms match the shader's arguments, and the shader
+            // reads `count` instances.
+            unsafe {
+                encoder.setVertexBuffer_offset_atIndex(Some(&buffer), 0, 0);
+                encoder.setVertexBytes_length_atIndex(
+                    NonNull::from(&uniforms).cast(),
+                    size_of_val(&uniforms),
+                    1,
+                );
+                encoder.setFragmentTexture_atIndex(Some(self.atlas.texture()), 0);
+                encoder.drawPrimitives_vertexStart_vertexCount_instanceCount(
+                    MTLPrimitiveType::TriangleStrip,
+                    0,
+                    4,
+                    count,
+                );
+            }
+        }
+        encoder.endEncoding();
+        commands.commit();
+        // The layer presents with the Core Animation transaction, so the frame and the window
+        // appear together.
+        commands.waitUntilScheduled();
+        drawable.present();
+        self.last = Some(commands);
+    }
+
+    fn wait(&self) {
+        if let Some(commands) = &self.last {
+            commands.waitUntilCompleted();
+        }
+    }
+}

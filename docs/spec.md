@@ -7,7 +7,7 @@
 GUI は 2 つの crate からなる。
 
 - `crates/core` は AppKit と Metal に依存しない純粋なロジックを持つ。nvim との msgpack-rpc の変換、redraw の適用、キーの変換、IME の扱い、`guifont` の解釈、レイアウトの計算がここにある。ゴールデンテストはこの crate の公開 API だけを使う。
-- `crates/app` は AppKit、Metal、CoreText、プロセス起動を持つ。core の結果を画面とキーボードにつなぐ。今あるのは、nvim の起動と接続、ウィンドウ、フォントの読み込みである。描画とキー入力はまだない。
+- `crates/app` は AppKit、Metal、CoreText、プロセス起動を持つ。core の結果を画面とキーボードにつなぐ。今あるのは、nvim の起動と接続、ウィンドウ、フォントの読み込み、描画である。キー入力はまだない。
 
 ### スレッド (R2.5, R2.6)
 

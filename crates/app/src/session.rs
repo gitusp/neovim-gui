@@ -12,6 +12,8 @@ pub struct Session {
     /// The msgid of the last `UiAttach` or `TryResize` until its response arrives (spec.md
     /// 「描く flush」).
     resize: Option<u32>,
+    /// Whether the last redraw notification ended with flush, so `ui` holds no half batch.
+    at_flush: bool,
 }
 
 impl Session {
@@ -25,6 +27,7 @@ impl Session {
             ui: Ui::new(),
             api_info,
             resize,
+            at_flush: false,
         }
     }
 
@@ -35,6 +38,10 @@ impl Session {
     /// True until nvim answers the last `UiAttach` or `TryResize`.
     pub fn resizing(&self) -> bool {
         self.resize.is_some()
+    }
+
+    pub fn at_flush(&self) -> bool {
+        self.at_flush
     }
 
     pub fn push(&mut self, bytes: &[u8]) {
@@ -57,8 +64,11 @@ impl Session {
                 Message::Response { id, .. } if Some(id) == self.resize => self.resize = None,
                 msg => {
                     let flushed = self.ui.handle(&msg);
+                    if matches!(&msg, Message::Notification { method, .. } if method == "redraw") {
+                        self.at_flush = flushed;
+                    }
                     // Step 4 passes ui.mode() and ui.cmdtype() to Input here and runs its
-                    // effects (spec.md 「スレッド」 step 3).
+                    // effects (spec.md 「スレッド」 step 4).
                     if flushed {
                         return true;
                     }
@@ -155,6 +165,7 @@ mod tests {
         while h.session.resizing() {
             h.next_flush("a flush after the TryResize response", deadline);
         }
+        assert!(h.session.at_flush());
         assert_eq!(h.session.ui.size(), (12, 3));
 
         h.send(Request::Command("qa!".to_owned()));

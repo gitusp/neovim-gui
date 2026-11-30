@@ -302,7 +302,7 @@ cargo test -p neovim-gui
 	4. `TryResize` で 1x1 を送ると、返事の後に `flush` が届き、その `flush` で大きさが 12x3 になる ([D15](decisions.md#d15-nvim-が決めた大きさでも描く))。
 	5. `qa!` を送ると、reader が `Output::Exited` を届ける。
 - テストが失敗しても nvim は残らない。`Nvim` は drop されるときに、動いている nvim を kill する。
-- 同じコマンドで、`guifont` の照合、引数の引用、`--instance` の解釈の単体テストも動く。
+- 同じコマンドで、`guifont` の照合、文字のラスタライズ、atlas の棚の詰め方、フレームのインスタンスの列、引数の引用、`--instance` の解釈の単体テストも動く。
 
 ## 手動で確認すること
 

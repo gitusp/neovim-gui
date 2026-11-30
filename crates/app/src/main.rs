@@ -1,9 +1,14 @@
+mod atlas;
 mod font;
+mod frame;
 mod nvim;
+mod renderer;
 mod session;
+mod view;
 
 use std::cell::RefCell;
-use std::{env, process};
+use std::sync::mpsc::{self, Receiver};
+use std::{env, process, thread};
 
 use dispatch2::DispatchQueue;
 use neovim_gui_core::font::grid_size;
@@ -21,7 +26,9 @@ use objc2_foundation::{
 
 use crate::font::{Font, STARTUP_GUIFONT};
 use crate::nvim::Output;
+use crate::renderer::{Gpu, Renderer};
 use crate::session::Session;
+use crate::view::GridView;
 
 /// The state of the GUI. Only the main thread touches it.
 struct App {
@@ -32,7 +39,16 @@ struct App {
     /// The grid size last sent to nvim in `UiAttach` or `TryResize`.
     size: (u16, u16),
     window: Retained<NSWindow>,
+    view: Retained<GridView>,
+    drawing: Drawing,
     shown: bool,
+}
+
+/// The renderer exists from the first frame on. Until then the GPU thread may still be making
+/// the Metal objects it needs (spec.md 「起動の順序」 step 3).
+enum Drawing {
+    Starting(Receiver<Gpu>),
+    Ready(Box<Renderer>),
 }
 
 thread_local! {
@@ -60,17 +76,52 @@ impl App {
         if (ui.guifont(), ui.linespace()) != (self.font_source.0.as_str(), self.font_source.1) {
             self.font_source = (ui.guifont().to_owned(), ui.linespace());
             self.font = Font::load(&self.font_source.0, self.font_source.1);
+            if let Drawing::Ready(renderer) = &mut self.drawing {
+                renderer.set_font(&self.font);
+            }
             self.fit();
         }
         let title = self.session.ui.title();
         if self.window.title().to_string() != title {
             self.window.setTitle(&NSString::from_str(title));
         }
-        let frame = self.session.ui.size() == self.size || !self.session.resizing();
-        // Step 4 draws each frame here (R4.7).
+        let frame = self.drawable();
+        if frame {
+            self.draw();
+        }
         let first = frame && !self.shown;
         self.shown |= frame;
         Some(first)
+    }
+
+    /// Whether the last flush may show (spec.md 「描く flush」).
+    fn drawable(&self) -> bool {
+        self.session.ui.size() == self.size || !self.session.resizing()
+    }
+
+    fn draw(&mut self) {
+        if let Drawing::Starting(gpu) = &self.drawing {
+            let gpu = gpu.recv().expect("the GPU thread sends its Metal objects");
+            let scale = self.window.backingScaleFactor();
+            let renderer = Renderer::new(gpu, self.view.metal_layer(), &self.font, scale);
+            self.drawing = Drawing::Ready(Box::new(renderer));
+        }
+        if let Drawing::Ready(renderer) = &mut self.drawing {
+            renderer.draw(&self.session.ui);
+        }
+    }
+
+    /// Rebuilds the atlas for a display with another backing scale (R5.6). The frame is drawn
+    /// again now only if `ui` holds a whole flush that may show. Otherwise the next one will.
+    fn rescale(&mut self) {
+        let redraw = self.session.at_flush() && self.drawable();
+        let scale = self.window.backingScaleFactor();
+        if let Drawing::Ready(renderer) = &mut self.drawing
+            && renderer.set_scale(&self.font, scale)
+            && redraw
+        {
+            renderer.draw(&self.session.ui);
+        }
     }
 
     /// Sends `TryResize` when the window and the font give a new grid size (R6.1, R5.3).
@@ -118,6 +169,12 @@ define_class!(
             with_app(App::fit);
         }
 
+        // SAFETY: the signature matches windowDidChangeBackingProperties:.
+        #[unsafe(method(windowDidChangeBackingProperties:))]
+        fn window_did_change_backing_properties(&self, _notification: &NSNotification) {
+            with_app(App::rescale);
+        }
+
         /// The window closes only when nvim exits (R6.4).
         // SAFETY: the signature matches windowShouldClose:.
         #[unsafe(method(windowShouldClose:))]
@@ -140,9 +197,13 @@ impl WindowDelegate {
     }
 }
 
-/// Creates the hidden window and restores the frame saved under `instance` (spec.md
-/// 「ウィンドウとアプリ」).
-fn create_window(mtm: MainThreadMarker, instance: &str, cell: (f64, f64)) -> Retained<NSWindow> {
+/// Creates the hidden window with a GridView inside, and restores the frame saved under
+/// `instance` (spec.md 「ウィンドウとアプリ」).
+fn create_window(
+    mtm: MainThreadMarker,
+    instance: &str,
+    cell: (f64, f64),
+) -> (Retained<NSWindow>, Retained<GridView>) {
     let style = NSWindowStyleMask::Titled
         | NSWindowStyleMask::Closable
         | NSWindowStyleMask::Miniaturizable
@@ -162,6 +223,8 @@ fn create_window(mtm: MainThreadMarker, instance: &str, cell: (f64, f64)) -> Ret
     };
     // SAFETY: false is the safe value, because the Retained that App holds owns the window.
     unsafe { window.setReleasedWhenClosed(false) };
+    let view = GridView::new(mtm, content);
+    window.setContentView(Some(&view));
     window.setTitlebarAppearsTransparent(true);
     window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
     for button in [
@@ -178,7 +241,7 @@ fn create_window(mtm: MainThreadMarker, instance: &str, cell: (f64, f64)) -> Ret
         window.center();
     }
     window.setFrameAutosaveName(&name);
-    window
+    (window, view)
 }
 
 fn content_size(window: &NSWindow) -> (f64, f64) {
@@ -216,13 +279,16 @@ fn main() {
         DispatchQueue::main().exec_async(move || on_output(output));
     })
     .unwrap_or_else(|err| fail(&format!("cannot start nvim: {err}")));
+    // R7.1: the Metal objects are made off the main thread, which AppKit keeps busy until run.
+    let (gpu_sender, gpu) = mpsc::sync_channel(1);
+    thread::spawn(move || gpu_sender.send(Gpu::new()));
 
     let mtm = MainThreadMarker::new().expect("main runs on the main thread");
     let app = NSApplication::sharedApplication(mtm);
     app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
 
     let font = Font::load(STARTUP_GUIFONT, 0);
-    let window = create_window(mtm, &instance, font.cell);
+    let (window, view) = create_window(mtm, &instance, font.cell);
     let size = grid_size(content_size(&window), font.cell);
     APP.set(Some(App {
         session: Session::start(nvim, size),
@@ -230,6 +296,8 @@ fn main() {
         font_source: (STARTUP_GUIFONT.to_owned(), 0),
         size,
         window: window.clone(),
+        view,
+        drawing: Drawing::Starting(gpu),
         shown: false,
     }));
     // The delegate goes on last, because restoring the frame above resizes the window before APP

@@ -1,20 +1,61 @@
+use std::f64::consts::TAU;
+use std::ffi::c_void;
 use std::ptr::{self, NonNull};
 
 use neovim_gui_core::font::{FontSpec, parse_guifont};
 use objc2_app_kit::{NSFont, NSFontWeightRegular};
-use objc2_core_foundation::{CFDictionary, CFRetained, CFString};
-use objc2_core_text::{CTFont, CTFontDescriptor, CTFontOrientation, kCTFontNameAttribute};
+use objc2_core_foundation::{
+    CFDictionary, CFRange, CFRetained, CFString, CGAffineTransform, CGPoint, CGRect, CGSize,
+};
+use objc2_core_graphics::{
+    CGBitmapContextCreate, CGColorSpace, CGContext, CGImageAlphaInfo, CGImageByteOrderInfo,
+    CGLineCap, CGTextDrawingMode, kCGColorSpaceSRGB,
+};
+use objc2_core_text::{
+    CTFont, CTFontDescriptor, CTFontOrientation, CTFontSymbolicTraits, kCTFontNameAttribute,
+};
+
+use crate::frame::Metrics;
 
 /// nvim 0.12.6's default `guifont`. It sizes the first grid, before nvim reports its own value.
 pub const STARTUP_GUIFONT: &str = "SF Mono,Menlo,Monaco,Courier New,monospace";
 
 const DEFAULT_HEIGHT: f64 = 12.0;
 
+/// A synthesized bold strokes the outline with a line this share of the font size wide.
+const SYNTHETIC_BOLD: f64 = 1.0 / 24.0;
+
+/// A synthesized italic moves each point right by this share of its height above the baseline.
+const SYNTHETIC_ITALIC: f64 = 0.2;
+
+#[derive(Clone)]
 pub struct Font {
-    #[allow(dead_code, reason = "step 4 rasterizes glyphs with it")]
-    pub ct: CFRetained<CTFont>,
+    /// Regular, bold, italic, and bold italic, in the order of `Font::face`.
+    faces: [Face; 4],
     /// Cell width and height in points.
     pub cell: (f64, f64),
+    linespace: f64,
+}
+
+/// A CoreText font for one style, and the traits it lacks and so draws by itself.
+#[derive(Clone)]
+struct Face {
+    ct: CFRetained<CTFont>,
+    bold: bool,
+    italic: bool,
+}
+
+/// One glyph rasterized at the backing scale.
+pub struct Bitmap {
+    pub width: usize,
+    pub height: usize,
+    /// Premultiplied BGRA, top row first.
+    pub pixels: Vec<u8>,
+    /// From the pen on the baseline to the top-left pixel, in pixels.
+    pub offset: (i32, i32),
+    /// The advance in pixels.
+    pub advance: f64,
+    pub color: bool,
 }
 
 impl Font {
@@ -33,10 +74,250 @@ impl Font {
             .unwrap_or_else(|| advance_of_zero(&ct));
         // SAFETY: `ct` is a valid font.
         let (ascent, descent, leading) = unsafe { (ct.ascent(), ct.descent(), ct.leading()) };
+        let linespace = linespace as f64;
         Font {
-            ct,
-            cell: (width, ascent + descent + leading + linespace as f64),
+            faces: [(false, false), (true, false), (false, true), (true, true)]
+                .map(|(bold, italic)| Face::find(&ct, bold, italic)),
+            cell: (width, ascent + descent + leading + linespace),
+            linespace,
         }
+    }
+
+    fn face(&self, bold: bool, italic: bool) -> &Face {
+        &self.faces[usize::from(bold) | usize::from(italic) << 1]
+    }
+
+    /// The cell and line positions at `scale` pixels per point (spec.md 「セルの位置」, 「書体と装飾」).
+    pub fn metrics(&self, scale: f64) -> Metrics {
+        let ct = &self.face(false, false).ct;
+        // SAFETY: `ct` is a valid font.
+        let (ascent, position, thickness, x_height) = unsafe {
+            (
+                ct.ascent(),
+                ct.underline_position(),
+                ct.underline_thickness(),
+                ct.x_height(),
+            )
+        };
+        let baseline = ((self.linespace / 2.0 + ascent) * scale).round();
+        let thickness = (thickness * scale).round().max(1.0);
+        let top_of = |center: f64| (baseline + center - thickness / 2.0).round() as i32;
+        Metrics {
+            cell: (self.cell.0 * scale, self.cell.1 * scale),
+            baseline: baseline as i32,
+            underline: top_of(-position * scale),
+            strikethrough: top_of(-x_height / 2.0 * scale),
+            thickness: thickness as i32,
+        }
+    }
+
+    /// Rasterizes one cell's text, or returns None when it has no ink (spec.md 「書体と装飾」).
+    pub fn rasterize(&self, text: &str, bold: bool, italic: bool, scale: f64) -> Option<Bitmap> {
+        let face = self.face(bold, italic);
+        let (ct, glyphs) = face.glyphs(text);
+        let count = glyphs.len();
+        let mut advances = vec![CGSize::ZERO; count];
+        let mut rects = vec![CGRect::ZERO; count];
+        // SAFETY: each buffer holds `count` elements, and `glyphs` is not empty below.
+        let (size, traits) = unsafe {
+            if count > 0 {
+                let horizontal = CTFontOrientation::Horizontal;
+                let glyphs = NonNull::from(&glyphs[0]);
+                ct.advances_for_glyphs(horizontal, glyphs, advances.as_mut_ptr(), count as _);
+                ct.bounding_rects_for_glyphs(horizontal, glyphs, rects.as_mut_ptr(), count as _);
+            }
+            (ct.size(), ct.symbolic_traits())
+        };
+
+        let mut positions = Vec::with_capacity(count);
+        let mut pen = 0.0;
+        let mut ink: Option<(f64, f64, f64, f64)> = None;
+        for (rect, advance) in rects.iter().zip(&advances) {
+            positions.push(CGPoint::new(pen, 0.0));
+            if rect.size.width > 0.0 && rect.size.height > 0.0 {
+                let (x0, y0) = (pen + rect.origin.x, rect.origin.y);
+                let (x1, y1) = (x0 + rect.size.width, y0 + rect.size.height);
+                ink = Some(ink.map_or((x0, y0, x1, y1), |(a, b, c, d)| {
+                    (a.min(x0), b.min(y0), c.max(x1), d.max(y1))
+                }));
+            }
+            pen += advance.width;
+        }
+        let (mut x0, y0, mut x1, y1) = ink?;
+        if face.italic {
+            x0 += SYNTHETIC_ITALIC * y0.min(0.0);
+            x1 += SYNTHETIC_ITALIC * y1.max(0.0);
+        }
+        let stroke = if face.bold {
+            size * SYNTHETIC_BOLD
+        } else {
+            0.0
+        };
+        let grow = stroke / 2.0;
+        // One spare pixel on each side keeps antialiased edges.
+        let left = ((x0 - grow) * scale).floor() as i32 - 1;
+        let right = ((x1 + grow) * scale).ceil() as i32 + 1;
+        let bottom = ((y0 - grow) * scale).floor() as i32 - 1;
+        let top = ((y1 + grow) * scale).ceil() as i32 + 1;
+
+        let (width, height) = ((right - left) as usize, (top - bottom) as usize);
+        let pixels = draw(width, height, |context| {
+            CGContext::translate_ctm(Some(context), f64::from(-left), f64::from(-bottom));
+            CGContext::scale_ctm(Some(context), scale, scale);
+            CGContext::set_rgb_fill_color(Some(context), 1.0, 1.0, 1.0, 1.0);
+            if face.italic {
+                let skew = CGAffineTransform {
+                    a: 1.0,
+                    b: 0.0,
+                    c: SYNTHETIC_ITALIC,
+                    d: 1.0,
+                    tx: 0.0,
+                    ty: 0.0,
+                };
+                CGContext::set_text_matrix(Some(context), skew);
+            }
+            if face.bold {
+                CGContext::set_text_drawing_mode(Some(context), CGTextDrawingMode::FillStroke);
+                CGContext::set_rgb_stroke_color(Some(context), 1.0, 1.0, 1.0, 1.0);
+                CGContext::set_line_width(Some(context), stroke);
+            }
+            // SAFETY: `glyphs` and `positions` both hold `count` elements, and count > 0 because
+            // `ink` is Some.
+            unsafe {
+                ct.draw_glyphs(
+                    NonNull::from(&glyphs[0]),
+                    NonNull::from(&positions[0]),
+                    count,
+                    context,
+                );
+            }
+        });
+        Some(Bitmap {
+            width,
+            height,
+            pixels,
+            offset: (left, -top),
+            advance: pen * scale,
+            color: traits.contains(CTFontSymbolicTraits::TraitColorGlyphs),
+        })
+    }
+}
+
+/// One cell of the undercurl: a sine wave with one period per cell, a crest-to-trough height of a
+/// quarter of the cell width, and the underline's thickness (spec.md 「書体と装飾」). Its offset
+/// is from the cell's top left, and centers the wave on the underline.
+pub fn undercurl(metrics: &Metrics) -> Bitmap {
+    let width = metrics.cell.0.round().max(1.0);
+    let amplitude = metrics.cell.0 / 8.0;
+    let thickness = f64::from(metrics.thickness);
+    let height = (2.0 * amplitude + thickness).ceil() + 2.0;
+    let pixels = draw(width as usize, height as usize, |context| {
+        let context = Some(context);
+        CGContext::set_rgb_stroke_color(context, 1.0, 1.0, 1.0, 1.0);
+        CGContext::set_line_width(context, thickness);
+        CGContext::set_line_cap(context, CGLineCap::Butt);
+        let steps = (width * 4.0) as usize;
+        for step in 0..=steps {
+            let x = width * step as f64 / steps as f64;
+            let y = height / 2.0 + amplitude * (TAU * x / width).sin();
+            if step == 0 {
+                CGContext::move_to_point(context, x, y);
+            } else {
+                CGContext::add_line_to_point(context, x, y);
+            }
+        }
+        CGContext::stroke_path(context);
+    });
+    let center = f64::from(metrics.underline) + thickness / 2.0;
+    Bitmap {
+        width: width as usize,
+        height: height as usize,
+        pixels,
+        offset: (0, (center - height / 2.0).round() as i32),
+        advance: width,
+        color: false,
+    }
+}
+
+/// Runs `paint` on a transparent sRGB bitmap and returns its pixels.
+fn draw(width: usize, height: usize, paint: impl FnOnce(&CGContext)) -> Vec<u8> {
+    let mut pixels = vec![0; width * height * 4];
+    // SAFETY: kCGColorSpaceSRGB is a valid color space name.
+    let srgb = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }));
+    let info = CGImageByteOrderInfo::Order32Little.0 | CGImageAlphaInfo::PremultipliedFirst.0;
+    // SAFETY: `pixels` holds `height` rows of `width * 4` bytes and outlives the context, which
+    // drops at the end of this function.
+    let context = unsafe {
+        CGBitmapContextCreate(
+            pixels.as_mut_ptr().cast::<c_void>(),
+            width,
+            height,
+            8,
+            width * 4,
+            srgb.as_deref(),
+            info,
+        )
+    }
+    .expect("CoreGraphics makes an 8-bit BGRA context");
+    paint(&context);
+    drop(context);
+    pixels
+}
+
+impl Face {
+    /// Finds the face with the most of the wanted traits, and synthesizes the rest.
+    fn find(regular: &CFRetained<CTFont>, bold: bool, italic: bool) -> Face {
+        [(bold, italic), (bold, false), (false, italic)]
+            .into_iter()
+            .filter(|&(b, i)| b || i)
+            .find_map(|(b, i)| {
+                let mut traits = CTFontSymbolicTraits::empty();
+                traits.set(CTFontSymbolicTraits::TraitBold, b);
+                traits.set(CTFontSymbolicTraits::TraitItalic, i);
+                let mask = CTFontSymbolicTraits::TraitBold | CTFontSymbolicTraits::TraitItalic;
+                // SAFETY: a null matrix keeps the font's own, and size 0 keeps its size.
+                let ct =
+                    unsafe { regular.copy_with_symbolic_traits(0.0, ptr::null(), traits, mask)? };
+                Some(Face {
+                    ct,
+                    bold: bold && !b,
+                    italic: italic && !i,
+                })
+            })
+            .unwrap_or_else(|| Face {
+                ct: regular.clone(),
+                bold,
+                italic,
+            })
+    }
+
+    /// The glyphs for `text` in this face, or else in the font CoreText picks for it. Glyph 0 is
+    /// dropped, because CoreText puts it after the first half of a surrogate pair.
+    fn glyphs(&self, text: &str) -> (CFRetained<CTFont>, Vec<u16>) {
+        let chars: Vec<u16> = text.encode_utf16().collect();
+        let mut glyphs = vec![0; chars.len()];
+        let lookup = |ct: &CTFont, glyphs: &mut Vec<u16>| {
+            // SAFETY: `chars` and `glyphs` both hold `chars.len()` elements, and `text` is not
+            // empty.
+            unsafe {
+                ct.glyphs_for_characters(
+                    NonNull::from(&chars[0]),
+                    NonNull::from(&mut glyphs[0]),
+                    chars.len() as _,
+                )
+            }
+        };
+        let ct = if lookup(&self.ct, &mut glyphs) {
+            self.ct.clone()
+        } else {
+            let range = CFRange::new(0, chars.len() as _);
+            // SAFETY: `range` covers the string.
+            let fallback = unsafe { self.ct.for_string(&CFString::from_str(text), range) };
+            lookup(&fallback, &mut glyphs);
+            fallback
+        };
+        glyphs.retain(|&glyph| glyph != 0);
+        (ct, glyphs)
     }
 }
 
@@ -79,35 +360,111 @@ fn advance_of_zero(ct: &CTFont) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use objc2_core_text::CTFontSymbolicTraits;
-
     use super::*;
 
-    fn describe(font: &Font) -> (String, f64) {
-        // SAFETY: `font.ct` is a valid font.
-        unsafe { (font.ct.post_script_name().to_string(), font.ct.size()) }
+    fn describe(face: &Face) -> (String, f64) {
+        // SAFETY: `face.ct` is a valid font.
+        unsafe { (face.ct.post_script_name().to_string(), face.ct.size()) }
     }
 
     #[test]
     fn uses_the_first_element_that_coretext_matches() {
         let font = Font::load("NoSuchFont:h20:w9, Menlo:h11", 3);
-        assert_eq!(describe(&font), ("Menlo-Regular".to_owned(), 11.0));
+        assert_eq!(
+            describe(font.face(false, false)),
+            ("Menlo-Regular".to_owned(), 11.0)
+        );
         let plain = Font::load("Menlo:h11", 0);
         assert!(plain.cell.0 > 0.0 && plain.cell.0 != 9.0);
         assert_eq!(font.cell, (plain.cell.0, plain.cell.1 + 3.0));
 
         // D14: kCTFontNameAttribute matches the PostScript name too.
         let font = Font::load("Menlo-Regular", 0);
-        assert_eq!(describe(&font), ("Menlo-Regular".to_owned(), 12.0));
+        assert_eq!(
+            describe(font.face(false, false)),
+            ("Menlo-Regular".to_owned(), 12.0)
+        );
     }
 
     #[test]
     fn falls_back_to_the_system_monospaced_font_at_the_first_size() {
         let font = Font::load("NoSuchFont:h20:w9, AlsoMissing:h30", 0);
-        assert_eq!(describe(&font).1, 20.0);
+        let face = font.face(false, false);
+        assert_eq!(describe(face).1, 20.0);
         assert_eq!(font.cell.0, 9.0);
-        // SAFETY: `font.ct` is a valid font.
-        let traits = unsafe { font.ct.symbolic_traits() };
+        // SAFETY: `face.ct` is a valid font.
+        let traits = unsafe { face.ct.symbolic_traits() };
         assert!(traits.contains(CTFontSymbolicTraits::TraitMonoSpace));
+    }
+
+    #[test]
+    fn styles_use_real_faces_when_the_family_has_them() {
+        let font = Font::load("Menlo", 0);
+        let names = [(true, false), (false, true), (true, true)].map(|(bold, italic)| {
+            let face = font.face(bold, italic);
+            (describe(face).0, face.bold, face.italic)
+        });
+        assert_eq!(
+            names,
+            [
+                ("Menlo-Bold".to_owned(), false, false),
+                ("Menlo-Italic".to_owned(), false, false),
+                ("Menlo-BoldItalic".to_owned(), false, false),
+            ]
+        );
+    }
+
+    #[test]
+    fn styles_are_synthesized_when_the_family_lacks_them() {
+        // Hiragino Sans has weights but no italic.
+        let font = Font::load("Hiragino Sans", 0);
+        let italic = font.face(false, true);
+        assert!(italic.italic && !italic.bold);
+        let plain = font.rasterize("a", false, false, 2.0).unwrap();
+        let slanted = font.rasterize("a", false, true, 2.0).unwrap();
+        assert!(slanted.width > plain.width, "the slant widens the image");
+    }
+
+    #[test]
+    fn rasterizes_at_the_backing_scale_with_fallback_and_color() {
+        let font = Font::load("Menlo:h12", 0);
+        let a1 = font.rasterize("a", false, false, 1.0).unwrap();
+        let a2 = font.rasterize("a", false, false, 2.0).unwrap();
+        assert!(!a1.color);
+        assert_eq!(a2.advance, 2.0 * a1.advance);
+        assert!(a2.height > a1.height);
+        assert!(a1.pixels.chunks(4).any(|px| px[3] > 0), "a draws ink");
+        // White ink in premultiplied BGRA: each channel equals alpha.
+        assert!(
+            a1.pixels
+                .chunks(4)
+                .all(|px| px[0] == px[3] && px[2] == px[3])
+        );
+
+        // Menlo has no あ, so CoreText picks a font whose advance is not Menlo's.
+        let wide = font.rasterize("あ", false, false, 1.0).unwrap();
+        assert!(!wide.color && wide.advance > a1.advance);
+
+        let emoji = font.rasterize("😀", false, false, 1.0).unwrap();
+        assert!(emoji.color);
+
+        assert!(font.rasterize(" ", false, false, 1.0).is_none());
+    }
+
+    #[test]
+    fn metrics_place_lines_inside_the_cell_at_whole_pixels() {
+        let font = Font::load("Menlo:h12", 4);
+        let m1 = font.metrics(1.0);
+        let m2 = font.metrics(2.0);
+        assert_eq!(m2.cell, (2.0 * m1.cell.0, 2.0 * m1.cell.1));
+        // linespace 4 puts 2 points above the ascent.
+        let plain = Font::load("Menlo:h12", 0).metrics(1.0);
+        assert_eq!(m1.baseline, plain.baseline + 2);
+        // The baseline is the top edge of the first pixel row below the text.
+        assert!(m1.strikethrough < m1.baseline && m1.baseline <= m1.underline);
+        assert!(m1.thickness >= 1);
+        let wave = undercurl(&m2);
+        assert_eq!(wave.width, m2.cell.0.round() as usize);
+        assert!(wave.pixels.chunks(4).any(|px| px[3] > 0));
     }
 }
