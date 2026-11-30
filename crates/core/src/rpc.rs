@@ -82,6 +82,7 @@ pub enum Request {
     TryResize { cols: u16, rows: u16 },
     Input(String),
     Command(String),
+    SetFocus(bool),
 }
 
 pub fn encode(id: u32, request: &Request) -> Vec<u8> {
@@ -110,6 +111,7 @@ pub fn encode(id: u32, request: &Request) -> Vec<u8> {
         Request::TryResize { cols, rows } => ("nvim_ui_try_resize", vec![size(*cols), size(*rows)]),
         Request::Input(keys) => ("nvim_input", vec![str(keys)]),
         Request::Command(command) => ("nvim_command", vec![str(command)]),
+        Request::SetFocus(gained) => ("nvim_ui_set_focus", vec![Value::Bool(*gained)]),
     };
     let message = Value::Array(vec![
         Value::Int(0),
@@ -167,5 +169,19 @@ mod tests {
             }
             assert_eq!(messages, expected, "fed {chunk} bytes at a time");
         }
+    }
+
+    #[test]
+    fn set_focus_calls_nvim_ui_set_focus() {
+        let call = |gained: u8| {
+            [
+                &[0x94, 0x00, 0x07, 0xb1][..],
+                b"nvim_ui_set_focus",
+                &[0x91, gained],
+            ]
+            .concat()
+        };
+        assert_eq!(encode(7, &Request::SetFocus(true)), call(0xc3));
+        assert_eq!(encode(7, &Request::SetFocus(false)), call(0xc2));
     }
 }
