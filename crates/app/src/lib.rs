@@ -15,6 +15,7 @@ use dispatch2::DispatchQueue;
 use neovim_gui_core::font::grid_size;
 use neovim_gui_core::input::Effect;
 use neovim_gui_core::rpc::Request;
+use neovim_gui_core::ui::Ui;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
@@ -61,13 +62,19 @@ thread_local! {
 }
 
 /// Lends the App for one short step. AppKit calls that can call back into our classes, such as
-/// showing the window, run outside this borrow.
+/// showing the window, interpretKeyEvents:, and discardMarkedText, run outside this borrow.
 fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> R {
     APP.with_borrow_mut(|app| {
         f(app
             .as_mut()
             .expect("main sets APP before NSApplication runs"))
     })
+}
+
+/// Lends the screen state for one short step on the main thread. The AppKit test reads nvim's
+/// state through it.
+pub fn with_ui<R>(f: impl FnOnce(&Ui) -> R) -> R {
+    with_app(|app| f(&app.session.ui))
 }
 
 impl App {
@@ -132,6 +139,22 @@ impl App {
         if let Drawing::Ready(renderer) = &mut self.drawing {
             renderer.show(self.preedit.as_ref());
         }
+    }
+
+    /// The cell where the preedit starts, in the view's coordinates (spec.md 「NSTextInputClient」).
+    fn preedit_rect(&self) -> NSRect {
+        let start = match &self.drawing {
+            Drawing::Ready(renderer) => renderer.preedit_start(),
+            Drawing::Starting(_) => None,
+        };
+        let (row, col) = start.unwrap_or_else(|| self.session.ui.cursor());
+        let (width, height) = self.font.cell;
+        // The grid starts at the top left, and the view's y axis points up.
+        let top = self.view.bounds().size.height - f64::from(row) * height;
+        NSRect::new(
+            NSPoint::new(f64::from(col) * width, top - height),
+            NSSize::new(width, height),
+        )
     }
 
     /// Sends `TryResize` when the window and the font give a new grid size (R6.1, R5.3).
@@ -263,6 +286,7 @@ fn create_window(
     unsafe { window.setReleasedWhenClosed(false) };
     let view = GridView::new(mtm, content);
     window.setContentView(Some(&view));
+    window.makeFirstResponder(Some(&view));
     window.setTitlebarAppearsTransparent(true);
     window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
     for button in [

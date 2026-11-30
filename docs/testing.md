@@ -1,6 +1,6 @@
 # テスト
 
-この文書は、ゴールデンテストの形式、期待値の決め方、実行方法、`crates/app` の接続テスト、手動で確認する項目を定める。
+この文書は、ゴールデンテストの形式、期待値の決め方、実行方法、`crates/app` の接続テストと AppKit テスト、手動で確認する項目を定める。
 
 ## 方針
 
@@ -305,7 +305,34 @@ cargo test -p neovim-gui
 	7. `qa!` を送ると、reader が `Output::Exited` を届ける。
 - preedit がないので、どの手順でも `Input` は効果を返さない。
 - テストが失敗しても nvim は残らない。`Nvim` は drop されるときに、動いている nvim を kill する。
-- 同じコマンドで、`guifont` の照合、文字のラスタライズ、atlas の棚の詰め方、フレームのインスタンスの列、引数の引用、`--instance` の解釈の単体テストも動く。
+- 同じコマンドで、`guifont` の照合、文字のラスタライズ、atlas の棚の詰め方、フレームのインスタンスの列、preedit の並べ方、`NSEvent` から `KeyEvent` への変換、引数の引用、`--instance` の解釈の単体テストも動く。
+
+## crates/app の AppKit テスト
+
+`crates/app/tests/appkit.rs` は、本物の nvim と AppKit で GUI を動かし、キーと IME の経路を確かめる。`cargo test -p neovim-gui` で一緒に動く。1 つだけ動かすには、次のコマンドを使う。
+
+```sh
+cargo test -p neovim-gui --test appkit
+```
+
+- `crates/app` は lib と、lib の `run` を呼ぶだけの bin に分かれている。テストは `harness = false` の実行ファイルで、main スレッドで `run` を呼ぶ。手順は別のスレッドから main のキューに送り、`with_ui` で画面の状態を確かめる。
+- nvim は `--clean -n -i NONE` と、確かめるための `-c` で起動する。`--instance` には空文字列を渡す。保存名が空なら AppKit はウィンドウの位置を保存しないので、テストは defaults に何も残さない。
+- テストはアプリを前面に出さない。前面に出すと、ほかのアプリに向けたキーが届くからである ([D17](decisions.md#d17-ctrl-と-cmd-のキーは-performkeyequivalent-で受ける))。テスト中にウィンドウをクリックすると前面に出るので、触らない。
+- キーは `NSEvent` の `keyEventWithType:…` で作る。前面にないアプリでは、AppKit は `performKeyEquivalent:` を呼ばない。そこでテストは、key window の AppKit と同じ順に、まずウィンドウの `performKeyEquivalent:` に渡し、NO なら `NSApp` の `sendEvent:` に渡す。
+- IME は、macSKK が呼ぶのと同じ `NSTextInputClient` のメソッドをビューに直接呼んで確かめる。
+- 条件は次の順に確かめる。どの条件も、10 秒待って満たされなければ失敗とする。
+	1. 最初のフレームで、行 0 が `10` になる。
+	2. Ctrl+a で、行 0 が `11` になる。`performKeyEquivalent:` と `keyDown:` の両方に届くと 12 になる。
+	3. `j` で、カーソルが行 1 に動く。
+	4. `:` と `w` で、`Ui::cmdtype` が `:` になり、最後の行が `:w` になる。`<Esc>` でモードが `normal` に戻る。
+	5. Cmd+s を `performKeyEquivalent:` が受け、`<D-s>` の対応付けがタイトルを `cmd-s` にする。
+	6. Ctrl+Tab を `performKeyEquivalent:` が受け、`<C-Tab>` の対応付けがタイトルを `ctrl-tab` にする。
+	7. `o` で、insert モードになる。`setMarkedText` に `▽か` を渡すと、`markedRange` が `(0, 2)` になる。`firstRectForCharacterRange` は、行 2、列 0 のセルの矩形をスクリーン座標で返す。
+	8. `insertText` に `漢字` を渡すと、行 2 が `漢字` になり、preedit は消える。preedit の `▽か` は nvim に届かない。
+	9. `setMarkedText` に `▽あ` を渡した後、Cmd+e の `<D-e>` を生で送る。`inoremap <D-e> <Esc>` でモードが `normal` になると、経路が生に変わるので、preedit は消える。行 2 は `漢字` のままで、行 0 は `11` のままである。
+	10. `A` で insert モードに入り、`a` を `sendEvent:` で送る。`a` は今の入力ソースの `interpretKeyEvents:` を通る。入力ソースは使う人のものなので、結果は表示するだけで、確かめない。
+	11. `:qa!` で nvim が終わり、GUI が終了コード 0 で終わる。
+- 最後の条件より前に GUI が終わると、`atexit` の処理が終了コードを 1 にする。条件を満たさなかったときも、終了コードは 1 である。
 
 ## 手動で確認すること
 

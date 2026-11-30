@@ -1,0 +1,365 @@
+//! Runs the GUI on the main thread with a real nvim, and drives it from another thread the way
+//! AppKit and an input method would (testing.md 「crates/app の AppKit テスト」).
+//!
+//! The app stays in the background: brought to the front, it would take keys meant for the app
+//! that the person at the keyboard is using (D17). The empty instance name keeps AppKit from
+//! saving the window's frame, so the test leaves nothing in the defaults.
+
+use std::ffi::c_int;
+use std::panic::AssertUnwindSafe;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+use std::{panic, process, thread};
+
+use dispatch2::run_on_main;
+use neovim_gui::with_ui;
+use neovim_gui_core::ui::Ui;
+use objc2::rc::Retained;
+use objc2::{MainThreadMarker, msg_send, sel};
+use objc2_app_kit::{NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSView, NSWindow};
+use objc2_foundation::{
+    NSAttributedString, NSNotFound, NSObjectProtocol, NSPoint, NSProcessInfo, NSRange, NSRect,
+    NSString, NSUInteger,
+};
+
+const WAIT: Duration = Duration::from_secs(10);
+
+/// A number for <C-a>, and mappings that show in the title or leave insert mode by a raw key.
+const NVIM_ARGS: &[&str] = &[
+    "--clean",
+    "-n",
+    "-i",
+    "NONE",
+    "-c",
+    "call setline(1, ['10', 'x'])",
+    "-c",
+    "nnoremap <D-s> <Cmd>set title titlestring=cmd-s<CR>",
+    "-c",
+    "nnoremap <C-Tab> <Cmd>set title titlestring=ctrl-tab<CR>",
+    "-c",
+    "inoremap <D-e> <Esc>",
+];
+
+/// Set once every check has passed, so that the GUI exiting any earlier fails the test.
+static CHECKED: AtomicBool = AtomicBool::new(false);
+
+unsafe extern "C" {
+    fn atexit(callback: extern "C" fn()) -> c_int;
+    fn _exit(status: c_int) -> !;
+}
+
+extern "C" fn fail_unless_checked() {
+    if !CHECKED.load(Ordering::SeqCst) {
+        eprintln!("appkit: the GUI exited before every check passed");
+        // SAFETY: _exit ends the process without running the other exit handlers again.
+        unsafe { _exit(1) };
+    }
+}
+
+fn main() {
+    // SAFETY: the handler only reads an atomic and may end the process.
+    unsafe { atexit(fail_unless_checked) };
+    thread::spawn(|| {
+        if panic::catch_unwind(checks).is_err() {
+            process::exit(1);
+        }
+    });
+    let args = ["--instance", ""].iter().chain(NVIM_ARGS);
+    neovim_gui::run(args.map(|arg| arg.to_string()));
+    eprintln!("appkit: the run loop stopped");
+    process::exit(1);
+}
+
+fn checks() {
+    wait("the first frame", |ui| row(ui, 0).trim_end() == "10");
+
+    // Normal mode and the : cmdline take raw keys, whatever the input source is.
+    press(CTRL_A);
+    wait("<C-a> adds 1 to 10 once", |ui| {
+        row(ui, 0).trim_end() == "11"
+    });
+    press(char_key('j'));
+    wait("j moves the cursor down", |ui| ui.cursor() == (1, 0));
+    type_keys(":w");
+    wait("w lands in the : cmdline", |ui| {
+        ui.cmdtype() == ":" && row(ui, ui.size().1 - 1).trim_end() == ":w"
+    });
+    press(ESC);
+    wait("Esc leaves the cmdline", |ui| ui.mode() == "normal");
+
+    assert!(press(CMD_S), "performKeyEquivalent: takes Cmd+s");
+    wait("<D-s> reaches nvim", |ui| ui.title() == "cmd-s");
+    assert!(press(CTRL_TAB), "performKeyEquivalent: takes Ctrl+Tab");
+    wait("<C-Tab> reaches nvim", |ui| ui.title() == "ctrl-tab");
+
+    // The callbacks that macSKK makes, called directly.
+    press(char_key('o'));
+    wait("o opens a line in insert mode", |ui| {
+        ui.mode() == "insert" && ui.cursor() == (2, 0)
+    });
+    set_marked_text("▽か", 2);
+    assert_eq!(
+        marked_range(),
+        NSRange::new(0, 2),
+        "setMarkedText makes a preedit"
+    );
+    let (rect, window) = main_thread(|mtm| {
+        let view = grid_view(mtm);
+        // SAFETY: the arguments match firstRectForCharacterRange:actualRange:.
+        let rect: NSRect = unsafe {
+            msg_send![&view, firstRectForCharacterRange: NSRange::new(0, 0), actualRange: std::ptr::null_mut::<NSRange>()]
+        };
+        (
+            rect,
+            view.window().expect("the view is in a window").frame(),
+        )
+    });
+    // The content view fills the window, so the cell at row 2, column 0 starts two cell heights
+    // below the window's top edge on screen.
+    let below_top = window.origin.y + window.size.height - (rect.origin.y + rect.size.height);
+    assert!(
+        rect.origin.x == window.origin.x && (below_top - 2.0 * rect.size.height).abs() < 0.01,
+        "firstRectForCharacterRange gives the cell at row 2, column 0: {rect:?} in {window:?}"
+    );
+    println!("ok: firstRectForCharacterRange gives the preedit's first cell on screen");
+    insert_text("漢字");
+    wait(
+        "insertText sends the text, and the preedit never reached nvim",
+        |ui| row(ui, 2).trim_end() == "漢字",
+    );
+    assert!(!has_marked_text(), "insertText clears the preedit");
+    set_marked_text("▽あ", 2);
+    assert!(has_marked_text());
+    press(CMD_E);
+    wait("a raw <D-e> leaves insert mode", |ui| ui.mode() == "normal");
+    assert!(
+        !has_marked_text(),
+        "the route change to raw discards the preedit"
+    );
+    wait(
+        "the discarded preedit never reached nvim, and 11 stayed 11",
+        |ui| row(ui, 2).trim_end() == "漢字" && row(ui, 0).trim_end() == "11",
+    );
+
+    // The current input source belongs to the person at the keyboard, so this only reports.
+    press(char_key('A'));
+    wait("A appends in insert mode", |ui| ui.mode() == "insert");
+    press(char_key('a'));
+    thread::sleep(Duration::from_millis(500));
+    let line = main_thread(|_| with_ui(|ui| row(ui, 2).trim_end().to_owned()));
+    println!(
+        "interpretKeyEvents: with the current input source, a made the line {line:?} with marked \
+         text {:?}",
+        has_marked_text().then(marked_range)
+    );
+    press(CMD_E);
+    wait("back in normal mode", |ui| ui.mode() == "normal");
+
+    CHECKED.store(true, Ordering::SeqCst);
+    type_keys(":qa!");
+    press(RETURN);
+    thread::sleep(WAIT);
+    eprintln!("appkit: the GUI did not exit within {WAIT:?} of :qa!");
+    process::exit(1);
+}
+
+/// Runs `f` on the main thread, between turns of the GUI's run loop. A panic in `f` comes back to
+/// the test thread, because unwinding out of the main queue aborts.
+fn main_thread<R: Send>(f: impl FnOnce(MainThreadMarker) -> R + Send) -> R {
+    run_on_main(|mtm| panic::catch_unwind(AssertUnwindSafe(|| f(mtm))))
+        .unwrap_or_else(|payload| panic::resume_unwind(payload))
+}
+
+/// Waits until `done` holds for the GUI's screen state.
+fn wait(what: &str, done: impl Fn(&Ui) -> bool + Sync) {
+    let deadline = Instant::now() + WAIT;
+    while !main_thread(|_| with_ui(&done)) {
+        if Instant::now() > deadline {
+            let screen = main_thread(|_| with_ui(dump));
+            panic!("no {what} within {WAIT:?}. The screen:\n{screen}");
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    println!("ok: {what}");
+}
+
+fn row(ui: &Ui, row: u16) -> String {
+    (0..ui.size().0).map(|col| ui.cell(row, col)).collect()
+}
+
+fn dump(ui: &Ui) -> String {
+    let (_, rows) = ui.size();
+    let mut screen = format!(
+        "mode {} cmdtype {:?} cursor {:?} title {:?}\n",
+        ui.mode(),
+        ui.cmdtype(),
+        ui.cursor(),
+        ui.title()
+    );
+    for r in 0..rows {
+        screen += &format!("|{}|\n", row(ui, r));
+    }
+    screen
+}
+
+/// The window whose content view takes the input method's callbacks.
+fn grid_window(mtm: MainThreadMarker) -> Retained<NSWindow> {
+    NSApplication::sharedApplication(mtm)
+        .windows()
+        .iter()
+        .find(|window| {
+            window
+                .contentView()
+                .is_some_and(|view| view.respondsToSelector(sel!(hasMarkedText)))
+        })
+        .expect("the GUI's window exists")
+}
+
+fn grid_view(mtm: MainThreadMarker) -> Retained<NSView> {
+    grid_window(mtm)
+        .contentView()
+        .expect("the window has the grid")
+}
+
+#[derive(Clone, Copy)]
+struct Key {
+    code: u16,
+    chars: &'static str,
+    chars_ignoring_mods: &'static str,
+    flags: NSEventModifierFlags,
+}
+
+const NONE: NSEventModifierFlags = NSEventModifierFlags(0);
+const SHIFT: NSEventModifierFlags = NSEventModifierFlags::Shift;
+
+const RETURN: Key = Key {
+    code: 0x24,
+    chars: "\r",
+    chars_ignoring_mods: "\r",
+    flags: NONE,
+};
+const ESC: Key = Key {
+    code: 0x35,
+    chars: "\u{1b}",
+    chars_ignoring_mods: "\u{1b}",
+    flags: NONE,
+};
+const CTRL_A: Key = Key {
+    code: 0x00,
+    chars: "\u{1}",
+    chars_ignoring_mods: "a",
+    flags: NSEventModifierFlags::Control,
+};
+const CTRL_TAB: Key = Key {
+    code: 0x30,
+    chars: "\t",
+    chars_ignoring_mods: "\t",
+    flags: NSEventModifierFlags::Control,
+};
+const CMD_S: Key = Key {
+    code: 0x01,
+    chars: "s",
+    chars_ignoring_mods: "s",
+    flags: NSEventModifierFlags::Command,
+};
+const CMD_E: Key = Key {
+    code: 0x0E,
+    chars: "e",
+    chars_ignoring_mods: "e",
+    flags: NSEventModifierFlags::Command,
+};
+
+/// A key that types `c` on a US keyboard.
+fn char_key(c: char) -> Key {
+    let (code, chars, flags) = match c {
+        'a' => (0x00, "a", NONE),
+        'A' => (0x00, "A", SHIFT),
+        'c' => (0x08, "c", NONE),
+        'd' => (0x02, "d", NONE),
+        'e' => (0x0E, "e", NONE),
+        'j' => (0x26, "j", NONE),
+        'm' => (0x2E, "m", NONE),
+        'n' => (0x2D, "n", NONE),
+        'o' => (0x1F, "o", NONE),
+        'q' => (0x0C, "q", NONE),
+        's' => (0x01, "s", NONE),
+        't' => (0x11, "t", NONE),
+        'w' => (0x0D, "w", NONE),
+        ' ' => (0x31, " ", NONE),
+        '!' => (0x12, "!", SHIFT),
+        ':' => (0x29, ":", SHIFT),
+        _ => panic!("no key for {c:?}"),
+    };
+    Key {
+        code,
+        chars,
+        chars_ignoring_mods: chars,
+        flags,
+    }
+}
+
+fn type_keys(text: &str) {
+    for c in text.chars() {
+        press(char_key(c));
+    }
+}
+
+/// Delivers a key as AppKit does in the key window: performKeyEquivalent: first, then sendEvent:
+/// on to keyDown:. AppKit skips the first step in a background app (D17). Returns whether
+/// performKeyEquivalent: took the key.
+fn press(key: Key) -> bool {
+    main_thread(|mtm| {
+        let window = grid_window(mtm);
+        let event = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
+            NSEventType::KeyDown,
+            NSPoint::ZERO,
+            key.flags,
+            NSProcessInfo::processInfo().systemUptime(),
+            window.windowNumber(),
+            None,
+            &NSString::from_str(key.chars),
+            &NSString::from_str(key.chars_ignoring_mods),
+            false,
+            key.code,
+        )
+        .expect("AppKit makes a key event");
+        if window.performKeyEquivalent(&event) {
+            return true;
+        }
+        NSApplication::sharedApplication(mtm).sendEvent(&event);
+        false
+    })
+}
+
+const NOT_FOUND: NSRange = NSRange::new(NSNotFound as NSUInteger, 0);
+
+/// Marks `text` as macSKK does, with an attributed string and the cursor at `cursor`.
+fn set_marked_text(text: &str, cursor: usize) {
+    main_thread(|mtm| {
+        let string = NSAttributedString::from_nsstring(&NSString::from_str(text));
+        // SAFETY: the arguments match setMarkedText:selectedRange:replacementRange:.
+        let () = unsafe {
+            msg_send![&grid_view(mtm), setMarkedText: &*string, selectedRange: NSRange::new(cursor, 0), replacementRange: NOT_FOUND]
+        };
+    });
+}
+
+fn insert_text(text: &str) {
+    main_thread(|mtm| {
+        let string = NSString::from_str(text);
+        // SAFETY: the arguments match insertText:replacementRange:.
+        let () = unsafe {
+            msg_send![&grid_view(mtm), insertText: &*string, replacementRange: NOT_FOUND]
+        };
+    });
+}
+
+fn has_marked_text() -> bool {
+    // SAFETY: hasMarkedText takes no arguments and returns BOOL.
+    main_thread(|mtm| unsafe { msg_send![&grid_view(mtm), hasMarkedText] })
+}
+
+fn marked_range() -> NSRange {
+    // SAFETY: markedRange takes no arguments and returns NSRange.
+    main_thread(|mtm| unsafe { msg_send![&grid_view(mtm), markedRange] })
+}

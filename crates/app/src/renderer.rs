@@ -173,6 +173,11 @@ impl Renderer {
         self.show(preedit);
     }
 
+    /// The cursor's cell in the last frame, where the preedit starts.
+    pub fn preedit_start(&self) -> Option<(u16, u16)> {
+        self.frame.as_ref().map(|(_, anchor)| anchor.cursor)
+    }
+
     /// Shows the last frame again with `preedit` on top. A preedit change comes this way, so it
     /// never rebuilds the frame from a Ui in the middle of a batch (R2.2).
     pub fn show(&mut self, preedit: Option<&Preedit>) {
