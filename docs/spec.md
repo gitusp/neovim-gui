@@ -6,7 +6,7 @@
 
 GUI は 2 つの crate からなる。
 
-- `crates/core` は AppKit と Metal に依存しない純粋なロジックを持つ。redraw の適用、キーの変換、IME の扱い、`guifont` の解釈、レイアウトの計算がここにある。ゴールデンテストはこの crate の公開 API だけを使う。
+- `crates/core` は AppKit と Metal に依存しない純粋なロジックを持つ。nvim との msgpack-rpc の変換、redraw の適用、キーの変換、IME の扱い、`guifont` の解釈、レイアウトの計算がここにある。ゴールデンテストはこの crate の公開 API だけを使う。
 - `crates/app` は AppKit、Metal、CoreText、プロセス起動を持つ。core の結果を画面とキーボードにつなぐ。まだない。
 
 ### スレッド (R2.5, R2.6)
@@ -15,19 +15,49 @@ GUI は 2 つの crate からなる。
 |---|---|---|
 | main | AppKit のイベント、`Ui` と `Input` の更新、描画 | `Ui`, `Input`, 描画の資源 |
 | reader | nvim の stdout を読み、バイト列を main に渡す | なし |
-| writer | main から受け取った msgpack を nvim の stdin に書く | なし |
+| writer | main が `rpc::encode` で作ったバイト列を nvim の stdin に書く | なし |
 
-reader は読んだバイト列を加工せずに main へ渡す。main はそれを `Ui::feed` に渡す。状態を書き換えるのは main だけなので、ロックは使わない。
+reader は読んだバイト列を加工せずに main へ渡す。main はそれを `rpc::Decoder` に渡し、出てきたメッセージを `Ui::handle` に渡す。状態を書き換えるのは main だけなので、ロックは使わない。
 
 ### 起動の順序 (R1.1, R1.2, R4.7)
 
 1. `$SHELL -lc 'exec nvim --embed …'` で nvim を起動する。`…` には GUI 用でない起動引数を入れる。
-2. `nvim_ui_attach(cols, rows, {ext_linegrid = true, rgb = true})` を送る。`cols` と `rows` は既定のフォントと保存されたウィンドウの大きさから計算する。続けて `nvim_get_api_info` で自分のチャンネル番号を得て、[cmdline の種類のフック](#cmdline-の種類) を `nvim_exec_lua` で入れる。
+2. `UiAttach` と `GetApiInfo` を続けて送る。`cols` と `rows` は既定のフォントと保存されたウィンドウの大きさから計算する。`GetApiInfo` の返事が届いたら、`result` の先頭の要素を自分のチャンネル番号とする。その番号で `InstallCmdtypeHook` を送り、[cmdline の種類のフック](#cmdline-の種類) を入れる。要求の中身は [nvim に送る要求](#nvim-に送る要求-r21) にある。
 3. nvim の起動を待つ間に、NSWindow、CAMetalLayer、Metal の device、pipeline を作る。
-4. 起動中に `guifont` か `linespace` の `option_set` が届いたら、フォントを読み直し、grid の大きさを計算し直す。大きさが変われば `nvim_ui_try_resize` を送る。
+4. 起動中に `guifont` か `linespace` の `option_set` が届いたら、フォントを読み直し、grid の大きさを計算し直す。大きさが変われば `TryResize` を送る。
 5. grid の大きさがウィンドウから計算した大きさと一致した最初の `flush` で、最初のフレームを表示する。
 
 ## nvim との接続
+
+### メッセージの形 (R2.3)
+
+nvim と GUI は msgpack-rpc でやりとりする。メッセージは次の 3 つの形をとる。
+
+| 形 | `rpc` の型 | GUI の扱い |
+|---|---|---|
+| `[0, msgid, method, params]` | `Request`、`Message::Request` | GUI が nvim に送る要求は `rpc::encode` で作る。nvim から届いた要求は無視する。この GUI に `rpcrequest` を送るものはない。 |
+| `[1, msgid, error, result]` | `Message::Response` | 返事。`GetApiInfo` の返事だけを使う。 |
+| `[2, method, params]` | `Message::Notification` | 通知。redraw と `neovim_gui_cmdtype` を `Ui::handle` が扱う。 |
+
+- `rpc::Decoder` は、バイト列がどこで切れていても、メッセージを 1 つずつ返す。
+- 上の 3 つの形にならない値は、`rpc::Decoder` が読み捨てる。
+- msgid は、GUI が 1 から順に 1 ずつ増やす。`rpc::encode` は msgid を引数で受け取り、数えるのは呼び出し側である。
+- `rpc::encode` は、各値を msgpack の最も短い形で書く。map のキーは、下の表に書いた順に並べる。`golden.py` の packer も同じ規則で書くので、同じ要求はバイト単位で一致する。
+
+### nvim に送る要求 (R2.1)
+
+GUI が送る要求は、次の 6 つだけである。`rpc::Request` の値ごとに、メソッドと引数が決まる。
+
+| `Request` | メソッドと引数 | 送るとき |
+|---|---|---|
+| `UiAttach { cols, rows }` | `nvim_ui_attach(cols, rows, {ext_linegrid = true, rgb = true})` | 起動 |
+| `GetApiInfo` | `nvim_get_api_info()` | 起動 |
+| `InstallCmdtypeHook { channel }` | `nvim_exec_lua(code, [channel])`。`code` は `crates/core/src/cmdtype_hook.lua` の中身 | 起動。`GetApiInfo` の返事の後 |
+| `TryResize { cols, rows }` | `nvim_ui_try_resize(cols, rows)` | grid の大きさが変わったとき |
+| `Input(keys)` | `nvim_input(keys)` | `Input` が `Effect::Send` を返したとき |
+| `Command(command)` | `nvim_command(command)` | 閉じるボタンで `confirm qa` を実行するとき |
+
+GUI は、返事を待って止まることはない。`GetApiInfo` の返事が届いたときに、`InstallCmdtypeHook` を送るだけである。
 
 ### 対応する redraw イベント (R2.4)
 
@@ -53,7 +83,7 @@ grid の番号は `ext_multigrid` を使わないので常に 1 である。ほ�
 
 全角文字の幅は、nvim が `grid_line` で右半分のセルを空文字列にして伝える。GUI はその幅で描くので (R4.2)、`ambiwidth` と `emoji` は覚えない。
 
-redraw のほかに、GUI はフックが送る通知 `[2, "neovim_gui_cmdtype", [cmdtype]]` を扱う。`cmdtype` を覚え、`Input::set_cmdtype` を呼ぶ。ほかの通知と要求への返事は無視する。
+redraw のほかに、GUI はフックが送る通知 `[2, "neovim_gui_cmdtype", [cmdtype]]` を扱う。`cmdtype` を覚え、`Input::set_cmdtype` を呼ぶ。ほかの通知は無視する。
 
 ### UI の状態
 
@@ -286,8 +316,43 @@ rows = max(1, floor(window_height / cell_height))
 ゴールデンテストはこの API だけを使う。実装はこの形を守る。
 
 ```rust
+pub mod rpc {
+	pub enum Value {
+		Nil,
+		Bool(bool),
+		Int(i64),
+		Float(f64),
+		Str(String),
+		Bin(Vec<u8>),
+		Array(Vec<Value>),
+		Map(Vec<(Value, Value)>),
+		Ext(i8, Vec<u8>),
+	}
+	pub enum Message {
+		Request { id: u32, method: String, params: Vec<Value> },
+		Response { id: u32, error: Value, result: Value },
+		Notification { method: String, params: Vec<Value> },
+	}
+	pub struct Decoder;
+	impl Decoder {
+		pub fn new() -> Decoder;
+		pub fn push(&mut self, bytes: &[u8]);
+	}
+	impl Iterator for Decoder {
+		type Item = Message;
+	}
+	pub enum Request {
+		UiAttach { cols: u16, rows: u16 },
+		GetApiInfo,
+		InstallCmdtypeHook { channel: i64 },
+		TryResize { cols: u16, rows: u16 },
+		Input(String),
+		Command(String),
+	}
+	pub fn encode(id: u32, request: &Request) -> Vec<u8>;
+}
+
 pub mod ui {
-	pub const CMDTYPE_HOOK_LUA: &str = include_str!("cmdtype_hook.lua");
 	pub struct Ui;
 	pub struct HlAttr {
 		pub foreground: Option<u32>,
@@ -302,7 +367,7 @@ pub mod ui {
 	}
 	impl Ui {
 		pub fn new() -> Ui;
-		pub fn feed(&mut self, bytes: &[u8]);
+		pub fn handle(&mut self, msg: &rpc::Message);
 		pub fn size(&self) -> (u16, u16);
 		pub fn cell(&self, row: u16, col: u16) -> &str;
 		pub fn hl(&self, row: u16, col: u16) -> &HlAttr;
@@ -354,6 +419,9 @@ pub mod font {
 }
 ```
 
+- `Decoder` は、`push` されたバイトでメッセージが完成するたびに、それを返す。`next` が `None` を返しても、次の `push` の後はまたメッセージを返す。
+- `Value::Str` は、UTF-8 として読めないバイトを U+FFFD に置き換える。
+- `Ui::handle` は、redraw と `neovim_gui_cmdtype` の通知だけを扱い、ほかのメッセージは無視する。
 - `Ui::size` は `(cols, rows)` を返す。
 - `Ui::cell` は、全角文字の右半分に空文字列を返す。
 - `Ui::hl` は、そのセルの `hl_attr_define` の内容を返す。色が指定されていなければ `None` になる。

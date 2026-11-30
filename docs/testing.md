@@ -16,6 +16,7 @@ golden/
 	NVIM_VERSION
 	redraw/<scenario>/scenario.toml
 	redraw/<scenario>/NN.msgpack
+	redraw/<scenario>/NN.sent.msgpack
 	redraw/<scenario>/NN.screen
 	keys.toml
 	input.toml
@@ -25,7 +26,7 @@ crates/core/tests/golden.rs
 tools/golden/golden.py
 ```
 
-`scenario.toml`、`keys.toml`、`input.toml`、`guifont.toml`、`layout.toml` は手で書く。`NN.msgpack`、`NN.screen`、`NVIM_VERSION` は `tools/golden/golden.py` が生成する。
+`scenario.toml`、`keys.toml`、`input.toml`、`guifont.toml`、`layout.toml` は手で書く。`NN.msgpack`、`NN.sent.msgpack`、`NN.screen`、`NVIM_VERSION` は `tools/golden/golden.py` が生成する。
 
 ## 実行する
 
@@ -100,7 +101,7 @@ bold = true
 
 ### NN.msgpack と NN.screen
 
-`NN.msgpack` は、手順 NN を始めてから nvim が静かになるまでに、nvim が stdout に書いたバイト列そのものである。要求への返事も含む。テストは手順 0 から順にこのバイト列を `Ui::feed` に渡し、各手順の後に `NN.screen` と比べる。テストは同じバイト列を、1 バイトずつ、7 バイトずつ、全部まとめての 3 通りに分けて渡す。
+`NN.msgpack` は、手順 NN を始めてから nvim が静かになるまでに、nvim が stdout に書いたバイト列そのものである。要求への返事も含む。テストは手順 0 から順にこのバイト列を `rpc::Decoder` に渡し、出てきたメッセージを `Ui::handle` に渡す。各手順の後に `NN.screen` と比べる。テストは同じバイト列を、1 バイトずつ、7 バイトずつ、全部まとめての 3 通りに分けて渡す。
 
 `NN.screen` の形式を示す。
 
@@ -119,6 +120,17 @@ linespace 0
 - `--` の後の各行は、grid の 1 行である。各セルの文字列を左から順につなげ、`|` で囲む。全角文字の右半分は空文字列なので、何も足されない。
 - `cursor` の行と列は 0 から数える。
 - すべての行は改行で終わる。値が空の項目は、名前の後の空白を残す。例は `cmdtype ` である。
+
+### NN.sent.msgpack
+
+`NN.sent.msgpack` は、手順 NN のために `golden.py` が nvim の stdin に書いたバイト列そのものである。期待値を問い合わせる要求は含まない。手順 0 は 3 つの要求を、ほかの手順は 1 つの要求を含む。
+
+テストの `requests` は、GUI が同じ場面で作る要求が、このバイト列と一致することを確かめる (R2.1)。期待値は `golden.py` の packer が作り、nvim が受け付けたバイト列なので、テスト対象のコードからは作っていない。
+
+- テストは `NN.sent.msgpack` を `rpc::Decoder` で読み、各要求の msgid を取り出す。`golden.py` は期待値の問い合わせにも msgid を使うので、msgid は手順の番号からは決まらない。
+- 手順 0 では、`UiAttach`、`GetApiInfo`、`InstallCmdtypeHook` を `rpc::encode` で作り、つなげたものと比べる。`UiAttach` の大きさは `scenario.toml` の `size` である。チャンネル番号は、`00.msgpack` の中の `GetApiInfo` への返事から取る。GUI の起動と同じ手順で取るので、返事の扱いも確かめられる。
+- `input`、`command`、`resize` の手順では、`Input`、`Command`、`TryResize` を作って比べる。
+- `lua` の手順は比べない。GUI は任意の Lua を送らないからである。
 
 ### 期待値の出どころ
 

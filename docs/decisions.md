@@ -147,6 +147,16 @@ macSKK の issue に、terminal での失敗が記録されている。GUI は�
 
 WezTerm は `ImeDisposition` という 3 つの状態で同じ規則を実装している。`window/src/os/macos/window.rs` の 2761 行目付近で確認した。同じ箇所には、IME が b、f、j、m、p、q、v、x のキーリピートを飲み込むという記述がある。これらはアクセント候補のない文字なので、原因は長押しのアクセント入力だと推測している。GUI は `ApplePressAndHoldEnabled = NO` を登録する。
 
+## D12 msgpack-rpc の変換は core の rpc モジュールに置く
+
+nvim に送る要求の encode と、nvim から届くバイト列の decode は、どちらも `crates/core` の `rpc` モジュールに置く。
+
+- AppKit に依存しないので、core の「純粋なロジック」に入る。app に置くと、ゴールデンテストが届かない。
+- 送る側と受ける側を同じモジュールに置くと、msgpack の形を知る場所が 1 つになる。
+- `Ui::feed` がバイト列を受け取る形では、`GetApiInfo` の返事を app が受け取れなかった。起動の手順 2 はその返事からチャンネル番号を取る。そこで decode を `ui` から外し、`ui` は通知を受け取る reducer だけにした。
+- encode の期待値には、`golden.py` が nvim に送ったバイト列を使える。`golden.py` の packer は Rust とは別に書いたもので、nvim が受け付けた結果でもある。
+- crate は分けない。core は crate 全体が純粋なロジックなので、モジュールの境界で足りる。
+
 ## 出典
 
 - [winit PR #4374](https://github.com/rust-windowing/winit/pull/4374)
