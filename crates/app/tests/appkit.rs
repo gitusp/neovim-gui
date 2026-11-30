@@ -6,7 +6,7 @@
 //! every wait fails if the app is active. The empty instance name keeps AppKit from saving the
 //! window's frame, so the test leaves nothing in the defaults.
 
-use std::ffi::c_int;
+use std::ffi::{c_int, c_void};
 use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -21,6 +21,11 @@ use objc2_app_kit::{
     NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSView, NSWindow,
     NSWindowDidBecomeKeyNotification, NSWindowDidResignKeyNotification,
 };
+use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+use objc2_core_graphics::{
+    CGBitmapContextCreate, CGColorSpace, CGContext, CGImage, CGImageAlphaInfo,
+    CGImageByteOrderInfo, CGWindowImageOption, CGWindowListOption, kCGColorSpaceSRGB,
+};
 use objc2_foundation::{
     NSAttributedString, NSNotFound, NSNotificationCenter, NSNumber, NSObjectProtocol, NSPoint,
     NSProcessInfo, NSRange, NSRect, NSRegistrationDomain, NSString, NSUInteger, NSUserDefaults,
@@ -28,8 +33,8 @@ use objc2_foundation::{
 
 const WAIT: Duration = Duration::from_secs(10);
 
-/// A number for <C-a>, and mappings and autocmds that show in the title or leave insert mode by
-/// a raw key.
+/// A number for <C-a>, mappings and autocmds that show in the title or leave insert mode by a raw
+/// key, and a mapping that flushes twice with a different cursor line each time.
 const NVIM_ARGS: &[&str] = &[
     "--clean",
     "-n",
@@ -43,6 +48,8 @@ const NVIM_ARGS: &[&str] = &[
     "nnoremap <C-Tab> <Cmd>set title titlestring=ctrl-tab<CR>",
     "-c",
     "inoremap <D-e> <Esc>",
+    "-c",
+    "nnoremap <D-r> <Cmd>set cursorline<Bar>hi CursorLine guibg=#ff0000<Bar>redraw<Bar>hi CursorLine guibg=#0000ff<CR>",
     "-c",
     "au FocusLost * set title titlestring=lost",
     "-c",
@@ -81,6 +88,31 @@ fn main() {
 
 fn checks() {
     wait("the first frame", |ui| row(ui, 0).trim_end() == "10");
+
+    // <D-r> makes nvim flush twice, with a red cursor line and then a blue one. Both flushes reach
+    // the main queue while this block holds the main thread, so one turn of the run loop draws
+    // both. The window must show the second with no further event (D19).
+    let took = main_thread(|mtm| {
+        let took = press_on(mtm, CMD_R);
+        thread::sleep(Duration::from_millis(200));
+        took
+    });
+    assert!(took, "performKeyEquivalent: takes Cmd+r");
+    wait("<D-r> leaves the cursor line blue", |ui| {
+        ui.hl(0, 40).background == Some(BLUE)
+    });
+    let middle_of_row_0 = main_thread(|mtm| {
+        let size = grid_window(mtm).frame().size;
+        let rows = with_ui(|ui| ui.size().1);
+        // The grid sits inside 6 points of padding (spec.md 「レイアウト」).
+        let cell_height = (size.height - 12.0) / f64::from(rows);
+        (size.width / 2.0, 6.0 + cell_height / 2.0)
+    });
+    wait_for_window(
+        "the window shows the blue cursor line",
+        middle_of_row_0,
+        BLUE,
+    );
 
     // Normal mode and the : cmdline take raw keys, whatever the input source is.
     press(CTRL_A);
@@ -261,6 +293,71 @@ fn wait(what: &str, done: impl Fn(&Ui) -> bool + Sync) {
     println!("ok: {what}");
 }
 
+const BLUE: u32 = 0x0000ff;
+
+/// Waits until the window server shows `color` at `point` in the GUI's window.
+fn wait_for_window(what: &str, point: (f64, f64), color: u32) {
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let shown = window_color(point);
+        if shown == color {
+            break;
+        }
+        if Instant::now() > deadline {
+            panic!("no {what} within {WAIT:?}. The window shows #{shown:06x} there");
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+    println!("ok: {what}");
+}
+
+/// The sRGB color, as 0xRRGGBB, that the window server shows at `(x, y)` in the GUI's window. The
+/// point is in points from the window's top left.
+fn window_color((x, y): (f64, f64)) -> u32 {
+    let (number, width) = main_thread(|mtm| {
+        assert!(!NSApplication::sharedApplication(mtm).isActive());
+        let window = grid_window(mtm);
+        (window.windowNumber(), window.frame().size.width)
+    });
+    let null = CGRect::new(
+        CGPoint::new(f64::INFINITY, f64::INFINITY),
+        CGSize::new(0.0, 0.0),
+    );
+    // ScreenCaptureKit replaces this call, but it only captures asynchronously.
+    #[allow(deprecated)]
+    let image = objc2_core_graphics::CGWindowListCreateImage(
+        null,
+        CGWindowListOption::OptionIncludingWindow,
+        u32::try_from(number).expect("a window number is a CGWindowID"),
+        CGWindowImageOption::BoundsIgnoreFraming | CGWindowImageOption::BestResolution,
+    )
+    .expect("the window server gives an image of the GUI's window");
+    let (w, h) = (CGImage::width(Some(&image)), CGImage::height(Some(&image)));
+    let mut bgra = vec![0u8; w * h * 4];
+    // SAFETY: kCGColorSpaceSRGB is a valid color space name.
+    let srgb = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }));
+    let info = CGImageByteOrderInfo::Order32Little.0 | CGImageAlphaInfo::PremultipliedFirst.0;
+    // SAFETY: `bgra` holds `h` rows of `w * 4` bytes and outlives the context.
+    let context = unsafe {
+        CGBitmapContextCreate(
+            bgra.as_mut_ptr().cast::<c_void>(),
+            w,
+            h,
+            8,
+            w * 4,
+            srgb.as_deref(),
+            info,
+        )
+    }
+    .expect("CoreGraphics makes an 8-bit BGRA context");
+    let bounds = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(w as f64, h as f64));
+    CGContext::draw_image(Some(&context), bounds, Some(&image));
+    drop(context);
+    let scale = w as f64 / width;
+    let i = ((y * scale) as usize * w + (x * scale) as usize) * 4;
+    u32::from_be_bytes([0, bgra[i + 2], bgra[i + 1], bgra[i]])
+}
+
 fn row(ui: &Ui, row: u16) -> String {
     (0..ui.size().0).map(|col| ui.cell(row, col)).collect()
 }
@@ -340,6 +437,12 @@ const CMD_S: Key = Key {
     chars_ignoring_mods: "s",
     flags: NSEventModifierFlags::Command,
 };
+const CMD_R: Key = Key {
+    code: 0x0F,
+    chars: "r",
+    chars_ignoring_mods: "r",
+    flags: NSEventModifierFlags::Command,
+};
 const CMD_E: Key = Key {
     code: 0x0E,
     chars: "e",
@@ -386,27 +489,30 @@ fn type_keys(text: &str) {
 /// on to keyDown:. AppKit skips the first step in a background app (D17). Returns whether
 /// performKeyEquivalent: took the key.
 fn press(key: Key) -> bool {
-    main_thread(|mtm| {
-        let window = grid_window(mtm);
-        let event = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
-            NSEventType::KeyDown,
-            NSPoint::ZERO,
-            key.flags,
-            NSProcessInfo::processInfo().systemUptime(),
-            window.windowNumber(),
-            None,
-            &NSString::from_str(key.chars),
-            &NSString::from_str(key.chars_ignoring_mods),
-            false,
-            key.code,
-        )
-        .expect("AppKit makes a key event");
-        if window.performKeyEquivalent(&event) {
-            return true;
-        }
-        NSApplication::sharedApplication(mtm).sendEvent(&event);
-        false
-    })
+    main_thread(|mtm| press_on(mtm, key))
+}
+
+/// `press`, from a block that already runs on the main thread.
+fn press_on(mtm: MainThreadMarker, key: Key) -> bool {
+    let window = grid_window(mtm);
+    let event = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
+        NSEventType::KeyDown,
+        NSPoint::ZERO,
+        key.flags,
+        NSProcessInfo::processInfo().systemUptime(),
+        window.windowNumber(),
+        None,
+        &NSString::from_str(key.chars),
+        &NSString::from_str(key.chars_ignoring_mods),
+        false,
+        key.code,
+    )
+    .expect("AppKit makes a key event");
+    if window.performKeyEquivalent(&event) {
+        return true;
+    }
+    NSApplication::sharedApplication(mtm).sendEvent(&event);
+    false
 }
 
 const NOT_FOUND: NSRange = NSRange::new(NSNotFound as NSUInteger, 0);

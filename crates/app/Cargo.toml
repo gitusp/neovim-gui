@@ -95,6 +95,7 @@ unicode-width = "0.2"
 [dev-dependencies]
 dispatch2 = { version = "0.3", default-features = false, features = ["std", "objc2"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSGraphicsContext"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["CGWindow"] }
 objc2-foundation = { version = "0.3", default-features = false, features = [
 	"NSNotification",
 	"NSProcessInfo",

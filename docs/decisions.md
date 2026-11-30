@@ -408,6 +408,16 @@ GUI は、`present` の直後に `CATransaction.flush` を呼ぶ。
 - 差は、回ごとのばらつきより小さかった。R7.2 の予算の 10 ms に収まる。
 - lualine の設定でウィンドウを 30 回移る実行を 2 回したときは、251 フレームの `flush` が中央値 0.09 ms、90 パーセンタイル 0.13 ms、最大 2.4 ms だった。このときウィンドウは隠れていた。
 
+修正の前後で、再現の手順を計測コードなしで 1 回ずつ実行した。debug ビルドで、ウィンドウが見えていたかは記録していない。2 つの `flush` の手順は、AppKit テストの 2 番目の条件と同じ形である。`<D-r>` で CursorLine を赤にして `redraw` し、青にする。main は、Cmd+r を送ったブロックの中で 200 ms 待つ。
+
+| 手順 | 5220af6 (修正の前) | 修正の後 |
+|---|---|---|
+| lualine の設定でウィンドウを移る | 30 回中 15 回 | 30 回中 0 回 |
+| 2 つの `flush` を run loop の 1 回で描く | 10 回中 10 回 | 10 回中 0 回 |
+
+- 表の数は、画面が前の状態のままだった回数である。
+- 修正の前は、2 つの `flush` の手順で、ウィンドウは 10 回とも赤のままだった。
+
 ## D20 insertText の制御文字は取り除かない
 
 issue #4 では、insert モードで `<Esc>` を押しても normal モードに戻らなかった。使う人の macSKK 2.18.3 はかなモードで、`cancel` を Ctrl+g だけに割り当てている。macSKK の既定の設定は、`<Esc>` と Ctrl+g を `cancel` に割り当てる。
@@ -448,7 +458,7 @@ AppKit テストと同じ `run_inactive` で GUI を起動し、`sendEvent:` で
 - `NSTextInputContext.currentInputContext` は nil だった。アプリは active でなく、ウィンドウは key でなかった。
 - `k` は `insertText("k")` で届き、`<Esc>` は `doCommandBySelector` の `cancelOperation:` で届いた。macSKK に届いたなら、`k` は marked text になる。
 - ビューの `inputContext` の `activate` を呼んでも、結果は同じだった。
-- AppKit テストの手順 12 でも、かなモードの `a` は `a` のまま入った (1 回)。
+- AppKit テストの手順 13 でも、かなモードの `a` は `a` のまま入った (1 回)。
 
 そのため、本物の macSKK の動きは AppKit テストでは確かめられない。アプリを前面に出す方法は、使う人のキーを奪うので試していない ([D17](#d17-ctrl-と-cmd-のキーは-performkeyequivalent-で受ける))。そこで、ビューの `interpretKeyEvents:` を、上の表のとおりに callback を呼ぶものに差し替えて確かめた。キーを受けてから nvim に送るまでの残りの経路は、GUI のものをそのまま使った。各状態 1 回である。
 
