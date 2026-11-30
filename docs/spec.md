@@ -162,7 +162,7 @@ enum CursorShape {
 | モード名 | cmdline の種類 | 修飾キーが Shift と Ctrl だけ | Option か Cmd を含む |
 |---|---|---|---|
 | `insert`, `showmatch` | 問わない | IME | 生 |
-| `cmdline_normal`, `cmdline_insert`, `cmdline_replace` | `:`, `=`, `>` | 生 | 生 |
+| `cmdline_normal`, `cmdline_insert`, `cmdline_replace` | `:`, `=`, `>`, `-` | 生 | 生 |
 | `cmdline_normal`, `cmdline_insert`, `cmdline_replace` | 上記以外。空文字列も含む | IME | 生 |
 | `terminal` | 問わない | IME | 生 |
 | 上記以外 | 問わない | 生 | 生 |
@@ -170,6 +170,7 @@ enum CursorShape {
 - 上記以外には `normal`、`visual`、`operator`、`replace`、`more` のほか、未知のモード名も含まれる。`r` の後の 1 文字は `replace` になるので、生のキーとして送る。
 - insert で `<C-o>` を押すと、モードは `normal` になり、1 つのコマンドの後で `insert` に戻る。その間のキーは生で送る。IME の状態は変わらない。
 - `:` のコマンドラインは生のキーで打つので、IME がかなモードのままでも `:w` が打てる。`/`、`?`、`input()` は IME を通すので、日本語を入力できる。
+- `confirm qa` の問い合わせも生のキーで受けるので、IME がかなモードのままでも `y`、`n`、`c` で答えられる。
 
 ### cmdline の種類
 
@@ -206,10 +207,12 @@ vim.api.nvim_create_autocmd("CmdlineLeave", {
 | `>` | デバッグモード | 生 |
 | `/`, `?` | 検索 | IME |
 | `@` | `input()` | IME |
-| `-` | `:insert` と `:append` | IME |
+| `-` | `:insert` と `:append`。`confirm qa` などの `:confirm` と `confirm()` の問い合わせ | 生 |
 
 - nvim 0.12.6 では、`confirm qa` の問い合わせも種類が `-` になる。AppKit テストで確かめた。
-- そのため、問い合わせに答えるキーも IME を通る。かなモードの macSKK では、`y`、`n`、`c` はかなの入力の途中になる。
+- `confirm()` の問い合わせも、種類が `-` になる。nvim 0.12.6 で 1 回確かめた。
+- 問い合わせに答えるキーは生で届く。かなモードの macSKK でも、`y`、`n`、`c` で答えられる。
+- その代わり、`:insert` と `:append` では日本語を入力できない ([D7](decisions.md#d7--は生のキー検索は-ime-を通し入力ソースは切り替えない))。
 
 ### IME を通すときの扱い (R3.4–R3.8)
 

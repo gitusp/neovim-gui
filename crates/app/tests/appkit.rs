@@ -189,9 +189,9 @@ fn checks() {
     wait("terminate: with changes shows nvim's prompt", |ui| {
         (0..ui.size().1).any(|r| row(ui, r).contains("Save changes"))
     });
-    // nvim 0.12.6 reports the prompt as cmdtype -, which routes keys through the input method, so
-    // the answer comes as the input method would commit it, whatever the input source is.
-    insert_text("c");
+    // nvim 0.12.6 reports the prompt as cmdtype -, which takes raw keys, so c answers it even when
+    // the input method is in kana mode.
+    press(char_key('c'));
     wait("c cancels the prompt", |ui| ui.mode() == "normal");
     type_keys(":set nomod");
     press(RETURN);
@@ -346,6 +346,7 @@ fn char_key(c: char) -> Key {
     let (code, chars, flags) = match c {
         'a' => (0x00, "a", NONE),
         'A' => (0x00, "A", SHIFT),
+        'c' => (0x08, "c", NONE),
         'd' => (0x02, "d", NONE),
         'e' => (0x0E, "e", NONE),
         'j' => (0x26, "j", NONE),

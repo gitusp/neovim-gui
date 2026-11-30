@@ -251,6 +251,7 @@ expect = []
 - normal モードで、IME がかなモードでも `j` が生で届く。
 - `:` の cmdline で、IME がかなモードでも `w` が生で届く。
 - `/`、`?`、`@` の cmdline では IME を通す。
+- `-` の cmdline では、IME がかなモードでも生で届く。
 - `:` の中で `<C-r>=` に入ると生のまま、`<Esc>` で `:` に戻っても生のままになる。
 - `/` の cmdline で preedit が残ったまま種類が空になり `normal` に戻ると、marked text を破棄し、preedit を消す。
 - insert で `<C-o>` を押すと、`normal` の間のキーは生で届き、`insert` に戻ると IME を通す。どちらの経路でも、入力ソースを切り替える効果は出ない。
@@ -336,7 +337,7 @@ cargo test -p neovim-gui --test appkit
 	10. `insertText` に `漢字` を渡すと、行 2 が `漢字` になり、preedit は消える。preedit の `▽か` は nvim に届かない。
 	11. `setMarkedText` に `▽あ` を渡した後、Cmd+e の `<D-e>` を生で送る。`inoremap <D-e> <Esc>` でモードが `normal` になると、経路が生に変わるので、preedit は消える。行 2 は `漢字` のままで、行 0 は `11` のままである。
 	12. `A` で insert モードに入り、`a` を `sendEvent:` で送る。`a` は今の入力ソースの `interpretKeyEvents:` を通る。入力ソースは使う人のものなので、結果は表示するだけで、確かめない。
-	13. `NSApp` の `terminate:` で、nvim が `confirm qa` の問い合わせを出し、GUI は終わらない。問い合わせの種類は `-` で IME を通るので、テストは `insertText` に `c` を渡して取り消す。
+	13. `NSApp` の `terminate:` で、nvim が `confirm qa` の問い合わせを出し、GUI は終わらない。問い合わせの種類は `-` で生のキーを受けるので、テストは `c` のキーを `sendEvent:` で送って取り消す。
 	14. `:set nomod` で変更をなくした後、`terminate:` で nvim が終わり、GUI が終了コード 0 で終わる。
 - 最後の条件より前に GUI が終わると、`atexit` の処理が終了コードを 1 にする。条件を満たさなかったときも、終了コードは 1 である。
 

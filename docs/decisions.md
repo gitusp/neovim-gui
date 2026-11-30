@@ -90,6 +90,8 @@ GUI のチャンネル番号は、`nvim_exec_lua` の中の `nvim_get_chan_info(
 
 insert で `<C-o>` を押すと、nvim の `ModeChanged` は `i:niI` と `niI:i` で、`*:n` には一致しなかった。UI には `mode_change normal` と `mode_change insert` が届く。
 
+種類 `-` も生のキーで送る。これは使う人が決めた。nvim 0.12.6 は、`confirm qa` の問い合わせを種類 `-` として知らせる。Dock の「終了」とウィンドウを閉じる操作は、この問い合わせを出す。IME を通すと、かなモードの macSKK では `y`、`n`、`c` がかなの入力の途中になり、問い合わせに答えられない。代わりに、`:insert` と `:append` では日本語を入力できなくなる。
+
 以前は、cmdline 全体を IME に通し、macism の autocmd で ascii に戻す案だった。その案では、`:` を押してから macism が切り替えを終えるまでの 20 ms 以上の間に打った文字が、かなの変換に入るおそれがあった。今の案は入力ソースを切り替えないので、この遅れがない。
 
 ## D8 見た目は init.lua の guifont と linespace で決める

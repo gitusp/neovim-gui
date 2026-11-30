@@ -711,8 +711,9 @@ ime = [{ insert_text = "あ" }]
 expect = [{ send_text = "あ" }]
 
 [[case]]
-name = ":insert の - の cmdline では IME を通す"
+name = ":insert と confirm qa の - の cmdline では、IME がかなモードでも a が生で届く"
 req = ["R3.1", "R3.13"]
+source = "decisions.md D7"
 
 [[case.step]]
 cmdtype = "-"
@@ -724,9 +725,9 @@ expect = []
 
 [[case.step]]
 key = { keycode = 0x00, chars = "a", chars_ignoring_mods = "a" }
-route = "ime"
+route = "raw"
 ime = [{ insert_text = "あ" }]
-expect = [{ send_text = "あ" }]
+expect = [{ send_key = "a" }]
 
 [[case]]
 name = "フックが入る前の cmdline は、種類が空文字列なので IME を通す"
@@ -1629,28 +1630,28 @@ req = ["R3.1"]
 mode = "cmdline_normal"
 cmdtype = "-"
 mods = []
-expect = "ime"
+expect = "raw"
 
 [[route]]
 req = ["R3.1"]
 mode = "cmdline_normal"
 cmdtype = "-"
 mods = ["shift"]
-expect = "ime"
+expect = "raw"
 
 [[route]]
 req = ["R3.1"]
 mode = "cmdline_normal"
 cmdtype = "-"
 mods = ["ctrl"]
-expect = "ime"
+expect = "raw"
 
 [[route]]
 req = ["R3.1"]
 mode = "cmdline_normal"
 cmdtype = "-"
 mods = ["shift", "ctrl"]
-expect = "ime"
+expect = "raw"
 
 [[route]]
 req = ["R3.1"]
@@ -1874,28 +1875,28 @@ req = ["R3.1"]
 mode = "cmdline_insert"
 cmdtype = "-"
 mods = []
-expect = "ime"
+expect = "raw"
 
 [[route]]
 req = ["R3.1"]
 mode = "cmdline_insert"
 cmdtype = "-"
 mods = ["shift"]
-expect = "ime"
+expect = "raw"
 
 [[route]]
 req = ["R3.1"]
 mode = "cmdline_insert"
 cmdtype = "-"
 mods = ["ctrl"]
-expect = "ime"
+expect = "raw"
 
 [[route]]
 req = ["R3.1"]
 mode = "cmdline_insert"
 cmdtype = "-"
 mods = ["shift", "ctrl"]
-expect = "ime"
+expect = "raw"
 
 [[route]]
 req = ["R3.1"]
@@ -2119,28 +2120,28 @@ req = ["R3.1"]
 mode = "cmdline_replace"
 cmdtype = "-"
 mods = []
-expect = "ime"
+expect = "raw"
 
 [[route]]
 req = ["R3.1"]
 mode = "cmdline_replace"
 cmdtype = "-"
 mods = ["shift"]
-expect = "ime"
+expect = "raw"
 
 [[route]]
 req = ["R3.1"]
 mode = "cmdline_replace"
 cmdtype = "-"
 mods = ["ctrl"]
-expect = "ime"
+expect = "raw"
 
 [[route]]
 req = ["R3.1"]
 mode = "cmdline_replace"
 cmdtype = "-"
 mods = ["shift", "ctrl"]
-expect = "ime"
+expect = "raw"
 
 [[route]]
 req = ["R3.1"]

@@ -34,7 +34,7 @@ pub fn route(mode: &str, cmdtype: &str, mods: &Mods) -> Route {
     match mode {
         "insert" | "showmatch" | "terminal" => Route::Ime,
         "cmdline_normal" | "cmdline_insert" | "cmdline_replace" => match cmdtype {
-            ":" | "=" | ">" => Route::Raw,
+            ":" | "=" | ">" | "-" => Route::Raw,
             _ => Route::Ime,
         },
         _ => Route::Raw,
