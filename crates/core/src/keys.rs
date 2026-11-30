@@ -1,5 +1,3 @@
-#![allow(unused_variables)]
-
 #[derive(Debug, Clone, PartialEq)]
 pub struct Mods {
     pub shift: bool,
@@ -16,10 +14,74 @@ pub struct KeyEvent {
     pub mods: Mods,
 }
 
+const SPECIAL_KEYS: &[(u16, &str)] = &[
+    (0x24, "CR"),
+    (0x4C, "CR"),
+    (0x30, "Tab"),
+    (0x31, "Space"),
+    (0x33, "BS"),
+    (0x35, "Esc"),
+    (0x75, "Del"),
+    (0x72, "Help"),
+    (0x7B, "Left"),
+    (0x7C, "Right"),
+    (0x7D, "Down"),
+    (0x7E, "Up"),
+    (0x73, "Home"),
+    (0x77, "End"),
+    (0x74, "PageUp"),
+    (0x79, "PageDown"),
+    (0x7A, "F1"),
+    (0x78, "F2"),
+    (0x63, "F3"),
+    (0x76, "F4"),
+    (0x60, "F5"),
+    (0x61, "F6"),
+    (0x62, "F7"),
+    (0x64, "F8"),
+    (0x65, "F9"),
+    (0x6D, "F10"),
+    (0x67, "F11"),
+    (0x6F, "F12"),
+];
+
 pub fn encode(ev: &KeyEvent) -> Option<String> {
-    todo!()
+    let m = &ev.mods;
+    if let Some(&(_, name)) = SPECIAL_KEYS.iter().find(|(code, _)| *code == ev.keycode) {
+        return Some(notation(m, m.shift, name));
+    }
+    if !(m.ctrl || m.alt || m.cmd) {
+        return printable(&ev.chars).map(escape_text);
+    }
+    let base = printable(&ev.chars_ignoring_mods)?;
+    let mut chars = base.chars();
+    if let (Some(c), None, true) = (chars.next(), chars.next(), m.ctrl) {
+        if c.is_ascii_alphabetic() {
+            return Some(notation(m, m.shift, &c.to_ascii_uppercase().to_string()));
+        }
+    }
+    let name = match base {
+        "<" => "lt",
+        "\\" => "Bslash",
+        "|" => "Bar",
+        other => other,
+    };
+    Some(notation(m, false, name))
+}
+
+fn printable(s: &str) -> Option<&str> {
+    (!s.is_empty() && !s.chars().any(char::is_control)).then_some(s)
+}
+
+fn notation(m: &Mods, shift: bool, name: &str) -> String {
+    let prefix: String = [(m.alt, "M-"), (m.ctrl, "C-"), (shift, "S-"), (m.cmd, "D-")]
+        .iter()
+        .filter(|(on, _)| *on)
+        .map(|(_, p)| *p)
+        .collect();
+    format!("<{prefix}{name}>")
 }
 
 pub fn escape_text(s: &str) -> String {
-    todo!()
+    s.replace('<', "<lt>")
 }
