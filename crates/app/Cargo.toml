@@ -80,3 +80,4 @@ objc2-quartz-core = { version = "0.3", default-features = false, features = [
 	"CALayer",
 	"CAMetalLayer",
 ] }
+unicode-width = "0.2"

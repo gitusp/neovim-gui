@@ -2,6 +2,7 @@ mod atlas;
 mod font;
 mod frame;
 mod nvim;
+mod preedit;
 mod renderer;
 mod session;
 mod view;
@@ -26,6 +27,7 @@ use objc2_foundation::{
 
 use crate::font::{Font, STARTUP_GUIFONT};
 use crate::nvim::Output;
+use crate::preedit::Preedit;
 use crate::renderer::{Gpu, Renderer};
 use crate::session::Session;
 use crate::view::GridView;
@@ -42,6 +44,8 @@ struct App {
     view: Retained<GridView>,
     drawing: Drawing,
     shown: bool,
+    /// The input method's marked text, drawn over the last frame (R4.3).
+    preedit: Option<Preedit>,
 }
 
 /// The renderer exists from the first frame on. Until then the GPU thread may still be making
@@ -107,7 +111,7 @@ impl App {
             self.drawing = Drawing::Ready(Box::new(renderer));
         }
         if let Drawing::Ready(renderer) = &mut self.drawing {
-            renderer.draw(&self.session.ui);
+            renderer.draw(&self.session.ui, self.preedit.as_ref());
         }
     }
 
@@ -120,7 +124,7 @@ impl App {
             && renderer.set_scale(&self.font, scale)
             && redraw
         {
-            renderer.draw(&self.session.ui);
+            renderer.draw(&self.session.ui, self.preedit.as_ref());
         }
     }
 
@@ -299,6 +303,7 @@ fn main() {
         view,
         drawing: Drawing::Starting(gpu),
         shown: false,
+        preedit: None,
     }));
     // The delegate goes on last, because restoring the frame above resizes the window before APP
     // is set.

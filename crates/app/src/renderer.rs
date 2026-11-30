@@ -17,6 +17,7 @@ use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer};
 use crate::atlas::{self, Atlas};
 use crate::font::Font;
 use crate::frame::{self, Instance};
+use crate::preedit::{self, Anchor, Preedit};
 
 const SHADER: &str = r#"
 #include <metal_stdlib>
@@ -108,8 +109,9 @@ pub struct Renderer {
     gpu: Gpu,
     layer: Retained<CAMetalLayer>,
     atlas: Atlas,
-    /// The instances of the last frame built from a flush.
-    frame: Vec<Instance>,
+    /// The instances of the last frame built from a flush, and what the preedit takes from it.
+    /// None from a change of font or scale until the next frame, because the atlas has changed.
+    frame: Option<(Vec<Instance>, Anchor)>,
     /// The default background, which fills the frame and the layer outside it (R4.6).
     background: u32,
     /// The last frame's commands, which must finish before the atlas reuses its pixels.
@@ -125,7 +127,7 @@ impl Renderer {
             gpu,
             layer,
             atlas,
-            frame: Vec::new(),
+            frame: None,
             background: 0,
             last: None,
         }
@@ -136,6 +138,7 @@ impl Renderer {
         self.wait();
         let scale = self.atlas.scale();
         self.atlas.reset(font, scale);
+        self.frame = None;
     }
 
     /// Returns false when `scale` is the one in use already (R5.6).
@@ -146,11 +149,12 @@ impl Renderer {
         self.wait();
         self.layer.setContentsScale(scale);
         self.atlas.reset(font, scale);
+        self.frame = None;
         true
     }
 
-    /// Builds a frame from the flushed `ui` and shows it.
-    pub fn draw(&mut self, ui: &Ui) {
+    /// Builds a frame from the flushed `ui` and shows it with `preedit` on top.
+    pub fn draw(&mut self, ui: &Ui, preedit: Option<&Preedit>) {
         let background = ui.default_colors().1;
         if background != self.background || self.last.is_none() {
             self.background = background;
@@ -159,18 +163,30 @@ impl Renderer {
                 .setBackgroundColor(Some(&CGColor::new_srgb(r, g, b, 1.0)));
         }
         let metrics = self.atlas.metrics;
-        self.frame = frame::build(ui, &metrics, &mut self.atlas);
+        let mut instances = frame::build(ui, &metrics, &mut self.atlas);
         if self.atlas.full() {
             self.wait();
             self.atlas.clear();
-            self.frame = frame::build(ui, &metrics, &mut self.atlas);
+            instances = frame::build(ui, &metrics, &mut self.atlas);
         }
-        self.present(&[]);
+        self.frame = Some((instances, Anchor::of(ui)));
+        self.show(preedit);
     }
 
-    /// Shows the last frame with `overlay` drawn on top. The IME preedit comes this way, so it
+    /// Shows the last frame again with `preedit` on top. A preedit change comes this way, so it
     /// never rebuilds the frame from a Ui in the middle of a batch (R2.2).
-    pub fn present(&mut self, overlay: &[Instance]) {
+    pub fn show(&mut self, preedit: Option<&Preedit>) {
+        let Some(&(_, anchor)) = self.frame.as_ref() else {
+            return;
+        };
+        let metrics = self.atlas.metrics;
+        let overlay = preedit.map_or_else(Vec::new, |preedit| {
+            preedit::overlay(preedit, &anchor, &metrics, &mut self.atlas)
+        });
+        self.present(&overlay);
+    }
+
+    fn present(&mut self, overlay: &[Instance]) {
         let bounds = self.layer.bounds().size;
         let scale = self.atlas.scale();
         let size = CGSize::new(
@@ -207,7 +223,11 @@ impl Renderer {
         let encoder = commands
             .renderCommandEncoderWithDescriptor(&pass)
             .expect("Metal makes a render encoder");
-        let count = self.frame.len() + overlay.len();
+        let frame = self
+            .frame
+            .as_ref()
+            .map_or(&[][..], |(instances, _)| instances);
+        let count = frame.len() + overlay.len();
         if count > 0 {
             let length = count * size_of::<Instance>();
             let buffer = self
@@ -218,9 +238,9 @@ impl Renderer {
             // SAFETY: the buffer holds `count` instances, and Instance is plain data.
             unsafe {
                 let instances = buffer.contents().cast::<Instance>().as_ptr();
-                instances.copy_from_nonoverlapping(self.frame.as_ptr(), self.frame.len());
+                instances.copy_from_nonoverlapping(frame.as_ptr(), frame.len());
                 instances
-                    .add(self.frame.len())
+                    .add(frame.len())
                     .copy_from_nonoverlapping(overlay.as_ptr(), overlay.len());
             }
             let atlas = atlas::SIZE as f32;

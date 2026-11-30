@@ -120,17 +120,8 @@ fn cursor(ui: &Ui, metrics: &Metrics, glyphs: &mut impl Glyphs) -> Vec<Instance>
         }
     };
     let cell = Cell::at(metrics, row, col);
-    let [x, y, width, height] = cell.rect(wide(ui, (row, col)));
-    let percent = |length: f32, n: u8| (length * f32::from(n) / 100.0).round().max(1.0);
     let shape = ui.cursor_shape();
-    let rect = match shape {
-        CursorShape::Block => [x, y, width, height],
-        CursorShape::Horizontal(n) => {
-            let h = percent(height, n);
-            [x, y + height - h, width, h]
-        }
-        CursorShape::Vertical(n) => [x, y, percent(cell.x1 - cell.x0, n), height],
-    };
+    let rect = cursor_rect(shape, &cell, wide(ui, (row, col)));
     let mut instances = vec![Instance::solid(rect, cursor_bg)];
     if shape == CursorShape::Block {
         instances.extend(text(ui, metrics, glyphs, (row, col), cursor_fg));
@@ -138,8 +129,22 @@ fn cursor(ui: &Ui, metrics: &Metrics, glyphs: &mut impl Glyphs) -> Vec<Instance>
     instances
 }
 
+/// The part of the cell that a cursor of `shape` covers. Vertical stays a share of one cell.
+pub fn cursor_rect(shape: CursorShape, cell: &Cell, wide: bool) -> [f32; 4] {
+    let [x, y, width, height] = cell.rect(wide);
+    let percent = |length: f32, n: u8| (length * f32::from(n) / 100.0).round().max(1.0);
+    match shape {
+        CursorShape::Block => [x, y, width, height],
+        CursorShape::Horizontal(n) => {
+            let h = percent(height, n);
+            [x, y + height - h, width, h]
+        }
+        CursorShape::Vertical(n) => [x, y, percent(cell.x1 - cell.x0, n), height],
+    }
+}
+
 impl Instance {
-    fn solid(rect: [f32; 4], color: u32) -> Instance {
+    pub fn solid(rect: [f32; 4], color: u32) -> Instance {
         Instance {
             rect,
             atlas: [0.0; 4],
@@ -149,7 +154,7 @@ impl Instance {
         }
     }
 
-    fn image(rect: [f32; 4], glyph: &Glyph, color: u32) -> Instance {
+    pub fn image(rect: [f32; 4], glyph: &Glyph, color: u32) -> Instance {
         Instance {
             rect,
             atlas: glyph.atlas,
@@ -161,7 +166,7 @@ impl Instance {
 }
 
 /// A cell's pixel edges.
-struct Cell {
+pub struct Cell {
     x0: f32,
     x1: f32,
     /// The right edge of the next cell, where a wide cell ends.
@@ -171,7 +176,7 @@ struct Cell {
 }
 
 impl Cell {
-    fn at(metrics: &Metrics, row: u16, col: u16) -> Cell {
+    pub fn at(metrics: &Metrics, row: u16, col: u16) -> Cell {
         let edge = |i: u16, size: f64| (f64::from(i) * size).round() as f32;
         let (width, height) = metrics.cell;
         Cell {
@@ -183,7 +188,7 @@ impl Cell {
         }
     }
 
-    fn rect(&self, wide: bool) -> [f32; 4] {
+    pub fn rect(&self, wide: bool) -> [f32; 4] {
         let x1 = if wide { self.x2 } else { self.x1 };
         [self.x0, self.y0, x1 - self.x0, self.y1 - self.y0]
     }
@@ -209,12 +214,16 @@ fn text(
     let hl = ui.hl(row, col);
     let glyph = glyphs.glyph(text, hl.bold, hl.italic)?;
     let cell = Cell::at(metrics, row, col);
-    let span = cell.rect(wide(ui, (row, col)))[2];
+    Some(place(&glyph, metrics, &cell, wide(ui, (row, col)), color))
+}
+
+/// The glyph with its advance centered on the one or two cells it spans.
+pub fn place(glyph: &Glyph, metrics: &Metrics, cell: &Cell, wide: bool, color: u32) -> Instance {
+    let span = cell.rect(wide)[2];
     let pen = cell.x0 + ((f64::from(span) - glyph.advance) / 2.0).round() as f32;
     let x = pen + glyph.offset.0 as f32;
     let y = cell.y0 + (metrics.baseline + glyph.offset.1) as f32;
-    let rect = [x, y, glyph.atlas[2], glyph.atlas[3]];
-    Some(Instance::image(rect, &glyph, color))
+    Instance::image([x, y, glyph.atlas[2], glyph.atlas[3]], glyph, color)
 }
 
 /// A cell's colors after the defaults and reverse apply (spec.md 「色」).
