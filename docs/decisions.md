@@ -328,7 +328,11 @@ AppKit がキーをどのメソッドに渡すかを調べた。NSView のサブ
 
 ウィンドウを key にするには、試験のアプリを前面に出す必要があった。前面に出ている約 1 秒の間に、別のアプリに向けた実際のキー入力が 2 回とも試験のアプリに届いた。そのため、`crates/app` の AppKit のテストはアプリを前面に出さない ([testing.md](testing.md#cratesapp-の-appkit-テスト))。
 
-GUI は最初のフレームで `activate` を呼ぶ。以前の AppKit テストは bin と同じ `run` で GUI を起動していたので、`activate` が成功することがあった。テスト中に、使う人が別のアプリで打ったキーが GUI に 2 回届いた。今のテストは、`activate` を呼ばない `run_inactive` で GUI を起動し、条件を待つ間 `NSApp.isActive()` が false であることを確かめる。
+GUI は最初のフレームで `activate` を呼ぶ。以前の AppKit テストは bin と同じ `run` で GUI を起動していたので、`activate` が成功することがあった。テスト中に、使う人が別のアプリで打ったキーが GUI に 2 回届いた。
+
+`activate` を呼ばないだけでは足りなかった。使う人が前面のターミナルで AppKit テストを実行すると、`activate` を呼ばない GUI も、最初のフレームの直後に active になった (1 回)。Claude Code のシェルから同じように起動した小さなアプリは、`activate` を呼ばなければ active にならなかった (1 回)。違いは、キーを押した直後に前面のアプリから起動したかどうかだと見ている。これは確かめていない。
+
+そこで、今のテストは `run_inactive` で GUI を起動する。`run_inactive` は activation policy を `Prohibited` にし、`activate` も呼ばない。`Prohibited` のアプリのウィンドウも、画面に出てスクリーンショットを撮れることを確かめた。`Accessory` のアプリのウィンドウも同じだった。テストは、条件を待つ間 `NSApp.isActive()` が false であることを確かめる。
 
 ## D18 ウィンドウの四辺に 6 ポイントの余白を付ける
 

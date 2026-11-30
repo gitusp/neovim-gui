@@ -426,8 +426,10 @@ pub fn run(args: impl Iterator<Item = String>) {
     start(args, true);
 }
 
-/// Runs the GUI as `run` does, but never activates the app. The active app takes the keys that
-/// the person at the keyboard types, so the AppKit test runs the GUI this way (D17).
+/// Runs the GUI as `run` does, but as an app that macOS never activates. The active app takes the
+/// keys that the person at the keyboard types, so the AppKit test runs the GUI this way (D17).
+/// Skipping `activate` is not enough: macOS also activated a GUI started from the terminal in
+/// front when it showed its first window.
 pub fn run_inactive(args: impl Iterator<Item = String>) {
     start(args, false);
 }
@@ -446,7 +448,11 @@ fn start(args: impl Iterator<Item = String>, activate: bool) {
     turn_off_press_and_hold();
     let mtm = MainThreadMarker::new().expect("main runs on the main thread");
     let app = NSApplication::sharedApplication(mtm);
-    app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
+    app.setActivationPolicy(if activate {
+        NSApplicationActivationPolicy::Regular
+    } else {
+        NSApplicationActivationPolicy::Prohibited
+    });
 
     let font = Font::load(STARTUP_GUIFONT, 0);
     let (window, view) = create_window(mtm, &instance, font.cell);

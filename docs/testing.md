@@ -320,7 +320,7 @@ cargo test -p neovim-gui --test appkit
 ```
 
 - `crates/app` は lib と、lib の `run` を呼ぶだけの bin に分かれている。テストは `harness = false` の実行ファイルで、main スレッドで lib の `run_inactive` を呼ぶ。手順は別のスレッドから main のキューに送り、`with_ui` で画面の状態を確かめる。
-- `run_inactive` は `run` と同じ GUI を動かすが、最初のフレームで `activate` を呼ばない。bin は `run` を呼ぶので、アプリを前面に出す。
+- `run_inactive` は `run` と同じ GUI を動かすが、アプリの activation policy を `Prohibited` にし、最初のフレームで `activate` を呼ばない。`Prohibited` のアプリは macOS が前面に出さない。ウィンドウは画面に出るので、描画とスクリーンショットは `run` と同じように確かめられる。bin は `run` を呼ぶので、アプリを前面に出す。
 - nvim は `--clean -n -i NONE` と、確かめるための `-c` で起動する。`--instance` には空文字列を渡す。保存名が空なら AppKit はウィンドウの位置を保存しないので、テストは defaults に何も残さない。
 - テスト中、アプリは一度も前面に出ない。前面に出ると、ほかのアプリに向けたキーが届くからである ([D17](decisions.md#d17-ctrl-と-cmd-のキーは-performkeyequivalent-で受ける))。
 - 条件を待つ間、テストは確かめるたびに `NSApp.isActive()` が false であることも確かめる。true なら失敗とする。
