@@ -1,7 +1,7 @@
 //! Turns the grid into the instances of one frame (spec.md 「描画」). Nothing here touches Metal, so
 //! the tests below check a frame without a GPU.
 
-use neovim_gui_core::ui::{HlAttr, Ui};
+use neovim_gui_core::ui::{CursorShape, HlAttr, Ui};
 
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,7 +62,7 @@ pub struct Metrics {
     pub thickness: i32,
 }
 
-/// Builds the frame in drawing order: backgrounds, glyphs, then lines.
+/// Builds the frame in drawing order: backgrounds, glyphs, lines, then the cursor.
 pub fn build(ui: &Ui, metrics: &Metrics, glyphs: &mut impl Glyphs) -> Vec<Instance> {
     let (cols, rows) = ui.size();
     let (fg, bg, _) = ui.default_colors();
@@ -98,7 +98,44 @@ pub fn build(ui: &Ui, metrics: &Metrics, glyphs: &mut impl Glyphs) -> Vec<Instan
     }
     backgrounds.extend(texts);
     backgrounds.extend(lines);
+    backgrounds.extend(cursor(ui, metrics, glyphs));
     backgrounds
+}
+
+/// The cursor's rect, and for Block the glyph under it in the cursor's foreground (spec.md
+/// 「カーソル」).
+fn cursor(ui: &Ui, metrics: &Metrics, glyphs: &mut impl Glyphs) -> Vec<Instance> {
+    let (row, col) = ui.cursor();
+    let (cols, rows) = ui.size();
+    if ui.busy() || row >= rows || col >= cols {
+        return Vec::new();
+    }
+    let (fg, bg, _) = ui.default_colors();
+    let under = Colors::of(ui.hl(row, col), (fg, bg));
+    let (cursor_fg, cursor_bg) = match ui.cursor_hl() {
+        None => (under.bg, under.fg),
+        Some(hl) => {
+            let colors = Colors::of(hl, (fg, bg));
+            (colors.fg, colors.bg)
+        }
+    };
+    let cell = Cell::at(metrics, row, col);
+    let [x, y, width, height] = cell.rect(wide(ui, (row, col)));
+    let percent = |length: f32, n: u8| (length * f32::from(n) / 100.0).round().max(1.0);
+    let shape = ui.cursor_shape();
+    let rect = match shape {
+        CursorShape::Block => [x, y, width, height],
+        CursorShape::Horizontal(n) => {
+            let h = percent(height, n);
+            [x, y + height - h, width, h]
+        }
+        CursorShape::Vertical(n) => [x, y, percent(cell.x1 - cell.x0, n), height],
+    };
+    let mut instances = vec![Instance::solid(rect, cursor_bg)];
+    if shape == CursorShape::Block {
+        instances.extend(text(ui, metrics, glyphs, (row, col), cursor_fg));
+    }
+    instances
 }
 
 impl Instance {
@@ -287,7 +324,8 @@ mod tests {
         }
     }
 
-    /// A 4x2 grid with the given default colors, hl definitions, and row-0 cells.
+    /// A 4x2 grid with the given default colors, hl definitions, and row-0 cells. The cursor is
+    /// hidden by busy_start, so a test sees the cells alone until it sends busy_stop.
     fn ui(defaults: (u32, u32, u32), hls: Vec<(i64, Value)>, cells: Vec<Value>) -> Ui {
         let mut ui = Ui::new();
         let (fg, bg, sp) = defaults;
@@ -314,9 +352,58 @@ mod tests {
             ("default_colors_set", vec![colors]),
             ("hl_attr_define", hls),
             ("grid_line", vec![line]),
+            ("busy_start", vec![vec![]]),
             ("flush", vec![vec![]]),
         ]));
         ui
+    }
+
+    /// Shows the cursor at (row, col) in the mode_info entry `mode_idx`, as nvim's defaults do:
+    /// 0 is block, 1 is vertical 25, and 2 is horizontal 20. Entry 3 is a block with attr_id 5.
+    fn cursor_at(ui: &mut Ui, (row, col): (i64, i64), mode_idx: i64) {
+        let entry = |shape: &str, percentage: i64, attr_id: i64| {
+            map(&[
+                ("cursor_shape", str(shape)),
+                ("cell_percentage", int(percentage)),
+                ("attr_id", int(attr_id)),
+            ])
+        };
+        let modes = Value::Array(vec![
+            entry("block", 0, 0),
+            entry("vertical", 25, 0),
+            entry("horizontal", 20, 0),
+            entry("block", 0, 5),
+        ]);
+        ui.handle(&redraw(vec![
+            ("mode_info_set", vec![vec![Value::Bool(true), modes]]),
+            ("mode_change", vec![vec![str("any"), int(mode_idx)]]),
+            ("grid_cursor_goto", vec![vec![int(1), int(row), int(col)]]),
+            ("busy_stop", vec![vec![]]),
+            ("flush", vec![vec![]]),
+        ]));
+    }
+
+    /// What the cursor adds to the frame: the frame minus the same frame under busy_start.
+    fn cursor_of(ui: &mut Ui) -> Vec<(Kind, [f32; 4], [f32; 4])> {
+        let shown = build(ui, &METRICS, &mut glyphs());
+        ui.handle(&redraw(vec![
+            ("busy_start", vec![vec![]]),
+            ("flush", vec![vec![]]),
+        ]));
+        let hidden = build(ui, &METRICS, &mut glyphs());
+        ui.handle(&redraw(vec![
+            ("busy_stop", vec![vec![]]),
+            ("flush", vec![vec![]]),
+        ]));
+        assert_eq!(
+            shown[..hidden.len()],
+            hidden,
+            "the cursor comes after everything else"
+        );
+        shown[hidden.len()..]
+            .iter()
+            .map(|i| (i.kind, i.rect, i.color))
+            .collect()
     }
 
     fn cell(text: &str, hl: i64) -> Value {
@@ -463,5 +550,106 @@ mod tests {
                 [23.0, 0.0, 7.0, 16.0],
             ]
         );
+    }
+
+    #[test]
+    fn each_cursor_shape_covers_its_share_of_the_cell() {
+        let hls = vec![(1, map(&[("foreground", int(0xff0000))]))];
+        let cells = vec![cell("a", 1), cell("b", 1), cell("c", 1), cell("d", 1)];
+        let mut ui = ui(DEFAULTS, hls, cells);
+
+        // With cursor_hl None, the rect takes the cell's foreground and the glyph its background.
+        cursor_at(&mut ui, (0, 1), 0);
+        assert_eq!(
+            cursor_of(&mut ui),
+            [
+                (Kind::Solid, [10.0, 0.0, 10.0, 20.0], rgba(0xff0000)),
+                (Kind::Mask, [12.0, 3.0, 6.0, 14.0], rgba(0x202020)),
+            ]
+        );
+        cursor_at(&mut ui, (0, 1), 1);
+        assert_eq!(
+            cursor_of(&mut ui),
+            [(Kind::Solid, [10.0, 0.0, 3.0, 20.0], rgba(0xff0000))]
+        );
+        cursor_at(&mut ui, (0, 1), 2);
+        assert_eq!(
+            cursor_of(&mut ui),
+            [(Kind::Solid, [10.0, 16.0, 10.0, 4.0], rgba(0xff0000))]
+        );
+    }
+
+    #[test]
+    fn block_and_horizontal_cover_both_halves_of_a_wide_cell() {
+        let cells = vec![cell("あ", 0), cell("", 0), cell("x", 0), cell("y", 0)];
+        let mut ui = ui(DEFAULTS, vec![], cells);
+
+        cursor_at(&mut ui, (0, 0), 0);
+        assert_eq!(
+            cursor_of(&mut ui),
+            [
+                (Kind::Solid, [0.0, 0.0, 20.0, 20.0], rgba(0xe0e0e0)),
+                (Kind::Mask, [4.0, 3.0, 6.0, 14.0], rgba(0x202020)),
+            ]
+        );
+        cursor_at(&mut ui, (0, 0), 2);
+        assert_eq!(
+            cursor_of(&mut ui),
+            [(Kind::Solid, [0.0, 16.0, 20.0, 4.0], rgba(0xe0e0e0))]
+        );
+        // Vertical stays a share of one cell.
+        cursor_at(&mut ui, (0, 0), 1);
+        assert_eq!(
+            cursor_of(&mut ui),
+            [(Kind::Solid, [0.0, 0.0, 3.0, 20.0], rgba(0xe0e0e0))]
+        );
+    }
+
+    #[test]
+    fn cursor_hl_colors_the_cursor_by_the_color_rules() {
+        let hls = vec![
+            (1, map(&[("foreground", int(0xff0000))])),
+            (
+                5,
+                map(&[("foreground", int(0x111111)), ("background", int(0x00ffff))]),
+            ),
+        ];
+        let mut ui = ui(DEFAULTS, hls, vec![cell("a", 1), cell(" ", 1)]);
+
+        cursor_at(&mut ui, (0, 0), 3);
+        assert_eq!(
+            cursor_of(&mut ui),
+            [
+                (Kind::Solid, [0.0, 0.0, 10.0, 20.0], rgba(0x00ffff)),
+                (Kind::Mask, [2.0, 3.0, 6.0, 14.0], rgba(0x111111)),
+            ]
+        );
+        // A space has no glyph to draw again.
+        cursor_at(&mut ui, (0, 1), 3);
+        assert_eq!(
+            cursor_of(&mut ui),
+            [(Kind::Solid, [10.0, 0.0, 10.0, 20.0], rgba(0x00ffff))]
+        );
+    }
+
+    #[test]
+    fn a_color_glyph_under_the_block_keeps_its_colors() {
+        let cells = vec![cell("😀", 0), cell("", 0)];
+        let mut ui = ui(DEFAULTS, vec![], cells);
+        cursor_at(&mut ui, (0, 0), 0);
+        let cursor = cursor_of(&mut ui);
+        assert_eq!(cursor.len(), 2);
+        assert_eq!(cursor[1].0, Kind::Color);
+    }
+
+    #[test]
+    fn busy_and_an_outside_position_hide_the_cursor() {
+        let mut ui = ui(DEFAULTS, vec![], vec![cell("a", 0)]);
+        let hidden = build(&ui, &METRICS, &mut glyphs());
+        cursor_at(&mut ui, (0, 0), 0);
+        assert_eq!(build(&ui, &METRICS, &mut glyphs()).len(), hidden.len() + 2);
+        // The cursor can sit past the grid between a grid_resize and the next grid_cursor_goto.
+        cursor_at(&mut ui, (5, 9), 0);
+        assert_eq!(build(&ui, &METRICS, &mut glyphs()), hidden);
     }
 }
