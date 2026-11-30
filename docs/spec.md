@@ -61,7 +61,7 @@ nvim と GUI は msgpack-rpc でやりとりする。メッセージは次の 3 
 
 ### nvim に送る要求 (R2.1)
 
-GUI が送る要求は、次の 6 つだけである。`rpc::Request` の値ごとに、メソッドと引数が決まる。
+GUI が送る要求は、次の 7 つだけである。`rpc::Request` の値ごとに、メソッドと引数が決まる。
 
 | `Request` | メソッドと引数 | 送るとき |
 |---|---|---|
@@ -70,7 +70,8 @@ GUI が送る要求は、次の 6 つだけである。`rpc::Request` の値ご�
 | `InstallCmdtypeHook { channel }` | `nvim_exec_lua(code, [channel])`。`code` は `crates/core/src/cmdtype_hook.lua` の中身 | 起動。`GetApiInfo` の返事の後 |
 | `TryResize { cols, rows }` | `nvim_ui_try_resize(cols, rows)` | grid の大きさが変わったとき |
 | `Input(keys)` | `nvim_input(keys)` | `Input` が `Effect::Send` を返したとき |
-| `Command(command)` | `nvim_command(command)` | 閉じるボタンで `confirm qa` を実行するとき |
+| `Command(command)` | `nvim_command(command)` | 閉じる操作か終了の要求で `confirm qa` を実行するとき |
+| `SetFocus(gained)` | `nvim_ui_set_focus(gained)` | ウィンドウが key になったとき (true) と、key でなくなったとき (false) |
 
 GUI は、返事を待って止まることはない。`GetApiInfo` の返事が届いたら、`InstallCmdtypeHook` を送る。`UiAttach` と `TryResize` の返事は、[描く flush](#描く-flush-r47) を決めるのに使う。
 
@@ -238,6 +239,18 @@ enum Disposition {
 
 `mode_change` か cmdline の種類の変化で経路が IME から生に変わったとき、preedit が残っていれば、`NSTextInputContext.discardMarkedText()` を呼び、preedit を消す。
 
+### キーイベントの受け方
+
+- ウィンドウの内容のビューが first responder になり、`keyDown:` でキーを受ける。
+- `keyDown:` は、NSEvent の `keyCode`、`characters`、`charactersIgnoringModifiers`、修飾キーから `KeyEvent` を作り、`Input::key_down` に渡す。
+- `KeyDown::Done` なら、効果を実行する。
+- `KeyDown::AskIme` なら、`interpretKeyEvents:` を呼ぶ。その間に届いた callback を `Input` に渡し、効果を実行する。`interpretKeyEvents:` が戻ったら、`Input::finish_ime` を呼び、効果を実行する。
+- `Effect::Send(s)` は `Input(s)` を送る。`Preedit` と `ClearPreedit` は preedit を変え、[描き直す](#preedit-r43)。`DiscardMarkedText` は `NSTextInputContext.discardMarkedText()` を呼ぶ。
+- AppKit の呼び出しの中から callback が届くので、GUI の状態を借りたまま `interpretKeyEvents:` と `discardMarkedText()` を呼ばない。
+- Cmd 付きのキーは `performKeyEquivalent:` で受け取り、`keyDown:` と同じ手順で送る。キーを送ったら YES を返す。
+- `doCommandBySelector:` は AppKit の既定の動作を呼ばない。既定の動作は、知らない selector でビープを鳴らす。
+- `keyUp:` と `flagsChanged:` では何もしない。
+
 ### NSTextInputClient (R3.9)
 
 | メソッド | 返す値 |
@@ -303,7 +316,7 @@ F1 から F12 の keycode は `0x7A`、`0x78`、`0x63`、`0x76`、`0x60`、`0x61
 - 最初は、`flush` のたびに全セル分のインスタンスを作り直す。差分だけを描く仕組みは、遅いと測れてから入れる。
 - インスタンスの列は、`Ui`、フォントの大きさ、atlas から作る。Metal を呼ばないので、単体テストで確かめられる。
 - 最後に作ったインスタンスの列は、次に作るまで残す。preedit は、その列の後に preedit のインスタンスを足して描き直す。`flush` の間の `Ui` は通知の途中の状態かもしれないので、そこから列を作り直さない (R2.2)。
-- preedit は描画の最後にカーソル位置へ重ねて描き、下線を付ける。
+- preedit は描画の最後にカーソル位置へ重ねて描き、下線を付ける。規則は [preedit](#preedit-r43) にある。
 - 描く `flush` は [描く flush](#描く-flush-r47) で決める。
 
 ### 描く flush (R4.7)
@@ -362,6 +375,16 @@ GUI は、大きさを伝える要求として最後に送った `UiAttach` か 
 - カーソルのセルが全角文字の左半分なら、`Block` と `Horizontal` は 2 セル分の幅にする。
 - `Ui::cursor_hl` が `None` なら、カーソルの前景色はセルの背景色、カーソルの背景色はセルの前景色である。`Some` なら、その hl から [色](#色-r44-r46) の規則で前景色と背景色を決める。
 - 矩形はカーソルの背景色で塗る。`Block` では、その中の文字をカーソルの前景色で描き直す。
+
+### preedit (R4.3)
+
+- preedit は、最後に描いたフレームのカーソルのセルから、右へ 1 文字ずつ並べる。
+- 各文字の幅は、`unicode-width` crate の `UnicodeWidthChar::width` で決める。2 なら 2 セル、1 なら 1 セルを使う。0 の文字は、直前の文字と同じセルに入れる。nvim は preedit を知らないので、grid の全角の規則は使えない。
+- 文字の形は、grid と同じ atlas から取る。
+- preedit のセルは既定の背景色で塗り、文字を既定の前景色で描き、既定の前景色で下線を引く。
+- grid の右端を超える文字は描かない。
+- preedit がある間、カーソルは preedit の中の `cursor_utf16` の位置に、今のカーソルの形で描く。カーソルの色は、preedit の前景色と背景色を入れ替えたものである。
+- preedit が変わったら、`flush` を待たずに、最後に作ったインスタンスの列に preedit を足して描き直す。
 
 ### atlas
 
@@ -432,8 +455,23 @@ rows = max(1, floor(window_height / cell_height))
 - 保存されたフレームがなければ、ウィンドウの内側を [起動時のフォント](#guifont-の書式-r51) の 80 列 24 行の大きさにし、画面の中央に置く。
 - `--instance` とその次の引数は GUI が使い、nvim には渡さない。ほかの引数は、順序を変えずにすべて nvim に渡す (R1.3)。`--instance` の後に引数がなければ、GUI は理由を標準エラーに書き、終了コード 1 で終わる。
 - メニューは作らない。Cmd 付きのキーは `performKeyEquivalent` で受け取り、生のキーとして送る。
-- 閉じるボタンでは `confirm qa` を実行する。
-- `ApplePressAndHoldEnabled = NO` をアプリの既定値として登録する。
+- ウィンドウを閉じる操作 (`performClose:` など) では、`confirm qa` を実行し、閉じる操作を取り消す (R6.4)。
+- アプリの終了の要求 (Dock の「終了」など) でも、`confirm qa` を実行し、終了を取り消す。終了を取り消さないと、nvim の保存していない変更が失われる。
+- GUI が終わるのは、nvim が終了したときだけである (R1.4)。nvim が終了した後の終了の要求は、そのまま受け入れる。
+- ウィンドウが key になったら `SetFocus(true)` を、key でなくなったら `SetFocus(false)` を送る (R6.2)。
+- 起動時に、`ApplePressAndHoldEnabled = NO` を `NSUserDefaults` の `registerDefaults` でアプリの既定値として登録する (R1.6)。
+
+### .app (R1.5)
+
+`.app` は `tools/bundle.py` で作る。`golden.py` と同じく、Python の標準ライブラリだけを使う。
+
+```sh
+python3 tools/bundle.py
+```
+
+- `cargo build --release -p neovim-gui` を実行し、実行ファイルを `target/release/neovim-gui.app/Contents/MacOS/neovim-gui` に置く。
+- `Contents/Info.plist` の `CFBundleIdentifier` は `local.neovim-gui`、`CFBundleExecutable` は `neovim-gui`、`CFBundlePackageType` は `APPL` である。`NSHighResolutionCapable` は true にする。
+- `.app` を `/Applications` などに置くのは、使う人が行う。`bundle.py` は `target/` の外に書かない。
 
 ## core の公開 API
 
@@ -472,6 +510,7 @@ pub mod rpc {
 		TryResize { cols: u16, rows: u16 },
 		Input(String),
 		Command(String),
+		SetFocus(bool),
 	}
 	pub fn encode(id: u32, request: &Request) -> Vec<u8>;
 }
