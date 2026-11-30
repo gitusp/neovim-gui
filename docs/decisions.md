@@ -1,6 +1,6 @@
 # 判断と根拠
 
-この文書は、設計の主な判断とその根拠を記録する。測定は 2026-11-30 に、Apple M2 Pro、macOS 27.0.1、rustc 1.95.0 で行った。Neovim は、同じ日の 17:36 に Homebrew が 0.12.5 から 0.12.6 に更新した。D2、D3 の最初の測定、D9 は 0.12.5 で、D3 の再測定、D6、D7、D8 は 0.12.6 で測った。D3 は両方の版で同じ結果だった。ゴールデンテストは 0.12.6 で記録した。
+この文書は、設計の主な判断とその根拠を記録する。測定は 2026-11-30 に、Apple M2 Pro、macOS 27.0.1、rustc 1.95.0 で行った。Neovim は、同じ日の 17:36 に Homebrew が 0.12.5 から 0.12.6 に更新した。D2、D3 の最初の測定、D9 は 0.12.5 で、D3 の再測定、D6、D7、D8、D15 は 0.12.6 で測った。D3 は両方の版で同じ結果だった。ゴールデンテストは 0.12.6 で記録した。
 
 ## D1 winit を使わず、AppKit を直接使う
 
@@ -194,6 +194,34 @@ GUI は `flush` を受け取ったときだけ描く (R2.2)。`Ui::handle` は�
 - `CTFontCreateWithName` は、ない名前にも Helvetica を返すので、読み込めたかどうかが分からない。
 - `kCTFontNameAttribute` は、ファミリー名と PostScript 名の両方に一致する。`kCTFontFamilyNameAttribute` は PostScript 名に一致しない。
 - `SF Mono` は、このマシンでは名前で見つからなかった。nvim の既定の `guifont` では、2 番目の Menlo が使われる。
+
+## D15 nvim が決めた大きさでも描く
+
+GUI は、最後に送った大きさと grid の大きさが一致する `flush` だけを描いていた。nvim がその大きさを受け付けないと、どの `flush` も一致せず、画面が止まる。
+
+nvim を golden.py と同じ引数で起動し、40x8 で attach した後に `nvim_ui_try_resize` を送った。返ってきた `grid_resize` は次のとおりである。各条件 1 回。
+
+| `-c` で足した設定 | 1x1 を送る | 13x1 を送る |
+|---|---|---|
+| なし | 12x3 | 13x3 |
+| `set cmdheight=0 laststatus=0` | 12x1 | 13x1 |
+| `set cmdheight=0 laststatus=3` | 12x2 | 13x2 |
+| `set showtabline=2 cmdheight=2` | 12x4 | 13x4 |
+| `vsplit \| split \| split` | 12x7 | 13x7 |
+
+- 列の下限は、どの設定でも 12 だった。
+- 行の下限は、設定とウィンドウの分割で 1 から 7 まで変わった。ウィンドウの最小の大きさを固定しても、一致しない場合が残る。
+- 30x6 の grid で `:set lines=5` を実行すると、nvim は 30x5 の `grid_resize` を送った。`:set columns=20` では 20x5 になった。GUI は大きさを送っていないので、これも一致しない。
+
+要求の後に届いたメッセージの順も調べた。設定は足さず、各要求を 10 回送った。
+
+| 要求 | 届いた順 (10 回中 10 回) |
+|---|---|
+| `nvim_ui_attach` 40x8 | 返事、`grid_resize`、`flush` |
+| `nvim_ui_try_resize` 30x6、80x24 | `grid_resize` と `flush`、返事、`flush` |
+| `nvim_ui_try_resize` 1x1、12x2 | 12x3 の `grid_resize` と `flush`、返事、`flush` |
+
+`nvim_ui_try_resize` の返事の後には、いつも `flush` がもう 1 つ来た。そこで GUI は、大きさの要求の返事が届いた後の `flush` を、大きさが一致しなくても描く。返事が届くまでは、一致しない `flush` を描かない (R4.7)。
 
 ## 出典
 

@@ -20,9 +20,10 @@ GUI は 2 つの crate からなる。
 reader は読んだバイト列を加工せずに main へ渡す。main はそれを `rpc::Decoder` に渡し、出てきたメッセージを 1 つずつ次の順に扱う。
 
 1. `GetApiInfo` への返事なら、`InstallCmdtypeHook` を送る。
-2. それ以外のメッセージは `Ui::handle` に渡す。
-3. `Ui::mode` と `Ui::cmdtype` を `Input::set_mode` と `Input::set_cmdtype` に渡し、返った効果を実行する。値が前と同じなら、どちらも効果を返さない。
-4. `Ui::handle` が true を返したら、描画する。
+2. 最後に送った `UiAttach` か `TryResize` への返事なら、返事が届いたことを覚える ([描く flush](#描く-flush-r47))。
+3. それ以外のメッセージは `Ui::handle` に渡す。
+4. `Ui::mode` と `Ui::cmdtype` を `Input::set_mode` と `Input::set_cmdtype` に渡し、返った効果を実行する。値が前と同じなら、どちらも効果を返さない。
+5. `Ui::handle` が true を返したら、[描く flush](#描く-flush-r47) の規則に従って描画する。
 
 状態を書き換えるのは main だけなので、ロックは使わない。
 
@@ -36,7 +37,7 @@ reader が nvim の stdout の終わりを読んだら、main は GUI を終了�
 2. NSWindow を作り、保存されたフレームを読み込む。ウィンドウはまだ表示しない。[起動時のフォント](#guifont-の書式-r51) とウィンドウの内側の大きさから `cols` と `rows` を計算し、`UiAttach` と `GetApiInfo` を続けて送る。`GetApiInfo` の返事が届いたら、`result` の先頭の要素を自分のチャンネル番号とする。その番号で `InstallCmdtypeHook` を送り、[cmdline の種類のフック](#cmdline-の種類) を入れる。要求の中身は [nvim に送る要求](#nvim-に送る要求-r21) にある。
 3. nvim の起動を待つ間に、CAMetalLayer、Metal の device、pipeline を作る。
 4. `Ui::handle` が true を返したとき、`Ui::guifont` か `Ui::linespace` が今のフォントを作った値と違えば、フォントを読み直し、grid の大きさを計算し直す。大きさが変われば `TryResize` を送る。nvim は attach の後の最初の redraw の通知で `guifont` と `linespace` を送るので、最初の `flush` の時点では両方の値が分かっている ([D8](decisions.md#d8-見た目は-initlua-の-guifont-と-linespace-で決める))。起動の後に値が変わったときも、同じ手順で扱う (R5.3)。
-5. grid の大きさがウィンドウから計算した大きさと一致した最初の `flush` で、最初のフレームを描き、ウィンドウを表示する。
+5. 最初に [描く flush](#描く-flush-r47) で、最初のフレームを描き、ウィンドウを表示する。
 
 パイプは、nvim が stdin を読み始めるまで要求を保つ。そのため、手順 2 の要求は nvim の起動を待たずに書ける。
 
@@ -49,7 +50,7 @@ nvim と GUI は msgpack-rpc でやりとりする。メッセージは次の 3 
 | 形 | `rpc` の型 | GUI の扱い |
 |---|---|---|
 | `[0, msgid, method, params]` | `Request`、`Message::Request` | GUI が nvim に送る要求は `rpc::encode` で作る。nvim から届いた要求は無視する。この GUI に `rpcrequest` を送るものはない。 |
-| `[1, msgid, error, result]` | `Message::Response` | 返事。`GetApiInfo` の返事だけを使う。 |
+| `[1, msgid, error, result]` | `Message::Response` | 返事。`GetApiInfo`、`UiAttach`、`TryResize` の返事だけを使う。 |
 | `[2, method, params]` | `Message::Notification` | 通知。redraw と `neovim_gui_cmdtype` を `Ui::handle` が扱う。 |
 
 - `rpc::Decoder` は、バイト列がどこで切れていても、メッセージを 1 つずつ返す。
@@ -70,7 +71,7 @@ GUI が送る要求は、次の 6 つだけである。`rpc::Request` の値ご�
 | `Input(keys)` | `nvim_input(keys)` | `Input` が `Effect::Send` を返したとき |
 | `Command(command)` | `nvim_command(command)` | 閉じるボタンで `confirm qa` を実行するとき |
 
-GUI は、返事を待って止まることはない。`GetApiInfo` の返事が届いたときに、`InstallCmdtypeHook` を送るだけである。
+GUI は、返事を待って止まることはない。`GetApiInfo` の返事が届いたら、`InstallCmdtypeHook` を送る。`UiAttach` と `TryResize` の返事は、[描く flush](#描く-flush-r47) を決めるのに使う。
 
 ### 対応する redraw イベント (R2.4)
 
@@ -296,7 +297,21 @@ F1 から F12 の keycode は `0x7A`、`0x78`、`0x63`、`0x76`、`0x60`、`0x61
 - 全角文字は、`grid_line` で右側のセルが空文字列になっている場合に、2 セル分の幅で描く。
 - 最初は、`flush` のたびに全セル分のインスタンスバッファを作り直す。差分だけを描く仕組みは、遅いと測れてから入れる。
 - preedit は描画の最後にカーソル位置へ重ねて描き、下線を付ける。
-- 描くのは、`Ui::size` が最後に送った大きさと一致する `flush` だけである (R4.7)。一致しない間は、前のフレームを残す。
+- 描く `flush` は [描く flush](#描く-flush-r47) で決める。
+
+### 描く flush (R4.7)
+
+GUI は、大きさを伝える要求として最後に送った `UiAttach` か `TryResize` について、返事が届いたかどうかを覚える。`flush` を受け取ったとき、次のどちらかなら描く。
+
+- `Ui::size` が、最後に送った大きさと一致する。
+- 最後に送った大きさの要求の返事が、すでに届いている。
+
+描かない `flush` では、前のフレームを残す。
+
+- nvim は、送った大きさを受け付けないことがある。列は 12 より少なくならない。行の下限は、`cmdheight`、`laststatus`、`showtabline`、ウィンドウの分割で変わる ([D15](decisions.md#d15-nvim-が決めた大きさでも描く))。nvim は返事の後にもう 1 つ `flush` を送るので、GUI はその `flush` から nvim が決めた大きさで描く。
+- `:set lines` と `:set columns` でも、nvim は grid の大きさを自分で変える。このときは返事がすでに届いているので、GUI は次の `flush` から描く。
+- grid がビューより大きければ、はみ出た部分は見えない。
+- ウィンドウの最小の大きさでは防がない。行の下限は nvim の状態で変わるので、固定の大きさでは足りないからである。
 
 ### セルの位置
 

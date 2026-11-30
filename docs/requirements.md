@@ -58,7 +58,7 @@
 | R4.4 | `hl_attr_define` の前景色、背景色、特殊色、bold、italic、underline、undercurl、strikethrough、reverse を描き分ける。 | G, M |
 | R4.5 | カーソルの形は `mode_info_set` と `mode_change` に従う。 | M |
 | R4.6 | grid で埋まらない端の部分とウィンドウの背景は、既定の背景色で塗る。 | M |
-| R4.7 | grid の大きさがウィンドウから計算した大きさと合わないフレームは表示しない。 | M |
+| R4.7 | 大きさの要求を nvim に送ってから返事が届くまでは、grid の大きさがウィンドウから計算した大きさと合わないフレームを表示しない。 | M |
 
 ## R5 見た目
 
