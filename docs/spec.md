@@ -17,15 +17,28 @@ GUI は 2 つの crate からなる。
 | reader | nvim の stdout を読み、バイト列を main に渡す | なし |
 | writer | main が `rpc::encode` で作ったバイト列を nvim の stdin に書く | なし |
 
-reader は読んだバイト列を加工せずに main へ渡す。main はそれを `rpc::Decoder` に渡し、出てきたメッセージを `Ui::handle` に渡す。状態を書き換えるのは main だけなので、ロックは使わない。
+reader は読んだバイト列を加工せずに main へ渡す。main はそれを `rpc::Decoder` に渡し、出てきたメッセージを 1 つずつ次の順に扱う。
+
+1. `GetApiInfo` への返事なら、`InstallCmdtypeHook` を送る。
+2. それ以外のメッセージは `Ui::handle` に渡す。
+3. `Ui::mode` と `Ui::cmdtype` を `Input::set_mode` と `Input::set_cmdtype` に渡し、返った効果を実行する。値が前と同じなら、どちらも効果を返さない。
+4. `Ui::handle` が true を返したら、描画する。
+
+状態を書き換えるのは main だけなので、ロックは使わない。
+
+`Input` はメッセージの後の `Ui::mode` だけを見るので、1 つの通知に `mode_change` が 2 つ以上あると、途中のモードは `Input` に届かない。golden の記録には、そのような通知はなかった ([D13](decisions.md#d13-flush-は-redraw-の通知の最後に来る))。
+
+reader が nvim の stdout の終わりを読んだら、main は GUI を終了する (R1.4)。
 
 ### 起動の順序 (R1.1, R1.2, R4.7)
 
 1. `$SHELL -lc 'exec nvim --embed …'` で nvim を起動する。`…` には GUI 用でない起動引数を入れる。
-2. `UiAttach` と `GetApiInfo` を続けて送る。`cols` と `rows` は既定のフォントと保存されたウィンドウの大きさから計算する。`GetApiInfo` の返事が届いたら、`result` の先頭の要素を自分のチャンネル番号とする。その番号で `InstallCmdtypeHook` を送り、[cmdline の種類のフック](#cmdline-の種類) を入れる。要求の中身は [nvim に送る要求](#nvim-に送る要求-r21) にある。
-3. nvim の起動を待つ間に、NSWindow、CAMetalLayer、Metal の device、pipeline を作る。
-4. 起動中に `guifont` か `linespace` の `option_set` が届いたら、フォントを読み直し、grid の大きさを計算し直す。大きさが変われば `TryResize` を送る。
-5. grid の大きさがウィンドウから計算した大きさと一致した最初の `flush` で、最初のフレームを表示する。
+2. NSWindow を作り、保存されたフレームを読み込む。ウィンドウはまだ表示しない。[起動時のフォント](#guifont-の書式-r51) とウィンドウの内側の大きさから `cols` と `rows` を計算し、`UiAttach` と `GetApiInfo` を続けて送る。`GetApiInfo` の返事が届いたら、`result` の先頭の要素を自分のチャンネル番号とする。その番号で `InstallCmdtypeHook` を送り、[cmdline の種類のフック](#cmdline-の種類) を入れる。要求の中身は [nvim に送る要求](#nvim-に送る要求-r21) にある。
+3. nvim の起動を待つ間に、CAMetalLayer、Metal の device、pipeline を作る。
+4. `Ui::handle` が true を返したとき、`Ui::guifont` か `Ui::linespace` が今のフォントを作った値と違えば、フォントを読み直し、grid の大きさを計算し直す。大きさが変われば `TryResize` を送る。nvim は attach の後の最初の redraw の通知で `guifont` と `linespace` を送るので、最初の `flush` の時点では両方の値が分かっている ([D8](decisions.md#d8-見た目は-initlua-の-guifont-と-linespace-で決める))。起動の後に値が変わったときも、同じ手順で扱う (R5.3)。
+5. grid の大きさがウィンドウから計算した大きさと一致した最初の `flush` で、最初のフレームを描き、ウィンドウを表示する。
+
+パイプは、nvim が stdin を読み始めるまで要求を保つ。そのため、手順 2 の要求は nvim の起動を待たずに書ける。
 
 ## nvim との接続
 
@@ -73,17 +86,17 @@ nvim は `[2, "redraw", [[name, args…], …]]` の形で通知を送る。1 �
 | `default_colors_set rgb_fg rgb_bg rgb_sp cterm_fg cterm_bg` | 既定の色を変える。 |
 | `hl_attr_define id rgb_attr cterm_attr info` | `rgb_attr` を hl の表に入れる。`cterm_attr` と `info` は無視する。 |
 | `mode_info_set enabled mode_info` | カーソルの形の表を入れ替える。 |
-| `mode_change mode mode_idx` | 現在のモードを変え、`Input::set_mode` を呼ぶ。 |
+| `mode_change mode mode_idx` | 現在のモードを変える。`Input` への伝え方は [スレッド](#スレッド-r25-r26) にある。 |
 | `option_set name value` | `guifont` と `linespace` を覚える。ほかは無視する。 |
 | `set_title title` | ウィンドウのタイトルを変える。 |
 | `busy_start`, `busy_stop` | カーソルを隠す、表示する。 |
-| `flush` | 描画する。 |
+| `flush` | `Ui::handle` が true を返す。GUI はそれを受けて描画する。 |
 
 grid の番号は `ext_multigrid` を使わないので常に 1 である。ほかのイベントは無視する。
 
 全角文字の幅は、nvim が `grid_line` で右半分のセルを空文字列にして伝える。GUI はその幅で描くので (R4.2)、`ambiwidth` と `emoji` は覚えない。
 
-redraw のほかに、GUI はフックが送る通知 `[2, "neovim_gui_cmdtype", [cmdtype]]` を扱う。`cmdtype` を覚え、`Input::set_cmdtype` を呼ぶ。ほかの通知は無視する。
+redraw のほかに、GUI はフックが送る通知 `[2, "neovim_gui_cmdtype", [cmdtype]]` を扱う。`cmdtype` を覚える。ほかの通知は無視する。
 
 ### UI の状態
 
@@ -279,6 +292,11 @@ F1 から F12 の keycode は `0x7A`、`0x78`、`0x63`、`0x76`、`0x60`、`0x61
 - ほかのオプションは無視する。エラーにはしない。
 - 空の要素と `*` は飛ばす。
 - 高さがなければ 12 ポイントを使う。幅がなければ、フォントの `0` の送り幅を使う。
+- 要素の名前は、CoreText の `kCTFontNameAttribute` に入れた記述子を `CTFontDescriptorCreateMatchingFontDescriptor` で照合する。ファミリー名と PostScript 名のどちらでも一致する。一致するフォントがなければ、その要素は読み込めなかったとする。
+- `CTFontCreateWithName` は、一致しない名前にも Helvetica を返す。そのため、照合には使わない ([D14](decisions.md#d14-guifont-の名前は-kctfontnameattribute-で照合する))。
+- どの要素も読み込めなければ、システムの等幅フォント `NSFont.monospacedSystemFont` を使う。高さと幅は、先頭の要素のものを使う。
+
+起動時のフォントは、nvim 0.12.6 の `guifont` の既定値 `SF Mono,Menlo,Monaco,Courier New,monospace` を、`linespace` を 0 として解釈したものである。GUI は attach の前に nvim の `guifont` を知らないので、この値で最初の `cols` と `rows` を計算する。設定で `guifont` を変えていれば、最初の `flush` で grid の大きさを計算し直す。手順は [起動の順序](#起動の順序-r11-r12-r47) の 4 にある。
 
 例を示す。
 
@@ -367,7 +385,7 @@ pub mod ui {
 	}
 	impl Ui {
 		pub fn new() -> Ui;
-		pub fn handle(&mut self, msg: &rpc::Message);
+		pub fn handle(&mut self, msg: &rpc::Message) -> bool;
 		pub fn size(&self) -> (u16, u16);
 		pub fn cell(&self, row: u16, col: u16) -> &str;
 		pub fn hl(&self, row: u16, col: u16) -> &HlAttr;
@@ -422,6 +440,7 @@ pub mod font {
 - `Decoder` は、`push` されたバイトでメッセージが完成するたびに、それを返す。`next` が `None` を返しても、次の `push` の後はまたメッセージを返す。
 - `Value::Str` は、UTF-8 として読めないバイトを U+FFFD に置き換える。
 - `Ui::handle` は、redraw と `neovim_gui_cmdtype` の通知だけを扱い、ほかのメッセージは無視する。
+- `Ui::handle` は、`flush` を含む redraw の通知を適用したときに true を返し、それ以外では false を返す。nvim は `flush` を通知の最後に置くので、true が返ったときの状態は `flush` の時点の状態である ([D13](decisions.md#d13-flush-は-redraw-の通知の最後に来る))。
 - `Ui::size` は `(cols, rows)` を返す。
 - `Ui::cell` は、全角文字の右半分に空文字列を返す。
 - `Ui::hl` は、そのセルの `hl_attr_define` の内容を返す。色が指定されていなければ `None` になる。

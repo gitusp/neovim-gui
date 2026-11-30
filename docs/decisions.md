@@ -98,6 +98,8 @@ insert で `<C-o>` を押すと、nvim の `ModeChanged` は `i:niI` と `niI:i`
 
 起動中に設定した `guifont` は、最初の `flush` より前に届いた。届いた順は、既定の `guifont`、`grid_resize`、設定した `guifont` と `linespace`、`grid_resize`、`flush` だった。確認には `--cmd` を使った。init.lua も最初の `flush` より前に読まれる。
 
+golden の記録の 10 シナリオでも確かめた。nvim は 0.12.6 である。どのシナリオでも、attach の後の最初の redraw の通知に `guifont` と `linespace` の `option_set` があり、最初の `flush` は 2 つ目の通知にあった。`guifont` のシナリオでは、`--cmd` で設定した値も最初の `flush` より前に届いた。そのため GUI は、`flush` のときに `guifont` と `linespace` を見れば足りる。
+
 PlemolJP の Medium は、ファミリー名 `PlemolJP Console NF Medium` として入っている。`mdls` で確認した。
 
 ## D9 terminal は nvim の :terminal を使う
@@ -156,6 +158,42 @@ nvim に送る要求の encode と、nvim から届くバイト列の decode は
 - `Ui::feed` がバイト列を受け取る形では、`GetApiInfo` の返事を app が受け取れなかった。起動の手順 2 はその返事からチャンネル番号を取る。そこで decode を `ui` から外し、`ui` は通知を受け取る reducer だけにした。
 - encode の期待値には、`golden.py` が nvim に送ったバイト列を使える。`golden.py` の packer は Rust とは別に書いたもので、nvim が受け付けた結果でもある。
 - crate は分けない。core は crate 全体が純粋なロジックなので、モジュールの境界で足りる。
+
+## D13 flush は redraw の通知の最後に来る
+
+GUI は `flush` を受け取ったときだけ描く (R2.2)。`Ui::handle` は状態を書き換えるだけなので、`flush` を含む通知を適用したかどうかを返り値で知らせる。
+
+この形は、`flush` の後に同じ通知の中で別のイベントが続かないことを前提にする。golden の記録の 10 シナリオにある redraw の通知 83 個を数えた。nvim は 0.12.6 である。
+
+| 数えたもの | 結果 |
+|---|---|
+| `flush` を含む通知で、`flush` が最後でないもの | 0 個 |
+| `flush` を 2 つ以上含む通知 | 0 個 |
+| `mode_change` を 2 つ以上含む通知 | 0 個 |
+
+`Input` には、通知ごとに最後のモードを渡す。3 行目の結果から、記録の範囲では、イベントごとに渡す場合と結果が変わらない。
+
+## D14 guifont の名前は kCTFontNameAttribute で照合する
+
+`guifont` の要素を読み込めたかどうかを、CoreText で確かめる方法を比べた。2026-11-30 に、macOS 27.0.1 で、9 つの名前を 1 回ずつ試した。結果は実行のたびに変わらないので、1 回とした。
+
+| 名前 | `kCTFontFamilyNameAttribute` で照合 | `kCTFontNameAttribute` で照合 | `CTFontCreateWithName` |
+|---|---|---|---|
+| `SF Mono` | なし | なし | Helvetica |
+| `Menlo` | Menlo-Regular | Menlo-Regular | Menlo-Regular |
+| `Menlo-Regular` | なし | Menlo-Regular | Menlo-Regular |
+| `Monaco` | Monaco | Monaco | Monaco |
+| `Courier New` | CourierNewPSMT | CourierNewPSMT | CourierNewPSMT |
+| `monospace` | なし | なし | Helvetica |
+| `PlemolJP Console NF Medium` | PlemolJPConsoleNF-Medium | PlemolJPConsoleNF-Medium | PlemolJPConsoleNF-Medium |
+| `PlemolJP Console NF` | PlemolJPConsoleNF-Regular | PlemolJPConsoleNF-Regular | PlemolJPConsoleNF-Regular |
+| `NoSuchFont` | なし | なし | Helvetica |
+
+照合には `CTFontDescriptorCreateMatchingFontDescriptor` を使い、一致した記述子の PostScript 名を書いた。
+
+- `CTFontCreateWithName` は、ない名前にも Helvetica を返すので、読み込めたかどうかが分からない。
+- `kCTFontNameAttribute` は、ファミリー名と PostScript 名の両方に一致する。`kCTFontFamilyNameAttribute` は PostScript 名に一致しない。
+- `SF Mono` は、このマシンでは名前で見つからなかった。nvim の既定の `guifont` では、2 番目の Menlo が使われる。
 
 ## 出典
 
