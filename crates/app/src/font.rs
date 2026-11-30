@@ -170,6 +170,9 @@ impl Font {
             CGContext::translate_ctm(Some(context), f64::from(-left), f64::from(-bottom));
             CGContext::scale_ctm(Some(context), scale, scale);
             CGContext::set_rgb_fill_color(Some(context), 1.0, 1.0, 1.0, 1.0);
+            // Smoothing would widen the white glyph as light text on a dark background, and the
+            // alpha serves every color (D21).
+            CGContext::set_should_smooth_fonts(Some(context), false);
             if face.italic {
                 let skew = CGAffineTransform {
                     a: 1.0,
@@ -431,7 +434,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "fails until the atlas rasterizes without font smoothing (D21)"]
     fn a_stem_covers_its_outline_width_and_no_more() {
         // Font smoothing would widen it as light text on a dark background (D21).
         let font = Font::load("Menlo:h12", 0);
