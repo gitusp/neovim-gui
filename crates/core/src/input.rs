@@ -95,10 +95,9 @@ impl Input {
 
     pub fn insert_text(&mut self, s: &str) -> Vec<Effect> {
         self.disposition = Disposition::Acted;
-        let text = strip_control(s);
         let mut effects = self.clear_preedit();
-        if !text.is_empty() {
-            effects.push(Effect::Send(keys::escape_text(&text)));
+        if !s.is_empty() {
+            effects.push(Effect::Send(keys::escape_text(s)));
         }
         effects
     }
