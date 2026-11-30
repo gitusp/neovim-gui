@@ -20,6 +20,10 @@ use crate::frame::Metrics;
 /// nvim 0.12.6's default `guifont`. It sizes the first grid, before nvim reports its own value.
 pub const STARTUP_GUIFONT: &str = "SF Mono,Menlo,Monaco,Courier New,monospace";
 
+/// The margin on each side of the grid, in points. It keeps the window's rounded corners off the
+/// corner cells (spec.md 「レイアウト」).
+pub const PADDING: f64 = 6.0;
+
 const DEFAULT_HEIGHT: f64 = 12.0;
 
 /// A synthesized bold strokes the outline with a line this share of the font size wide.
@@ -104,6 +108,7 @@ impl Font {
         let top_of = |center: f64| (baseline + center - thickness / 2.0).round() as i32;
         Metrics {
             cell: (self.cell.0 * scale, self.cell.1 * scale),
+            padding: (PADDING * scale).round(),
             baseline: baseline as i32,
             underline: top_of(-position * scale),
             strikethrough: top_of(-x_height / 2.0 * scale),
@@ -457,6 +462,7 @@ mod tests {
         let m1 = font.metrics(1.0);
         let m2 = font.metrics(2.0);
         assert_eq!(m2.cell, (2.0 * m1.cell.0, 2.0 * m1.cell.1));
+        assert_eq!((m1.padding, m2.padding), (6.0, 12.0));
         // linespace 4 puts 2 points above the ascent.
         let plain = Font::load("Menlo:h12", 0).metrics(1.0);
         assert_eq!(m1.baseline, plain.baseline + 2);

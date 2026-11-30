@@ -52,6 +52,8 @@ pub trait Glyphs {
 pub struct Metrics {
     /// Cell width and height. Cell edges round to whole pixels (spec.md 「セルの位置」).
     pub cell: (f64, f64),
+    /// The margin left of and above the grid, in whole pixels.
+    pub padding: f64,
     /// From the cell's top edge.
     pub baseline: i32,
     /// The underline's top edge, from the cell's top edge.
@@ -177,7 +179,7 @@ pub struct Cell {
 
 impl Cell {
     pub fn at(metrics: &Metrics, row: u16, col: u16) -> Cell {
-        let edge = |i: u16, size: f64| (f64::from(i) * size).round() as f32;
+        let edge = |i: u16, size: f64| (metrics.padding + (f64::from(i) * size).round()) as f32;
         let (width, height) = metrics.cell;
         Cell {
             x0: edge(col, width),
@@ -261,6 +263,7 @@ mod tests {
 
     const METRICS: Metrics = Metrics {
         cell: (10.0, 20.0),
+        padding: 0.0,
         baseline: 15,
         underline: 17,
         strikethrough: 11,
@@ -537,9 +540,10 @@ mod tests {
     }
 
     #[test]
-    fn cell_edges_round_to_whole_pixels() {
+    fn cell_edges_round_to_whole_pixels_after_the_padding() {
         let metrics = Metrics {
             cell: (7.5, 15.5),
+            padding: 12.0,
             ..METRICS
         };
         let ui = ui(
@@ -553,10 +557,10 @@ mod tests {
         assert_eq!(
             rects,
             [
-                [0.0, 0.0, 8.0, 16.0],
-                [8.0, 0.0, 7.0, 16.0],
-                [15.0, 0.0, 8.0, 16.0],
-                [23.0, 0.0, 7.0, 16.0],
+                [12.0, 12.0, 8.0, 16.0],
+                [20.0, 12.0, 7.0, 16.0],
+                [27.0, 12.0, 8.0, 16.0],
+                [35.0, 12.0, 7.0, 16.0],
             ]
         );
     }

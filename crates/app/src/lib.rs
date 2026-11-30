@@ -29,7 +29,8 @@ use objc2_foundation::{
     NSString, NSUserDefaults,
 };
 
-use crate::font::{Font, STARTUP_GUIFONT};
+use crate::font::{Font, PADDING, STARTUP_GUIFONT};
+use crate::frame::Cell;
 use crate::nvim::Output;
 use crate::preedit::Preedit;
 use crate::renderer::{Gpu, Renderer};
@@ -154,13 +155,13 @@ impl App {
             Drawing::Starting(_) => None,
         };
         let (row, col) = start.unwrap_or_else(|| self.session.ui.cursor());
-        let (width, height) = self.font.cell;
-        // The grid starts at the top left, and the view's y axis points up.
-        let top = self.view.bounds().size.height - f64::from(row) * height;
-        NSRect::new(
-            NSPoint::new(f64::from(col) * width, top - height),
-            NSSize::new(width, height),
-        )
+        let scale = self.window.backingScaleFactor();
+        let [x, y, width, height] = Cell::at(&self.font.metrics(scale), row, col)
+            .rect(false)
+            .map(|n| f64::from(n) / scale);
+        // The cell's y is from the top, and the view's y axis points up.
+        let bottom = self.view.bounds().size.height - y - height;
+        NSRect::new(NSPoint::new(x, bottom), NSSize::new(width, height))
     }
 
     /// Closing the window and quitting both run `confirm qa`, so nvim asks about unsaved changes
@@ -173,7 +174,7 @@ impl App {
 
     /// Sends `TryResize` when the window and the font give a new grid size (R6.1, R5.3).
     fn fit(&mut self) {
-        let size = grid_size(content_size(&self.window), self.font.cell);
+        let size = fit_grid(&self.window, self.font.cell);
         if size != self.size {
             self.size = size;
             self.session.resize(size);
@@ -346,7 +347,10 @@ fn create_window(
         | NSWindowStyleMask::Miniaturizable
         | NSWindowStyleMask::Resizable
         | NSWindowStyleMask::FullSizeContentView;
-    let content = NSRect::new(NSPoint::ZERO, NSSize::new(80.0 * cell.0, 24.0 * cell.1));
+    let content = NSRect::new(
+        NSPoint::ZERO,
+        NSSize::new(80.0 * cell.0 + 2.0 * PADDING, 24.0 * cell.1 + 2.0 * PADDING),
+    );
     // SAFETY: setReleasedWhenClosed(false) below stops AppKit from releasing the window that App
     // owns.
     let window = unsafe {
@@ -382,13 +386,19 @@ fn create_window(
     (window, view)
 }
 
-fn content_size(window: &NSWindow) -> (f64, f64) {
+/// The grid size that fits the window's content (spec.md 「レイアウト」).
+fn fit_grid(window: &NSWindow, cell: (f64, f64)) -> (u16, u16) {
     let size = window
         .contentView()
         .expect("an NSWindow has a content view")
         .frame()
         .size;
-    (size.width, size.height)
+    grid_inside((size.width, size.height), cell)
+}
+
+/// The grid size for `content` points once the padding comes off each side.
+fn grid_inside(content: (f64, f64), cell: (f64, f64)) -> (u16, u16) {
+    grid_size((content.0 - 2.0 * PADDING, content.1 - 2.0 * PADDING), cell)
 }
 
 /// Splits off `--instance NAME` and keeps every other argument, in order, for nvim (R1.3).
@@ -440,7 +450,7 @@ fn start(args: impl Iterator<Item = String>, activate: bool) {
 
     let font = Font::load(STARTUP_GUIFONT, 0);
     let (window, view) = create_window(mtm, &instance, font.cell);
-    let size = grid_size(content_size(&window), font.cell);
+    let size = fit_grid(&window, font.cell);
     APP.set(Some(App {
         session: Session::start(nvim, size),
         font,
@@ -470,6 +480,15 @@ mod tests {
 
     fn parse(args: &[&str]) -> Result<(String, Vec<String>), String> {
         parse_args(args.iter().map(|arg| arg.to_string()))
+    }
+
+    #[test]
+    fn the_padding_comes_off_each_side_before_the_grid_fits() {
+        let cell = (7.0, 14.0);
+        let exact = (80.0 * 7.0 + 12.0, 24.0 * 14.0 + 12.0);
+        assert_eq!(grid_inside(exact, cell), (80, 24));
+        assert_eq!(grid_inside((exact.0 - 0.5, exact.1 - 0.5), cell), (79, 23));
+        assert_eq!(grid_inside((exact.0 + 6.5, exact.1 + 13.5), cell), (80, 24));
     }
 
     #[test]

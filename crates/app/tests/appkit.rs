@@ -143,11 +143,13 @@ fn checks() {
             view.window().expect("the view is in a window").frame(),
         )
     });
-    // The content view fills the window, so the cell at row 2, column 0 starts two cell heights
-    // below the window's top edge on screen.
+    // The content view fills the window, so the cell at row 2, column 0 starts 6 points of
+    // padding and two cell heights below the window's top edge on screen. Cell edges round to
+    // pixels, so the two heights may differ from twice this one by a pixel.
     let below_top = window.origin.y + window.size.height - (rect.origin.y + rect.size.height);
     assert!(
-        rect.origin.x == window.origin.x && (below_top - 2.0 * rect.size.height).abs() < 0.01,
+        (rect.origin.x - window.origin.x - 6.0).abs() < 0.01
+            && (below_top - 6.0 - 2.0 * rect.size.height).abs() < 1.0,
         "firstRectForCharacterRange gives the cell at row 2, column 0: {rect:?} in {window:?}"
     );
     println!("ok: firstRectForCharacterRange gives the preedit's first cell on screen");
