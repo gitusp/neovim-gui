@@ -17,3 +17,7 @@ macOS 専用の、ほぼ何もしない Neovim GUI。タブ、分割、terminal�
 cargo test -p neovim-gui-core --test golden
 python3 tools/golden/golden.py check
 ```
+
+## ライセンス
+
+[MIT License](LICENSE-MIT) と [Apache License 2.0](LICENSE-APACHE) のどちらかを選んで使える。
