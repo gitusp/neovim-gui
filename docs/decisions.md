@@ -332,7 +332,7 @@ GUI は最初のフレームで `activate` を呼ぶ。以前の AppKit テス�
 
 `activate` を呼ばないだけでは足りなかった。使う人が前面のターミナルで AppKit テストを実行すると、`activate` を呼ばない GUI も、最初のフレームの直後に active になった (1 回)。Claude Code のシェルから同じように起動した小さなアプリは、`activate` を呼ばなければ active にならなかった (1 回)。違いは、キーを押した直後に前面のアプリから起動したかどうかだと見ている。これは確かめていない。
 
-そこで、今のテストは `run_inactive` で GUI を起動する。`run_inactive` は activation policy を `Prohibited` にし、`activate` も呼ばない。`Prohibited` のアプリのウィンドウも、画面に出てスクリーンショットを撮れることを確かめた。`Accessory` のアプリのウィンドウも同じだった。テストは、条件を待つ間 `NSApp.isActive()` が false であることを確かめる。
+そこで、今のテストは `run_inactive` で GUI を起動する。`run_inactive` は activation policy を `Prohibited` にし、`activate` も呼ばない。`Prohibited` のアプリのウィンドウも、画面に出てスクリーンショットを撮れることを確かめた。`Accessory` のアプリのウィンドウも同じだった。テストは、条件を待つ間 `NSApp.isActive()` が false であることを確かめる。使う人が前面のターミナルで実行すると、`Prohibited` にした後のテストは、最後まで一度も active にならずに通った (1 回)。
 
 ## D18 ウィンドウの四辺に 6 ポイントの余白を付ける
 
