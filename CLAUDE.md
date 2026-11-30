@@ -15,6 +15,8 @@ macOS 専用の、ほぼ何もしない Neovim GUI。設計の正は `docs/` に
 cargo test -p neovim-gui-core --test golden
 python3 tools/golden/golden.py check
 python3 tools/golden/golden.py record
+cargo test -p neovim-gui
+python3 tools/bundle.py
 ```
 
 ## 規則

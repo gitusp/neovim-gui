@@ -19,6 +19,14 @@ python3 tools/golden/golden.py check
 cargo test -p neovim-gui
 ```
 
+## .app
+
+```sh
+python3 tools/bundle.py
+```
+
+`target/release/neovim-gui.app` ができる。bundle ID は `local.neovim-gui` である。`/Applications` などに置くのは、使う人が行う。
+
 ## ライセンス
 
 [MIT License](LICENSE-MIT) と [Apache License 2.0](LICENSE-APACHE) のどちらかを選んで使える。
