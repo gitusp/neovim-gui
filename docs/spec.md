@@ -28,11 +28,11 @@ reader は読んだバイト列を加工せずに main へ渡す。main はそ�
 
 `Input` はメッセージの後の `Ui::mode` だけを見るので、1 つの通知に `mode_change` が 2 つ以上あると、途中のモードは `Input` に届かない。golden の記録には、そのような通知はなかった ([D13](decisions.md#d13-flush-は-redraw-の通知の最後に来る))。
 
-reader が nvim の stdout の終わりを読んだら、main は GUI を終了する (R1.4)。
+reader が nvim の stdout の終わりを読んだら、main は GUI を終了する (R1.4)。GUI の終了コードは、nvim の終了コードに関係なく 0 である。
 
 ### 起動の順序 (R1.1, R1.2, R4.7)
 
-1. `$SHELL -lc 'exec nvim --embed …'` で nvim を起動する。`…` には GUI 用でない起動引数を入れる。
+1. `$SHELL -lc 'exec nvim --embed …'` で nvim を起動する。`…` には GUI 用でない起動引数を入れる。各引数は `'` で囲み、引数の中の `'` は `'\''` と書く。`SHELL` が設定されていないか空なら、GUI は shell を推測しない。理由を標準エラーに書き、終了コード 1 で終わる。nvim と shell の標準エラーは、GUI の標準エラーをそのまま使う。
 2. NSWindow を作り、保存されたフレームを読み込む。ウィンドウはまだ表示しない。[起動時のフォント](#guifont-の書式-r51) とウィンドウの内側の大きさから `cols` と `rows` を計算し、`UiAttach` と `GetApiInfo` を続けて送る。`GetApiInfo` の返事が届いたら、`result` の先頭の要素を自分のチャンネル番号とする。その番号で `InstallCmdtypeHook` を送り、[cmdline の種類のフック](#cmdline-の種類) を入れる。要求の中身は [nvim に送る要求](#nvim-に送る要求-r21) にある。
 3. nvim の起動を待つ間に、CAMetalLayer、Metal の device、pipeline を作る。
 4. `Ui::handle` が true を返したとき、`Ui::guifont` か `Ui::linespace` が今のフォントを作った値と違えば、フォントを読み直し、grid の大きさを計算し直す。大きさが変われば `TryResize` を送る。nvim は attach の後の最初の redraw の通知で `guifont` と `linespace` を送るので、最初の `flush` の時点では両方の値が分かっている ([D8](decisions.md#d8-見た目は-initlua-の-guifont-と-linespace-で決める))。起動の後に値が変わったときも、同じ手順で扱う (R5.3)。
@@ -346,7 +346,7 @@ F1 から F12 の keycode は `0x7A`、`0x78`、`0x63`、`0x76`、`0x60`、`0x61
 - 高さがなければ 12 ポイントを使う。幅がなければ、フォントの `0` の送り幅を使う。
 - 要素の名前は、CoreText の `kCTFontNameAttribute` に入れた記述子を `CTFontDescriptorCreateMatchingFontDescriptor` で照合する。ファミリー名と PostScript 名のどちらでも一致する。一致するフォントがなければ、その要素は読み込めなかったとする。
 - `CTFontCreateWithName` は、一致しない名前にも Helvetica を返す。そのため、照合には使わない ([D14](decisions.md#d14-guifont-の名前は-kctfontnameattribute-で照合する))。
-- どの要素も読み込めなければ、システムの等幅フォント `NSFont.monospacedSystemFont` を使う。高さと幅は、先頭の要素のものを使う。
+- どの要素も読み込めなければ、システムの等幅フォント `NSFont.monospacedSystemFont` を使う。高さと幅は、先頭の要素のものを使う。太さは regular にする。
 
 起動時のフォントは、nvim 0.12.6 の `guifont` の既定値 `SF Mono,Menlo,Monaco,Courier New,monospace` を、`linespace` を 0 として解釈したものである。GUI は attach の前に nvim の `guifont` を知らないので、この値で最初の `cols` と `rows` を計算する。設定で `guifont` を変えていれば、最初の `flush` で grid の大きさを計算し直す。手順は [起動の順序](#起動の順序-r11-r12-r47) の 4 にある。
 
@@ -375,8 +375,11 @@ rows = max(1, floor(window_height / cell_height))
 ## ウィンドウとアプリ (R5.5, R6)
 
 - bundle ID は `local.neovim-gui` とする。Karabiner-Elements と macSKK はこの ID でアプリを見分ける。
-- タイトルバーは透明にし、内容をウィンドウ全体に広げる。信号機のボタンは表示しない。
+- アプリは、Dock に出る通常のアプリとして動く。最初のフレームでウィンドウを表示するときに、アプリを前面に出す。
+- タイトルバーは透明にし、内容をウィンドウ全体に広げる。信号機のボタンは表示しない。タイトルの文字列も表示しない。`set_title` の値は、表示しなくても NSWindow のタイトルに入れる (R6.3)。
 - ウィンドウのフレームは `setFrameAutosaveName` で保存する。保存名は起動引数 `--instance NAME` で変えられ、既定は `main` である。
+- 保存されたフレームがなければ、ウィンドウの内側を [起動時のフォント](#guifont-の書式-r51) の 80 列 24 行の大きさにし、画面の中央に置く。
+- `--instance` とその次の引数は GUI が使い、nvim には渡さない。ほかの引数は、順序を変えずにすべて nvim に渡す (R1.3)。`--instance` の後に引数がなければ、GUI は理由を標準エラーに書き、終了コード 1 で終わる。
 - メニューは作らない。Cmd 付きのキーは `performKeyEquivalent` で受け取り、生のキーとして送る。
 - 閉じるボタンでは `confirm qa` を実行する。
 - `ApplePressAndHoldEnabled = NO` をアプリの既定値として登録する。
