@@ -1,0 +1,15 @@
+size 40x8
+cursor 7 23
+mode cmdline_normal
+cmdtype -
+guifont SF Mono,Menlo,Monaco,Courier New,monospace
+linespace 0
+--
+|changed                                 |
+|~                                       |
+|~                                       |
+|~                                       |
+|[No Name] [+]         1,1            All|
+|:confirm qa                             |
+|Save changes to "Untitled"?             |
+|[Y]es, (N)o, (C)ancel:                  |

@@ -209,7 +209,7 @@ vim.api.nvim_create_autocmd("CmdlineLeave", {
 | `@` | `input()` | IME |
 | `-` | `:insert` と `:append`。`confirm qa` などの `:confirm` と `confirm()` の問い合わせ | 生 |
 
-- nvim 0.12.6 では、`confirm qa` の問い合わせも種類が `-` になる。AppKit テストで確かめた。
+- nvim 0.12.6 では、`confirm qa` の問い合わせも種類が `-` になる。AppKit テストと、redraw のゴールデンの `confirm` シナリオで確かめる。
 - `confirm()` の問い合わせも、種類が `-` になる。nvim 0.12.6 で 1 回確かめた。
 - 問い合わせに答えるキーは生で届く。かなモードの macSKK でも、`y`、`n`、`c` で答えられる。
 - その代わり、`:insert` と `:append` では日本語を入力できない ([D7](decisions.md#d7--は生のキー検索は-ime-を通し入力ソースは切り替えない))。

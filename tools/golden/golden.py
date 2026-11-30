@@ -335,14 +335,15 @@ class Nvim:
             if not self._read(deadline - time.monotonic()) and time.monotonic() >= deadline:
                 raise Fail(f"no {method} notification within {TIMEOUT}s")
 
-    def call(self, method, *params):
-        """Request with nothing else in flight. Any other message in between is an error."""
+    def call(self, method, *params, trailing=False):
+        """Request with nothing else in flight. Any other message in between is an error, and so is
+        anything nvim writes after the response unless trailing is set."""
         first = len(self.msgs)
         index = self.wait_response(self.request(method, *params), first)
         stray = [m[0] for m in self.msgs[first:index]]
         if stray:
             raise Fail(f"nvim wrote {describe(stray)} while answering {method}; the step is not deterministic")
-        if index != len(self.msgs) - 1 or self.parsed != len(self.data):
+        if not trailing and (index != len(self.msgs) - 1 or self.parsed != len(self.data)):
             raise Fail(f"nvim wrote more after answering {method}; the step is not deterministic")
         return self.msgs[index][0][3]
 
@@ -503,6 +504,8 @@ MODE_LETTERS = {
     "cmdline_normal": "c", "cmdline_insert": "c", "cmdline_replace": "c",
     "terminal": "t", "more": "r", "more_lastline": "r",
 }
+# During a :confirm query the last mode_change is cmdline_normal, and nvim_get_mode() gives "r?".
+CONFIRM_MODES = ("cmdline_normal", "r?")
 STEP_KINDS = {"input": "nvim_input", "command": "nvim_command", "lua": "nvim_exec_lua", "resize": "nvim_ui_try_resize"}
 COLOR_FIELDS = ("foreground", "background", "special")
 FLAG_FIELDS = ("bold", "italic", "underline", "undercurl", "strikethrough", "reverse")
@@ -574,19 +577,24 @@ def record_scenario(name):
     files = {}
     replay = Replay()
     with Nvim(sc.get("args", [])) as nv:
+        start, first = 0, 0
         for index, (method, params) in enumerate(steps):
             where = f"{name} step {index:02}"
-            start, sent_start, first = len(nv.data), len(nv.sent), len(nv.msgs)
+            sent_start = len(nv.sent)
             if method == "startup":
                 startup(nv, *params)
             else:
                 nv.wait_quiet(nv.request(method, *params), first)
             data = bytes(nv.data[start:])
             sent = bytes(nv.sent[sent_start:])
+            answer = len(nv.msgs)
             try:
-                oracle = nv.call("nvim_exec_lua", ORACLE, [])
+                oracle = nv.call("nvim_exec_lua", ORACLE, [], trailing=True)
             except Fail as e:
                 raise Fail(f"{where}: {e}")
+            # In a :confirm query nvim draws the cmdline again after it answers any request. What
+            # nvim writes after the answer starts the next step, whichever read it arrives in.
+            start, first = nv.msgs[answer][2], answer + 1
             replay.feed(data)
             errors = compare(replay, oracle)
             for i, probe in enumerate(probes):
@@ -615,7 +623,7 @@ def compare(replay, oracle):
             errors.append(f"row {r} col {col}: replay {got[col]!r}, nvim {want[col]!r}")
     if replay.mode not in MODE_LETTERS:
         return errors + [f"mode_change {replay.mode!r} is missing or not in MODE_LETTERS"]
-    if oracle["mode"][:1] not in MODE_LETTERS[replay.mode]:
+    if oracle["mode"][:1] not in MODE_LETTERS[replay.mode] and (replay.mode, oracle["mode"]) != CONFIRM_MODES:
         errors.append(f"mode: replay {replay.mode!r}, nvim_get_mode {oracle['mode']!r}")
     if not replay.mode.startswith("cmdline_") and replay.cursor != (oracle["row"], oracle["col"]):
         errors.append(f"cursor: replay {replay.cursor}, nvim {(oracle['row'], oracle['col'])}")

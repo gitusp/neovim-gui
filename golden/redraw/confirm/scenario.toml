@@ -1,0 +1,14 @@
+description = "変更のあるバッファで :confirm qa を実行すると、問い合わせの種類が - になる。c で取り消す"
+requirements = ["R3.1", "R3.13", "R6.4"]
+size = [40, 8]
+args = ["--cmd", "set cmdheight=3"]
+
+[[step]]
+lua = "vim.api.nvim_buf_set_lines(0, 0, -1, false, { 'changed' })"
+
+# nvim_input は、nvim_command と違って問い合わせの間も返事を待たせない
+[[step]]
+input = ":confirm qa<CR>"
+
+[[step]]
+input = "c"

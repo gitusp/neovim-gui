@@ -99,10 +99,12 @@ bold = true
 	- `cursor_shape` は `"block"`、`"horizontal N"`、`"vertical N"` のどれかを書き、`Ui::cursor_shape` と比べる。`N` は `cell_percentage` である。
 	- `golden.py` は、記録したバイト列を再生した結果が probe と一致することも確かめる。
 - `terminal` のシナリオは `laststatus=0` にする。statusline にプロセスの番号が出て、記録のたびに変わるからである。
+- `:confirm` の問い合わせの間、nvim は要求を処理するたびに cmdline を描き直し、問い合わせの文を消す。期待値の問い合わせも要求なので、その描き直しは次の手順の `NN.msgpack` の先頭に入る。描き直しが返事と同じ読み取りで届くか、後の読み取りで届くかは、実行ごとに変わる。どちらでも同じ手順に入るので、記録は変わらない。nvim 0.12.6、40x8、`cmdheight=3` で測った。要求を送った 140 回 (期待値の問い合わせで 60 回、`return 1` だけの Lua で 80 回) のすべてで描き直しが届いた。要求を送らなかった 20 回では、0.5 秒待っても届かなかった。
+- `confirm` のシナリオは `cmdheight=3` にする。問い合わせが cmdline の行に収まらないと、メッセージの上に区切りの行が出る。`screenstring()` はその行を返さず、下のウィンドウの `~` を返す。nvim 0.12.6 で、`cmdheight=1` のときに 1 回確かめた。
 
 ### NN.msgpack と NN.screen
 
-`NN.msgpack` は、手順 NN を始めてから nvim が静かになるまでに、nvim が stdout に書いたバイト列そのものである。要求への返事も含む。テストは手順 0 から順にこのバイト列を `rpc::Decoder` に渡し、出てきたメッセージを `Ui::handle` に渡す。各手順の後に `NN.screen` と比べる。テストは同じバイト列を、1 バイトずつ、7 バイトずつ、全部まとめての 3 通りに分けて渡す。
+`NN.msgpack` は、手順 NN を始めてから nvim が静かになるまでに、nvim が stdout に書いたバイト列そのものである。要求への返事も含む。前の手順の期待値の問い合わせに nvim が返事をした後に書いたバイト列も、この手順に含む。テストは手順 0 から順にこのバイト列を `rpc::Decoder` に渡し、出てきたメッセージを `Ui::handle` に渡す。各手順の後に `NN.screen` と比べる。テストは同じバイト列を、1 バイトずつ、7 バイトずつ、全部まとめての 3 通りに分けて渡す。
 
 `NN.screen` の形式を示す。
 
@@ -142,7 +144,7 @@ linespace 0
 | grid の各行 | `screenstring(row, col)` を全セルについて呼ぶ |
 | `size` | `&columns` と `&lines` |
 | `cursor` | `screenrow()` と `screencol()`。フローティングウィンドウの中では、その値に `win_screenpos(0)` の位置を足す。cmdline のモードでは `screenrow()` がウィンドウのカーソルを返すので、記録したバイト列を再生した値を使う |
-| `mode` | 記録したバイト列の最後の `mode_change`。`nvim_get_mode()` の 1 文字目と矛盾しないことを確かめる |
+| `mode` | 記録したバイト列の最後の `mode_change`。`nvim_get_mode()` の 1 文字目と矛盾しないことを確かめる。`:confirm` の問い合わせの間は、`mode_change` が `cmdline_normal` で、`nvim_get_mode()` が `r?` になる。この組み合わせも矛盾しないとみなす |
 | `cmdtype` | `getcmdtype()`。cmdline の外では空文字列になる |
 | `guifont`、`linespace` | `&guifont` と `&linespace` |
 
@@ -162,6 +164,7 @@ linespace 0
 | `guifont` | 起動中に設定した `guifont` と `linespace` | R5.1, R5.2 |
 | `terminal` | `:terminal cat` で terminal モードに入る | R2.4, R3.1 |
 | `title` | `set title titlestring=…` で `set_title` を通す | R6.3 |
+| `confirm` | 変更のあるバッファで `:confirm qa` を実行すると、問い合わせの種類が `-` になる。`c` で取り消す | R3.1, R3.13, R6.4 |
 
 ## 表で書くゴールデン
 
