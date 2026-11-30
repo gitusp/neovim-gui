@@ -359,7 +359,9 @@ fn replay(steps: &[Vec<u8>], last: usize, chunk: Option<usize>) -> Ui {
     let mut ui = Ui::new();
     let mut feed = |bytes: &[u8]| {
         decoder.push(bytes);
-        decoder.by_ref().for_each(|msg| ui.handle(&msg));
+        for msg in decoder.by_ref() {
+            ui.handle(&msg);
+        }
     };
     for bytes in &steps[..=last] {
         match chunk {

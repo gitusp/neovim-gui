@@ -74,26 +74,31 @@ impl Ui {
         }
     }
 
-    pub fn handle(&mut self, msg: &Message) {
+    /// Returns true when `msg` was a redraw notification that contained `flush`.
+    pub fn handle(&mut self, msg: &Message) -> bool {
         let Message::Notification { method, params } = msg else {
-            return;
+            return false;
         };
         match method.as_str() {
             "redraw" => {
+                let mut flush = false;
                 for batch in params.iter().filter_map(Value::as_array) {
                     if let [Value::Str(name), calls @ ..] = batch {
+                        flush |= name == "flush";
                         for args in calls.iter().filter_map(Value::as_array) {
                             self.apply(name, args);
                         }
                     }
                 }
+                flush
             }
             "neovim_gui_cmdtype" => {
                 if let Some(cmdtype) = params.first().and_then(Value::as_str) {
                     self.cmdtype = cmdtype.to_owned();
                 }
+                false
             }
-            _ => {}
+            _ => false,
         }
     }
 
@@ -375,5 +380,36 @@ impl CellText {
             }
             CellText::Heap(text) => text,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn redraw(events: &[&str]) -> Message {
+        let batch =
+            |name: &&str| Value::Array(vec![Value::Str((*name).to_owned()), Value::Array(vec![])]);
+        Message::Notification {
+            method: "redraw".to_owned(),
+            params: events.iter().map(batch).collect(),
+        }
+    }
+
+    #[test]
+    fn handle_returns_true_only_for_a_redraw_with_flush() {
+        let mut ui = Ui::new();
+        assert!(ui.handle(&redraw(&["busy_start", "flush"])));
+        assert!(!ui.handle(&redraw(&["busy_start"])));
+        assert!(!ui.handle(&Message::Notification {
+            method: "neovim_gui_cmdtype".to_owned(),
+            params: vec![Value::Str(":".to_owned())],
+        }));
+        assert_eq!(ui.cmdtype(), ":");
+        assert!(!ui.handle(&Message::Response {
+            id: 1,
+            error: Value::Nil,
+            result: Value::Array(vec![Value::Str("flush".to_owned())]),
+        }));
     }
 }
