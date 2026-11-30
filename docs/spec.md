@@ -44,12 +44,14 @@ nvim は `[2, "redraw", [[name, args…], …]]` の形で通知を送る。1 �
 | `hl_attr_define id rgb_attr cterm_attr info` | `rgb_attr` を hl の表に入れる。`cterm_attr` と `info` は無視する。 |
 | `mode_info_set enabled mode_info` | カーソルの形の表を入れ替える。 |
 | `mode_change mode mode_idx` | 現在のモードを変え、`Input::set_mode` を呼ぶ。 |
-| `option_set name value` | `guifont`、`linespace`、`ambiwidth`、`emoji` を覚える。ほかは無視する。 |
+| `option_set name value` | `guifont` と `linespace` を覚える。ほかは無視する。 |
 | `set_title title` | ウィンドウのタイトルを変える。 |
 | `busy_start`, `busy_stop` | カーソルを隠す、表示する。 |
 | `flush` | 描画する。 |
 
 grid の番号は `ext_multigrid` を使わないので常に 1 である。ほかのイベントは無視する。
+
+全角文字の幅は、nvim が `grid_line` で右半分のセルを空文字列にして伝える。GUI はその幅で描くので (R4.2)、`ambiwidth` と `emoji` は覚えない。
 
 redraw のほかに、GUI はフックが送る通知 `[2, "neovim_gui_cmdtype", [cmdtype]]` を扱う。`cmdtype` を覚え、`Input::set_cmdtype` を呼ぶ。ほかの通知と要求への返事は無視する。
 
@@ -86,6 +88,7 @@ struct Cell {
 - 全角文字の右半分のセルは、`text` が空文字列になる。nvim の `grid_line` も `screenstring()` も、右半分を空文字列で表す。
 - `CellText` は 1 つの書記素を持つ。多くは 1 文字なので、ヒープを使わずに持てる形を選ぶ。
 - `hl` は `hl_attr_define` の id で、`hl` の表を直接引く。
+- `busy` と `mode_info` を読むのは、カーソルを描く `crates/app` だけである。core はまだこの 2 つを持たず、`mode_info_set`、`busy_start`、`busy_stop` を読み捨てる。`crates/app` を作るときに、`ModeInfo` の形を決めてから足す。
 
 ## キー入力
 
