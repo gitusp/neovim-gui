@@ -297,10 +297,13 @@ cargo test -p neovim-gui
 - テストは `flush` のたびに条件を確かめる。どの条件も、10 秒待って満たされなければ失敗とする。
 - 行は 0 から数える。条件は次の順に確かめる。
 	1. 最初の `flush` で、大きさが 40x8 になり、行 1 が `~` で始まる。
-	2. `ihello<Esc>` を送ると、行 0 が `hello` で始まり、モードが `normal` になる。
-	3. `:` を送ると、`Ui::cmdtype` が `:` になる。フックが正しいチャンネル番号で入ったことが、これで分かる。その後に `<Esc>` を送る。
-	4. `TryResize` で 1x1 を送ると、返事の後に `flush` が届き、その `flush` で大きさが 12x3 になる ([D15](decisions.md#d15-nvim-が決めた大きさでも描く))。
-	5. `qa!` を送ると、reader が `Output::Exited` を届ける。
+	2. `i` を送ると、モードが `insert` になり、`Session` の `Input` は修飾なしの `j` を IME に通す。
+	3. `hello<Esc>` を送ると、行 0 が `hello` で始まり、モードが `normal` になる。`Input` は `j` を生で送る。
+	4. `:` を送ると、`Ui::cmdtype` が `:` になる。フックが正しいチャンネル番号で入ったことが、これで分かる。`Input` は `j` を生で送る。
+	5. `<Esc>/` を送ると、`Ui::cmdtype` が `/` になり、`Input` は `j` を IME に通す。その後に `<Esc>` を送る。
+	6. `TryResize` で 1x1 を送ると、返事の後に `flush` が届き、その `flush` で大きさが 12x3 になる ([D15](decisions.md#d15-nvim-が決めた大きさでも描く))。
+	7. `qa!` を送ると、reader が `Output::Exited` を届ける。
+- preedit がないので、どの手順でも `Input` は効果を返さない。
 - テストが失敗しても nvim は残らない。`Nvim` は drop されるときに、動いている nvim を kill する。
 - 同じコマンドで、`guifont` の照合、文字のラスタライズ、atlas の棚の詰め方、フレームのインスタンスの列、引数の引用、`--instance` の解釈の単体テストも動く。
 

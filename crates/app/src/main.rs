@@ -13,6 +13,7 @@ use std::{env, process, thread};
 
 use dispatch2::DispatchQueue;
 use neovim_gui_core::font::grid_size;
+use neovim_gui_core::input::Effect;
 use neovim_gui_core::rpc::Request;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
@@ -70,12 +71,9 @@ fn with_app<R>(f: impl FnOnce(&mut App) -> R) -> R {
 }
 
 impl App {
-    /// Handles messages up to the next flush, or returns None once nothing is left to decode.
-    /// Returns Some(true) for the first frame to show (spec.md 「起動の順序」 steps 4 and 5).
-    fn next_flush(&mut self) -> Option<bool> {
-        if !self.session.until_flush() {
-            return None;
-        }
+    /// Follows a flush: loads the font that nvim asks for, sets the title, and draws if the flush
+    /// may show. Returns true for the first frame to show (spec.md 「起動の順序」 steps 4 and 5).
+    fn flushed(&mut self) -> bool {
         let ui = &self.session.ui;
         if (ui.guifont(), ui.linespace()) != (self.font_source.0.as_str(), self.font_source.1) {
             self.font_source = (ui.guifont().to_owned(), ui.linespace());
@@ -95,7 +93,7 @@ impl App {
         }
         let first = frame && !self.shown;
         self.shown |= frame;
-        Some(first)
+        first
     }
 
     /// Whether the last flush may show (spec.md 「描く flush」).
@@ -128,6 +126,14 @@ impl App {
         }
     }
 
+    /// Draws the last frame again with the new preedit (spec.md 「preedit」).
+    fn set_preedit(&mut self, preedit: Option<Preedit>) {
+        self.preedit = preedit;
+        if let Drawing::Ready(renderer) = &mut self.drawing {
+            renderer.show(self.preedit.as_ref());
+        }
+    }
+
     /// Sends `TryResize` when the window and the font give a new grid size (R6.1, R5.3).
     fn fit(&mut self) {
         let size = grid_size(content_size(&self.window), self.font.cell);
@@ -146,11 +152,39 @@ fn on_output(output: Output) {
         return;
     };
     with_app(|app| app.session.push(&bytes));
-    while let Some(first) = with_app(App::next_flush) {
-        if first {
+    loop {
+        let mut effects = Vec::new();
+        let flushed = with_app(|app| app.session.until_flush(&mut effects));
+        run_effects(effects);
+        if !flushed {
+            return;
+        }
+        if with_app(App::flushed) {
             let window = with_app(|app| app.window.clone());
             window.makeKeyAndOrderFront(None);
             NSApplication::sharedApplication(mtm).activate();
+        }
+    }
+}
+
+/// Runs Input's effects in order (spec.md 「キーイベントの受け方」). The input method can call back
+/// into the view from discardMarkedText, so that call runs outside the App borrow.
+fn run_effects(effects: Vec<Effect>) {
+    for effect in effects {
+        match effect {
+            Effect::Send(keys) => with_app(|app| {
+                app.session.nvim.send(&Request::Input(keys));
+            }),
+            Effect::Preedit { text, cursor_utf16 } => {
+                with_app(|app| app.set_preedit(Some(Preedit { text, cursor_utf16 })));
+            }
+            Effect::ClearPreedit => with_app(|app| app.set_preedit(None)),
+            Effect::DiscardMarkedText => {
+                let view = with_app(|app| app.view.clone());
+                if let Some(context) = view.inputContext() {
+                    context.discardMarkedText();
+                }
+            }
         }
     }
 }
