@@ -14,3 +14,8 @@ input = "abc"
 
 [[step]]
 input = "<C-\\><C-n>"
+
+# terminal mode: the default guicursor gives block
+[[probe]]
+step = 2
+cursor_shape = "block"

@@ -27,13 +27,29 @@ const PLAIN: HlAttr = HlAttr {
     reverse: false,
 };
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CursorShape {
+    Block,
+    Horizontal(u8),
+    Vertical(u8),
+}
+
+struct ModeInfo {
+    shape: CursorShape,
+    attr_id: u32,
+}
+
 pub struct Ui {
     grid: Grid,
     hl: Vec<HlAttr>,
     default_colors: (u32, u32, u32),
     cursor: (u16, u16),
+    busy: bool,
     mode: String,
+    mode_idx: usize,
     cmdtype: String,
+    cursor_style_enabled: bool,
+    mode_info: Vec<ModeInfo>,
     guifont: String,
     linespace: i64,
     title: String,
@@ -46,8 +62,12 @@ impl Ui {
             hl: Vec::new(),
             default_colors: (0, 0, 0),
             cursor: (0, 0),
+            busy: false,
             mode: String::new(),
+            mode_idx: 0,
             cmdtype: String::new(),
+            cursor_style_enabled: false,
+            mode_info: Vec::new(),
             guifont: String::new(),
             linespace: 0,
             title: String::new(),
@@ -118,6 +138,30 @@ impl Ui {
         &self.title
     }
 
+    pub fn cursor_shape(&self) -> CursorShape {
+        self.mode_info()
+            .map_or(CursorShape::Block, |info| info.shape)
+    }
+
+    pub fn cursor_hl(&self) -> Option<&HlAttr> {
+        match self.mode_info()?.attr_id {
+            0 => None,
+            id => Some(self.hl.get(id as usize).unwrap_or(&PLAIN)),
+        }
+    }
+
+    pub fn busy(&self) -> bool {
+        self.busy
+    }
+
+    /// The mode_info entry that shapes the cursor, or None when the GUI picks the shape itself.
+    fn mode_info(&self) -> Option<&ModeInfo> {
+        if !self.cursor_style_enabled {
+            return None;
+        }
+        self.mode_info.get(self.mode_idx)
+    }
+
     fn apply(&mut self, name: &str, args: &[Value]) -> Option<()> {
         match (name, args) {
             ("grid_resize", [_, cols, rows, ..]) => {
@@ -149,7 +193,16 @@ impl Ui {
                 }
                 self.hl[id] = attr;
             }
-            ("mode_change", [mode, ..]) => self.mode = mode.as_str()?.to_owned(),
+            ("mode_info_set", [enabled, mode_info, ..]) => {
+                self.cursor_style_enabled = enabled.as_bool()?;
+                self.mode_info = mode_info.as_array()?.iter().map(mode_info_entry).collect();
+            }
+            ("mode_change", [mode, mode_idx, ..]) => {
+                self.mode = mode.as_str()?.to_owned();
+                self.mode_idx = mode_idx.as_int()?;
+            }
+            ("busy_start", _) => self.busy = true,
+            ("busy_stop", _) => self.busy = false,
             ("option_set", [name, value, ..]) => match name.as_str()? {
                 "guifont" => self.guifont = value.as_str()?.to_owned(),
                 "linespace" => self.linespace = value.as_int()?,
@@ -179,6 +232,27 @@ fn hl_attr(rgb_attr: &[(Value, Value)]) -> Option<HlAttr> {
         }
     }
     Some(attr)
+}
+
+/// Reads cursor_shape, cell_percentage, and attr_id. Everything else in the entry is ignored.
+fn mode_info_entry(entry: &Value) -> ModeInfo {
+    let field = |name: &str| {
+        entry
+            .as_map()?
+            .iter()
+            .find(|(key, _)| key.as_str() == Some(name))
+            .map(|(_, value)| value)
+    };
+    let percentage = || field("cell_percentage")?.as_int();
+    let shape = match field("cursor_shape").and_then(Value::as_str) {
+        Some("horizontal") => percentage().map(CursorShape::Horizontal),
+        Some("vertical") => percentage().map(CursorShape::Vertical),
+        _ => None,
+    };
+    ModeInfo {
+        shape: shape.unwrap_or(CursorShape::Block),
+        attr_id: field("attr_id").and_then(Value::as_int).unwrap_or(0),
+    }
 }
 
 #[derive(Default)]

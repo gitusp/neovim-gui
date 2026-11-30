@@ -13,7 +13,7 @@ use neovim_gui_core::font::{self, FontSpec};
 use neovim_gui_core::input::{self, Effect, Input, KeyDown, Route};
 use neovim_gui_core::keys::{self, KeyEvent, Mods};
 use neovim_gui_core::rpc::{self, Decoder, Message, Request};
-use neovim_gui_core::ui::Ui;
+use neovim_gui_core::ui::{CursorShape, Ui};
 use serde::Deserialize;
 use serde::de::{DeserializeOwned, IgnoredAny};
 
@@ -202,6 +202,7 @@ struct Probe {
     reverse: Option<bool>,
     title: Option<String>,
     default_colors: Option<[u32; 3]>,
+    cursor_shape: Option<String>,
 }
 
 /// A probe color is an RGB integer, or "none" for a color the hl_attr_define did not set.
@@ -274,6 +275,11 @@ impl Probe {
             self.default_colors
                 .map(|[fg, bg, sp]| ("default_colors", Value::Colors(fg, bg, sp))),
         );
+        out.extend(
+            self.cursor_shape
+                .clone()
+                .map(|s| ("cursor_shape", Value::Text(s))),
+        );
         out
     }
 
@@ -296,6 +302,11 @@ impl Probe {
             "strikethrough" => Value::Flag(hl().strikethrough),
             "reverse" => Value::Flag(hl().reverse),
             "title" => Value::Text(ui.title().to_string()),
+            "cursor_shape" => Value::Text(match ui.cursor_shape() {
+                CursorShape::Block => "block".to_string(),
+                CursorShape::Horizontal(n) => format!("horizontal {n}"),
+                CursorShape::Vertical(n) => format!("vertical {n}"),
+            }),
             _ => {
                 let (fg, bg, sp) = ui.default_colors();
                 Value::Colors(fg, bg, sp)

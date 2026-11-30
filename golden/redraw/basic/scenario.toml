@@ -7,3 +7,13 @@ input = "iHello, world"
 
 [[step]]
 input = "<CR>second line<Esc>"
+
+# insert: the default guicursor gives ver25
+[[probe]]
+step = 1
+cursor_shape = "vertical 25"
+
+# normal: block
+[[probe]]
+step = 2
+cursor_shape = "block"

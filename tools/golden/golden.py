@@ -371,6 +371,9 @@ class Replay:
         self.hl = {}
         self.default_colors = None
         self.mode = None
+        self.mode_idx = 0
+        self.cursor_style_enabled = False
+        self.mode_info = []
         self.cmdtype = ""
         self.options = {}
         self.title = ""
@@ -426,8 +429,13 @@ class Replay:
     def on_hl_attr_define(self, hl_id, rgb_attr, cterm_attr, info):
         self.hl[hl_id] = rgb_attr
 
+    def on_mode_info_set(self, enabled, mode_info):
+        self.cursor_style_enabled = enabled
+        self.mode_info = mode_info
+
     def on_mode_change(self, mode, mode_idx):
         self.mode = mode
+        self.mode_idx = mode_idx
 
     def on_option_set(self, name, value):
         if name in ("guifont", "linespace", "ambiwidth", "emoji"):
@@ -441,6 +449,16 @@ class Replay:
 
     def on_busy_stop(self):
         self.busy = False
+
+    def cursor_shape(self):
+        """The probe form: "block", "horizontal N", or "vertical N"."""
+        if not self.cursor_style_enabled or not 0 <= self.mode_idx < len(self.mode_info):
+            return "block"
+        info = self.mode_info[self.mode_idx]
+        shape = info.get("cursor_shape")
+        if shape in ("horizontal", "vertical"):
+            return f"{shape} {info['cell_percentage']}"
+        return "block"
 
     def row_text(self, r):
         return [text for text, _ in self.cells[r]]
@@ -527,6 +545,8 @@ def check_probe(probe, replay):
     errors = []
     if "title" in probe and replay.title != probe["title"]:
         errors.append(f"title: probe {probe['title']!r}, nvim {replay.title!r}")
+    if "cursor_shape" in probe and replay.cursor_shape() != probe["cursor_shape"]:
+        errors.append(f"cursor_shape: probe {probe['cursor_shape']!r}, nvim {replay.cursor_shape()!r}")
     if "default_colors" in probe and list(replay.default_colors or ()) != probe["default_colors"]:
         errors.append(f"default_colors: probe {probe['default_colors']}, nvim {replay.default_colors}")
     fields = [f for f in COLOR_FIELDS + FLAG_FIELDS if f in probe]
