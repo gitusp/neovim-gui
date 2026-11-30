@@ -1,10 +1,6 @@
-mod msgpack;
-
 use std::str;
 
-use msgpack::{Decoder, Value};
-
-pub const CMDTYPE_HOOK_LUA: &str = include_str!("cmdtype_hook.lua");
+use crate::rpc::{Message, Value};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct HlAttr {
@@ -32,7 +28,6 @@ const PLAIN: HlAttr = HlAttr {
 };
 
 pub struct Ui {
-    decoder: Decoder,
     grid: Grid,
     hl: Vec<HlAttr>,
     default_colors: (u32, u32, u32),
@@ -47,7 +42,6 @@ pub struct Ui {
 impl Ui {
     pub fn new() -> Ui {
         Ui {
-            decoder: Decoder::default(),
             grid: Grid::default(),
             hl: Vec::new(),
             default_colors: (0, 0, 0),
@@ -60,10 +54,26 @@ impl Ui {
         }
     }
 
-    pub fn feed(&mut self, bytes: &[u8]) {
-        self.decoder.push(bytes);
-        while let Some(msg) = self.decoder.next() {
-            self.message(&msg);
+    pub fn handle(&mut self, msg: &Message) {
+        let Message::Notification { method, params } = msg else {
+            return;
+        };
+        match method.as_str() {
+            "redraw" => {
+                for batch in params.iter().filter_map(Value::as_array) {
+                    if let [Value::Str(name), calls @ ..] = batch {
+                        for args in calls.iter().filter_map(Value::as_array) {
+                            self.apply(name, args);
+                        }
+                    }
+                }
+            }
+            "neovim_gui_cmdtype" => {
+                if let Some(cmdtype) = params.first().and_then(Value::as_str) {
+                    self.cmdtype = cmdtype.to_owned();
+                }
+            }
+            _ => {}
         }
     }
 
@@ -106,26 +116,6 @@ impl Ui {
 
     pub fn title(&self) -> &str {
         &self.title
-    }
-
-    fn message(&mut self, msg: &Value) -> Option<()> {
-        let [Value::Int(2), Value::Str(method), Value::Array(params)] = msg.as_array()? else {
-            return None;
-        };
-        match method.as_str() {
-            "redraw" => {
-                for batch in params.iter().filter_map(Value::as_array) {
-                    if let [Value::Str(name), calls @ ..] = batch {
-                        for args in calls.iter().filter_map(Value::as_array) {
-                            self.apply(name, args);
-                        }
-                    }
-                }
-            }
-            "neovim_gui_cmdtype" => self.cmdtype = params.first()?.as_str()?.to_owned(),
-            _ => {}
-        }
-        Some(())
     }
 
     fn apply(&mut self, name: &str, args: &[Value]) -> Option<()> {

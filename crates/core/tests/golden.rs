@@ -12,6 +12,7 @@ use std::sync::Once;
 use neovim_gui_core::font::{self, FontSpec};
 use neovim_gui_core::input::{self, Effect, Input, KeyDown, Route};
 use neovim_gui_core::keys::{self, KeyEvent, Mods};
+use neovim_gui_core::rpc::Decoder;
 use neovim_gui_core::ui::Ui;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
@@ -302,13 +303,19 @@ fn screen(ui: &Ui) -> String {
     out
 }
 
-/// A fresh Ui fed steps 0..=last, each step split into chunks of `chunk` bytes.
+/// A fresh Ui handed every message of steps 0..=last, each step pushed to one Decoder in chunks
+/// of `chunk` bytes.
 fn replay(steps: &[Vec<u8>], last: usize, chunk: Option<usize>) -> Ui {
+    let mut decoder = Decoder::new();
     let mut ui = Ui::new();
+    let mut feed = |bytes: &[u8]| {
+        decoder.push(bytes);
+        decoder.by_ref().for_each(|msg| ui.handle(&msg));
+    };
     for bytes in &steps[..=last] {
         match chunk {
-            Some(n) => bytes.chunks(n).for_each(|c| ui.feed(c)),
-            None => ui.feed(bytes),
+            Some(n) => bytes.chunks(n).for_each(&mut feed),
+            None => feed(bytes),
         }
     }
     ui

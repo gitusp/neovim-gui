@@ -1,0 +1,171 @@
+mod msgpack;
+
+pub use msgpack::Value;
+
+const CMDTYPE_HOOK_LUA: &str = include_str!("cmdtype_hook.lua");
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Message {
+    Request {
+        id: u32,
+        method: String,
+        params: Vec<Value>,
+    },
+    Response {
+        id: u32,
+        error: Value,
+        result: Value,
+    },
+    Notification {
+        method: String,
+        params: Vec<Value>,
+    },
+}
+
+impl Message {
+    fn parse(value: Value) -> Option<Message> {
+        let Value::Array(items) = value else {
+            return None;
+        };
+        let message = match <[Value; 4]>::try_from(items) {
+            Ok([Value::Int(0), id, Value::Str(method), Value::Array(params)]) => Message::Request {
+                id: id.as_int()?,
+                method,
+                params,
+            },
+            Ok([Value::Int(1), id, error, result]) => Message::Response {
+                id: id.as_int()?,
+                error,
+                result,
+            },
+            Ok(_) => return None,
+            Err(items) => match <[Value; 3]>::try_from(items) {
+                Ok([Value::Int(2), Value::Str(method), Value::Array(params)]) => {
+                    Message::Notification { method, params }
+                }
+                _ => return None,
+            },
+        };
+        Some(message)
+    }
+}
+
+/// Yields each message once all of its bytes have been pushed, and drops values of any other shape.
+#[derive(Default)]
+pub struct Decoder {
+    values: msgpack::Decoder,
+}
+
+impl Decoder {
+    pub fn new() -> Decoder {
+        Decoder::default()
+    }
+
+    pub fn push(&mut self, bytes: &[u8]) {
+        self.values.push(bytes);
+    }
+}
+
+impl Iterator for Decoder {
+    type Item = Message;
+
+    fn next(&mut self) -> Option<Message> {
+        self.values.find_map(Message::parse)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Request {
+    UiAttach { cols: u16, rows: u16 },
+    GetApiInfo,
+    InstallCmdtypeHook { channel: i64 },
+    TryResize { cols: u16, rows: u16 },
+    Input(String),
+    Command(String),
+}
+
+pub fn encode(id: u32, request: &Request) -> Vec<u8> {
+    let str = |s: &str| Value::Str(s.to_owned());
+    let size = |n: u16| Value::Int(i64::from(n));
+    let (method, params) = match request {
+        Request::UiAttach { cols, rows } => (
+            "nvim_ui_attach",
+            vec![
+                size(*cols),
+                size(*rows),
+                Value::Map(vec![
+                    (str("ext_linegrid"), Value::Bool(true)),
+                    (str("rgb"), Value::Bool(true)),
+                ]),
+            ],
+        ),
+        Request::GetApiInfo => ("nvim_get_api_info", vec![]),
+        Request::InstallCmdtypeHook { channel } => (
+            "nvim_exec_lua",
+            vec![
+                str(CMDTYPE_HOOK_LUA),
+                Value::Array(vec![Value::Int(*channel)]),
+            ],
+        ),
+        Request::TryResize { cols, rows } => ("nvim_ui_try_resize", vec![size(*cols), size(*rows)]),
+        Request::Input(keys) => ("nvim_input", vec![str(keys)]),
+        Request::Command(command) => ("nvim_command", vec![str(command)]),
+    };
+    let message = Value::Array(vec![
+        Value::Int(0),
+        Value::Int(i64::from(id)),
+        str(method),
+        Value::Array(params),
+    ]);
+    let mut out = Vec::new();
+    msgpack::encode(&message, &mut out);
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn yields_only_the_three_message_shapes_however_the_bytes_are_split() {
+        let bytes = [
+            &[0x91, 0x03][..],
+            &[
+                0x93, 0x02, 0xa6, b'r', b'e', b'd', b'r', b'a', b'w', 0x91, 0x91, 0xa5,
+            ],
+            b"flush",
+            &[0x07],
+            &[0x94, 0x00, 0xa1, b'x', 0xa1, b'm', 0x90],
+            &[0x94, 0x01, 0x01, 0xc0, 0x92, 0x01, 0x80],
+            &[0x94, 0x01, 0xff, 0xc0, 0xc0],
+            &[0x93, 0x02, 0xa1, b'm', 0x01],
+            &[0x94, 0x00, 0x05, 0xa1, b'm', 0x90],
+        ]
+        .concat();
+        let expected = vec![
+            Message::Notification {
+                method: "redraw".to_owned(),
+                params: vec![Value::Array(vec![Value::Str("flush".to_owned())])],
+            },
+            Message::Response {
+                id: 1,
+                error: Value::Nil,
+                result: Value::Array(vec![Value::Int(1), Value::Map(vec![])]),
+            },
+            Message::Request {
+                id: 5,
+                method: "m".to_owned(),
+                params: vec![],
+            },
+        ];
+        for chunk in [1, 2, 7, bytes.len()] {
+            let mut decoder = Decoder::new();
+            let mut messages = Vec::new();
+            for piece in bytes.chunks(chunk) {
+                decoder.push(piece);
+                messages.extend(&mut decoder);
+            }
+            assert_eq!(messages, expected, "fed {chunk} bytes at a time");
+        }
+    }
+}
