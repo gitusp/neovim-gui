@@ -11,11 +11,12 @@ macOS 専用の、ほぼ何もしない Neovim GUI。タブ、分割、terminal�
 - [テスト](docs/testing.md): ゴールデンテストの形式と手動確認の一覧。
 - [WezTerm からの移行](docs/migration.md): GUI に移るときに変える dot-files と Karabiner の設定。
 
-## ゴールデンテスト
+## テスト
 
 ```sh
 cargo test -p neovim-gui-core --test golden
 python3 tools/golden/golden.py check
+cargo test -p neovim-gui
 ```
 
 ## ライセンス

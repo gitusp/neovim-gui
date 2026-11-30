@@ -1,0 +1,46 @@
+[package]
+name = "neovim-gui"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+neovim-gui-core = { path = "../core" }
+dispatch2 = { version = "0.3", default-features = false, features = ["std"] }
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+	"std",
+	"objc2-core-foundation",
+	"NSApplication",
+	"NSButton",
+	"NSControl",
+	"NSFont",
+	"NSFontDescriptor",
+	"NSGraphics",
+	"NSResponder",
+	"NSRunningApplication",
+	"NSView",
+	"NSWindow",
+] }
+objc2-core-foundation = { version = "0.3", default-features = false, features = [
+	"std",
+	"CFDictionary",
+	"CFString",
+] }
+objc2-core-text = { version = "0.3", default-features = false, features = [
+	"std",
+	"objc2-core-graphics",
+	"CTFont",
+	"CTFontDescriptor",
+] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+	"std",
+	"NSGeometry",
+	"NSNotification",
+	"NSObject",
+	"NSString",
+] }
+
+[dev-dependencies]
+objc2-core-text = { version = "0.3", default-features = false, features = ["CTFontTraits"] }
