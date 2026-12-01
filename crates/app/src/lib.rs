@@ -8,6 +8,7 @@ mod session;
 mod view;
 
 use std::cell::RefCell;
+use std::ffi::OsString;
 use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
@@ -437,12 +438,15 @@ fn grid_inside(content: (f64, f64), cell: (f64, f64)) -> (u16, u16) {
 }
 
 /// Splits off `--instance NAME` and keeps every other argument, in order, for nvim (R1.3).
-fn parse_args(mut args: impl Iterator<Item = String>) -> Result<(String, Vec<String>), String> {
+fn parse_args(mut args: impl Iterator<Item = OsString>) -> Result<(String, Vec<OsString>), String> {
     let mut instance = "main".to_owned();
     let mut nvim_args = Vec::new();
     while let Some(arg) = args.next() {
         if arg == "--instance" {
-            instance = args.next().ok_or("--instance needs a name")?;
+            let name = args.next().ok_or("--instance needs a name")?;
+            instance = name
+                .into_string()
+                .map_err(|_| "--instance needs a UTF-8 name")?;
         } else {
             nvim_args.push(arg);
         }
@@ -457,7 +461,7 @@ fn fail(message: &str) -> ! {
 
 /// Runs the GUI with the arguments that follow the program name. Returns only if NSApplication
 /// stops its run loop, since the GUI ends by terminating the process when nvim exits (R1.4).
-pub fn run(args: impl Iterator<Item = String>) {
+pub fn run(args: impl Iterator<Item = OsString>) {
     start(args, true);
 }
 
@@ -465,11 +469,11 @@ pub fn run(args: impl Iterator<Item = String>) {
 /// keys that the person at the keyboard types, so the AppKit test runs the GUI this way (D17).
 /// Skipping `activate` is not enough: macOS also activated a GUI started from the terminal in
 /// front when it showed its first window.
-pub fn run_inactive(args: impl Iterator<Item = String>) {
+pub fn run_inactive(args: impl Iterator<Item = OsString>) {
     start(args, false);
 }
 
-fn start(args: impl Iterator<Item = String>, activate: bool) {
+fn start(args: impl Iterator<Item = OsString>, activate: bool) {
     let (instance, nvim_args) = parse_args(args).unwrap_or_else(|err| fail(&err));
     // A working directory that no longer exists counts as / (spec.md 「起動の順序」 step 1).
     let from = env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
@@ -518,10 +522,16 @@ fn start(args: impl Iterator<Item = String>, activate: bool) {
 
 #[cfg(test)]
 mod tests {
+    use std::os::unix::ffi::OsStringExt;
+
     use super::*;
 
-    fn parse(args: &[&str]) -> Result<(String, Vec<String>), String> {
-        parse_args(args.iter().map(|arg| arg.to_string()))
+    fn os(bytes: &[u8]) -> OsString {
+        OsString::from_vec(bytes.to_vec())
+    }
+
+    fn parse(args: &[&[u8]]) -> Result<(String, Vec<OsString>), String> {
+        parse_args(args.iter().map(|arg| os(arg)))
     }
 
     #[test]
@@ -535,12 +545,16 @@ mod tests {
 
     #[test]
     fn instance_is_the_only_argument_kept_from_nvim() {
-        let nvim = |args: &[&str]| args.iter().map(|arg| arg.to_string()).collect::<Vec<_>>();
-        assert_eq!(parse(&["a.txt"]), Ok(("main".to_owned(), nvim(&["a.txt"]))));
+        let nvim = |args: &[&[u8]]| args.iter().map(|arg| os(arg)).collect::<Vec<_>>();
         assert_eq!(
-            parse(&["-c", "set ts=4", "--instance", "notes", "b"]),
-            Ok(("notes".to_owned(), nvim(&["-c", "set ts=4", "b"])))
+            parse(&[b"a.txt"]),
+            Ok(("main".to_owned(), nvim(&[b"a.txt"])))
         );
-        assert!(parse(&["--instance"]).is_err());
+        assert_eq!(
+            parse(&[b"-c", b"set ts=4", b"--instance", b"notes", b"\xff.txt"]),
+            Ok(("notes".to_owned(), nvim(&[b"-c", b"set ts=4", b"\xff.txt"])))
+        );
+        assert!(parse(&[b"--instance"]).is_err());
+        assert!(parse(&[b"--instance", b"\xff"]).is_err());
     }
 }
