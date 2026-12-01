@@ -174,7 +174,7 @@ enum CursorShape {
 
 - `cells` は行優先で並べる。
 - 全角文字の右半分のセルは、`text` が空文字列になる。nvim の `grid_line` も `screenstring()` も、右半分を空文字列で表す。
-- `CellText` は 1 つの書記素を持つ。多くは 1 文字なので、ヒープを使わずに持てる形を選ぶ。
+- `CellText` は 1 つの書記素を持つ。31 バイトまでを、ヒープを使わずに持つ。nvim は、1 つのセルの文字列を 31 バイトまでしか送らない。nvim 0.12.6 で、33 から 81 バイトの書記素を 4 つ送り、1 回確かめた。届いた文字列は 30 か 31 バイトだった。それより長い文字列が届いたら、31 バイト以内の最後の文字の境界で切る。
 - `hl` は `hl_attr_define` の id で、`hl` の表を直接引く。
 - `mode_info` は `mode_info_set` の表で、`mode_idx` は最後の `mode_change` の `mode_idx` である。`mode_idx` で `mode_info` を引いた要素が、今のカーソルの形になる。
 - `mode_info_set` の各要素から読むのは、`cursor_shape`、`cell_percentage`、`attr_id` だけである。`cursor_shape` が `horizontal` なら `Horizontal(cell_percentage)`、`vertical` なら `Vertical(cell_percentage)`、それ以外とキーがない場合は `Block` にする。`attr_id` がなければ 0 にする。
