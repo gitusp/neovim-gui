@@ -133,6 +133,7 @@ impl Session {
                 }
             }
             Message::Response { id, .. } if Some(id) == self.resize => self.resize = None,
+            Message::Request { id, .. } => self.nvim.refuse(id),
             msg => {
                 let flushed = self.ui.handle(&msg);
                 if matches!(&msg, Message::Notification { method, .. } if method == "redraw") {
@@ -387,7 +388,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "fails until Session answers requests from nvim (issue #16)"]
     fn nvim_takes_input_after_a_plugin_sends_the_gui_a_request() {
         let mut h = Harness::start((40, 8));
         h.next_flush("the first flush", Instant::now() + WAIT);
