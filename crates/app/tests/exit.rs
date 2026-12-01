@@ -7,7 +7,6 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 #[test]
-#[ignore = "fails until the GUI ends when nvim's process ends (D28)"]
 fn the_gui_ends_with_nvim_while_a_background_job_holds_its_stdout() {
     let dir = std::env::temp_dir().join(format!("neovim-gui-exit-{}", process::id()));
     fs::create_dir_all(&dir).unwrap();

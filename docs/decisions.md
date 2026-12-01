@@ -735,14 +735,16 @@ GUI は `$SHELL -lc 'exec nvim --embed …'` で nvim を起動する。login sh
 - macOS 27.0.1、zsh 5.9、nvim 0.12.6 で、debug ビルドの `nvim::spawn` を一時的なテストから呼んだ。テストはコミットしていない。
 - `ZDOTDIR` で `.zprofile` を差し替えた。nvim は `--clean -n -i NONE` で起動した。
 - 起動のたびに、`rpcnotify` の往復で nvim が要求を受けることを確かめてから、`qa!` を送った。
-- load average は 3.0 から 4.6 だった。
+- load average は、修正前が 3.0 から 4.6、修正後が 2.5 から 2.7 だった。
 
 | reader | `.zprofile` | 回数 | 中央値 | 範囲 |
 |---|---|---|---|---|
 | stdout の終わりを待つ (修正前) | なし | 12 | 0.75 ms | 0.63–0.80 ms |
 | stdout の終わりを待つ (修正前) | `sleep 15 &!` | 3 | 14997 ms | 14993–14997 ms |
+| kqueue でプロセスの終了も待つ (修正後) | なし | 12 | 0.60 ms | 0.57–0.72 ms |
+| kqueue でプロセスの終了も待つ (修正後) | `sleep 15 &!` | 12 | 0.64 ms | 0.60–0.74 ms |
 
-`sleep 15 &!` の 3 回は、どれも `sleep` が終わる時刻に `Exited` が届いた。時間を決めていたのは `sleep` の長さである。
+修正前の `sleep 15 &!` の 3 回は、どれも `sleep` が終わる時刻に `Exited` が届いた。時間を決めていたのは `sleep` の長さである。修正後の 12 回では、`sleep` が stdout を持ったまま、`Exited` が届いた。測り終えた 1.5 秒後に、12 個の `sleep` がすべて動いていることを `ps` で確かめた。
 
 reader は、stdout とプロセスの終了を kqueue で同時に待つ。別のスレッドで `wait` して終了を知らせる案は採らなかった。reader が `read` で止まっている間に知らせると、pipe に残ったバイト列と知らせの順序が決まらないからである。背景のジョブが持つ stdout を、GUI から閉じる手段はない。
 
