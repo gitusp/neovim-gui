@@ -9,7 +9,6 @@ macOS 専用の、ほぼ何もしない Neovim GUI。タブ、分割、terminal�
 - [仕様](docs/spec.md): 構成、データの形、キーと IME の規則、core の公開 API。
 - [判断と根拠](docs/decisions.md): 測定の結果と出典。
 - [テスト](docs/testing.md): ゴールデンテストの形式と手動確認の一覧。
-- [WezTerm からの移行](docs/migration.md): GUI に移るときに変えた dot-files と Karabiner の設定。
 
 ## テスト
 

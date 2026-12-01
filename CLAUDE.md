@@ -7,7 +7,6 @@ macOS 専用の、ほぼ何もしない Neovim GUI。設計の正は `docs/` に
 - [docs/spec.md](docs/spec.md): 構成、規則、`crates/core` の公開 API。
 - [docs/decisions.md](docs/decisions.md): 判断の根拠となった測定。
 - [docs/testing.md](docs/testing.md): ゴールデンテストの形式。
-- [docs/migration.md](docs/migration.md): dot-files と Karabiner の移行作業。
 
 ## コマンド
 

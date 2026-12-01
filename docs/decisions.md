@@ -67,7 +67,7 @@ GUI がモードを知るのは、nvim がキーを処理した後である。12
 
 `:sleep` や同期の LSP 要求のように、nvim が入れ子で待っている間は、待ち合わせが働かない。保証にならないので、待ち合わせは作らない。
 
-経路を間違えても、macSKK が ascii モードなら届く文字は同じである。害が出るのは macSKK がかなモードのときで、モードを変えるキーの後、`mode_change` が届くまでの約 2 ms に打ったキーに限られる。`<Esc>` の直後のキーはかなの変換に入り、`i` の直後のキーは生で届く。移行前の WezTerm では、`<Esc>` の後に macism が切り替えを終えるまでの 20 ms 以上がこの時間にあたった。`macism` の起動だけで約 20 ms かかった (10 回)。
+経路を間違えても、macSKK が ascii モードなら届く文字は同じである。害が出るのは macSKK がかなモードのときで、モードを変えるキーの後、`mode_change` が届くまでの約 2 ms に打ったキーに限られる。`<Esc>` の直後のキーはかなの変換に入り、`i` の直後のキーは生で届く。`ModeChanged` から macism を呼ぶ WezTerm では、`<Esc>` の後に macism が切り替えを終えるまでの 20 ms 以上がこの時間にあたる。`macism` の起動だけで約 20 ms かかった (10 回)。
 
 ## D7 `:` は生のキー、検索は IME を通し、入力ソースは切り替えない
 
@@ -122,7 +122,7 @@ Dock から起動したアプリには、shell で設定した `PATH` が渡ら�
 
 `zsh -lc` は login shell だが、対話 shell ではない。だから `.zprofile` は読むが、`.zshrc` は読まない。nvim と、nvim が起動する LSP に要る `PATH` は `.zprofile` に置く。
 
-2026-11-30 に確かめると、`.zshrc` にあった 2 つの設定が `-lc` に渡っていなかった。1 つは llvm の `PATH` で、もう 1 つは `mise activate zsh` である。そのため node、npm、clangd が見つからなかった。`mise activate zsh` は、プロンプトの hook で `PATH` を書き換えるので、プロンプトの出ない `-lc` では働かない。2 つとも `.zprofile` に移した。mise は、hook を使わない shims のディレクトリを `PATH` に足す形にした。作業は [migration.md の先に済ませた変更](migration.md#先に済ませた変更) にある。
+2026-11-30 に確かめると、`.zshrc` にあった 2 つの設定が `-lc` に渡っていなかった。1 つは llvm の `PATH` で、もう 1 つは `mise activate zsh` である。そのため node、npm、clangd が見つからなかった。`mise activate zsh` は、プロンプトの hook で `PATH` を書き換えるので、プロンプトの出ない `-lc` では働かない。2 つとも `.zprofile` に移した。mise は、hook を使わない shims のディレクトリを `PATH` に足す形にした。
 
 shell の起動にかかる時間を測った。条件は、`HOME`、`USER`、`SHELL`、`TERM` だけの環境で `true` を実行する、各 15 回、先に 2 回捨てる、である。macOS 27.0.1、zsh 5.9 で、nvim は起動していない。
 

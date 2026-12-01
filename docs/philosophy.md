@@ -12,7 +12,7 @@ macOS 専用の、ほぼ何もしない Neovim GUI を作る。
 
 terminal の中の nvim と比べて、GUI にしかできないことは 1 つだけある。nvim のモードを知った上で、キーを IME に通すか決めることだ。
 
-terminal は nvim のモードを知らない。だから WezTerm では、normal モードでも IME がかなモードのままだと `j` が変換に吸われる。移行前は `ModeChanged` から macism を起動して ascii に戻していたが、切り替えが終わるまで約 20 ms 以上かかった。
+terminal は nvim のモードを知らない。だから WezTerm では、normal モードでも IME がかなモードのままだと `j` が変換に吸われる。`ModeChanged` から macism を起動して ascii に戻すこともできるが、切り替えが終わるまで約 20 ms 以上かかる。
 
 この GUI は nvim から `mode_change` を受け取る。insert、検索や `input()` の cmdline、terminal の間だけキーを IME に通す。それ以外のモードと `:` のコマンドラインでは、IME の状態に関係なく、生のキーを nvim に送る。GUI は入力ソースを切り替えないので、かなモードは normal を挟んでも残る。
 
