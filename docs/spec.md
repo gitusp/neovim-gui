@@ -14,7 +14,7 @@ GUI は 2 つの crate からなる。
 | スレッド | 仕事 | 書き換える状態 |
 |---|---|---|
 | main | AppKit のイベント、`Ui` と `Input` の更新、描画 | `Ui`, `Input`, 描画の資源 |
-| reader | nvim の stdout を読み、バイト列を main に渡す | なし |
+| reader | nvim の stdout を読み、バイト列を main に渡す。nvim のプロセスが終わったら、main に知らせる | なし |
 | writer | main が `rpc::encode` で作ったバイト列を nvim の stdin に書く | なし |
 | GPU | 起動時に Metal の device、command queue、pipeline を作り、main に渡して終わる | なし |
 
@@ -34,7 +34,9 @@ main は `flush` のたびには描かない。nvim は、`jobwait()` で待つ�
 
 `Input` はメッセージの後の `Ui::mode` だけを見るので、1 つの通知に `mode_change` が 2 つ以上あると、途中のモードは `Input` に届かない。golden の記録には、そのような通知はなかった ([D13](decisions.md#d13-flush-は-redraw-の通知の最後に来る))。
 
-reader が nvim の stdout の終わりを読んだら、main は GUI を終了する (R1.4)。GUI の終了コードは、nvim の終了コードに関係なく 0 である。
+GUI は、nvim のプロセスが終わったら終了する (R1.4)。nvim のプロセスとは、GUI が起動した shell のプロセスである。shell は nvim を `exec` するので、同じプロセスが nvim になる。GUI は stdout の終わりを待たない。login shell の設定が起こした背景のジョブは nvim の stdout を受け継ぐので、nvim が終わっても stdout が閉じないことがある ([D28](decisions.md#d28-gui-は-nvim-のプロセスが終わったら終わる))。
+
+reader は kqueue で、stdout に読めるバイト列があることと、nvim のプロセスが終わったことを待つ。プロセスが終わったら、reader はその時点で pipe にあるバイト列を読んで main に渡し、それから終了を main に知らせる。stdout の終わりを先に読んだときは、プロセスが終わるのを待ってから知らせる。どちらの場合も、終了の知らせは 1 回だけ届き、その後に届くものはない。main は終了の知らせを受けたら、GUI を終了する。GUI の終了コードは、nvim の終了コードに関係なく 0 である。
 
 ### 起動の順序 (R1.1, R1.2, R1.8, R4.7)
 
