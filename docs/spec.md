@@ -722,6 +722,7 @@ pub mod font {
 
 - `Decoder` は、`push` されたバイトでメッセージが完成するたびに、それを返す。`next` が `None` を返しても、次の `push` の後はまたメッセージを返す。
 - `Value::Str` は、UTF-8 として読めないバイトを U+FFFD に置き換える。
+- `Value::Int` は、i64 に収まる整数だけを持つ。i64 に収まらない uint64 は、`Nil` として読む。nvim の API の Integer は符号つきの 64 ビットなので、nvim はこの値を送らない。
 - `rpc::encode_error` は、msgid が `id` の要求へのエラーの返事 `[1, id, message, nil]` を作る。
 - `Ui::handle` は、redraw と `neovim_gui_cmdtype` の通知だけを扱い、ほかのメッセージは無視する。
 - `Ui::handle` は、`flush` を含む redraw の通知を適用したときに true を返し、それ以外では false を返す。nvim は `flush` を通知の最後に置くので、true が返ったときの状態は `flush` の時点の状態である ([D13](decisions.md#d13-flush-は-redraw-の通知の最後に来る))。
