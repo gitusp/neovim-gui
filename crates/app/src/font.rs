@@ -15,7 +15,7 @@ use objc2_core_text::{
     CTFont, CTFontDescriptor, CTFontOrientation, CTFontSymbolicTraits, kCTFontNameAttribute,
 };
 
-use crate::frame::Metrics;
+use crate::frame::{Corner, Metrics};
 
 /// nvim 0.12.6's default `guifont`. It sizes the first grid, before nvim reports its own value.
 pub const STARTUP_GUIFONT: &str = "SF Mono,Menlo,Monaco,Courier New,monospace";
@@ -98,9 +98,11 @@ impl Font {
         &self.faces[usize::from(bold) | usize::from(italic) << 1]
     }
 
-    /// The cell and line positions at `scale` pixels per point (spec.md 「セルの位置」, 「書体と装飾」).
+    /// The cell and line positions at `scale` pixels per point (spec.md 「セルの位置」, 「書体と装飾」,
+    /// 「罫線」).
     pub fn metrics(&self, scale: f64) -> Metrics {
-        let ct = &self.face(false, false).ct;
+        let regular = self.face(false, false);
+        let ct = &regular.ct;
         // SAFETY: `ct` is a valid font.
         let (ascent, position, thickness, x_height) = unsafe {
             (
@@ -110,6 +112,20 @@ impl Font {
                 ct.x_height(),
             )
         };
+        let (bar_font, bar) = regular.glyphs("│");
+        let bar_width = bar.first().map_or(0.0, |glyph| {
+            // SAFETY: `glyph` is the one glyph that count names, and a null pointer skips the
+            // per-glyph rects.
+            let rect = unsafe {
+                bar_font.bounding_rects_for_glyphs(
+                    CTFontOrientation::Horizontal,
+                    NonNull::from(glyph),
+                    ptr::null_mut(),
+                    1,
+                )
+            };
+            rect.size.width
+        });
         let baseline = ((self.linespace / 2.0 + ascent) * scale).round();
         let thickness = (thickness * scale).round().max(1.0);
         let top_of = |center: f64| (baseline + center - thickness / 2.0).round() as i32;
@@ -120,6 +136,7 @@ impl Font {
             underline: top_of(-position * scale),
             strikethrough: top_of(-x_height / 2.0 * scale),
             thickness: thickness as i32,
+            box_line: (bar_width * scale).round().max(1.0) as i32,
         }
     }
 
@@ -252,6 +269,39 @@ pub fn undercurl(metrics: &Metrics) -> Option<Bitmap> {
         pixels,
         offset: (0, (center - height / 2.0).round() as i32),
         advance: width,
+        color: false,
+    })
+}
+
+/// The curve of the arc whose arms point toward `corner`, in a square `Metrics::arc_size` pixels
+/// on a side. The curve is a quarter circle around the square's corner toward the arms, of radius
+/// `arc_size - box_line / 2` and `box_line` thick (spec.md 「罫線」). None when CoreGraphics cannot
+/// make the bitmap.
+pub fn arc(corner: Corner, metrics: &Metrics) -> Option<Bitmap> {
+    let size = metrics.arc_size();
+    let (side, thickness) = (size as f64, f64::from(metrics.box_line));
+    let radius = side - thickness / 2.0;
+    // CoreGraphics puts y = 0 at the bottom row.
+    let center = CGPoint::new(
+        if corner.right { side } else { 0.0 },
+        if corner.down { 0.0 } else { side },
+    );
+    let pixels = draw(size, size, |context| {
+        let context = Some(context);
+        CGContext::set_rgb_stroke_color(context, 1.0, 1.0, 1.0, 1.0);
+        CGContext::set_line_width(context, thickness);
+        let circle = CGRect::new(
+            CGPoint::new(center.x - radius, center.y - radius),
+            CGSize::new(2.0 * radius, 2.0 * radius),
+        );
+        CGContext::stroke_ellipse_in_rect(context, circle);
+    })?;
+    Some(Bitmap {
+        width: size,
+        height: size,
+        pixels,
+        offset: (0, 0),
+        advance: side,
         color: false,
     })
 }
@@ -512,6 +562,52 @@ mod tests {
         let wave = undercurl(&m2).unwrap();
         assert_eq!(wave.width, m2.cell.0.round() as usize);
         assert!(wave.pixels.chunks(4).any(|px| px[3] > 0));
+    }
+
+    #[test]
+    fn the_thin_box_line_is_the_bar_width_rounded_to_pixels() {
+        // Menlo's │ is 0.9375 points wide at 12 points, and 0.3125 at 4 points (D38).
+        let font = Font::load("Menlo:h12", 0);
+        let lines = [1.0, 2.0, 4.0].map(|scale| font.metrics(scale).box_line);
+        assert_eq!(lines, [1, 2, 4]);
+        let small = Font::load("Menlo:h4", 0).metrics(1.0);
+        assert_eq!(small.box_line, 1, "never thinner than 1 pixel");
+    }
+
+    #[test]
+    fn an_arc_leaves_its_square_in_the_thin_bands_toward_its_arms() {
+        let metrics = Font::load("Menlo:h12", 0).metrics(2.0);
+        // Menlo's cell is 14.45 pixels wide at scale 2, so the square is 7 pixels on a side.
+        let (size, t) = (7, 2);
+        assert_eq!((metrics.arc_size(), metrics.box_line), (size, t as i32));
+        let band = |from_start: bool| if from_start { 0..t } else { size - t..size };
+        for (right, down) in [(true, true), (false, true), (false, false), (true, false)] {
+            let curve = arc(Corner { right, down }, &metrics).unwrap();
+            assert_eq!((curve.width, curve.height), (size, size));
+            let alpha =
+                |x: usize, y: usize| f64::from(curve.pixels[(y * size + x) * 4 + 3]) / 255.0;
+            // The column that meets the horizontal arm, and the row that meets the vertical one.
+            let (column, row) = (
+                if right { size - 1 } else { 0 },
+                if down { size - 1 } else { 0 },
+            );
+            for i in 0..size {
+                for (covered, inside) in [
+                    (alpha(column, i), band(down).contains(&i)),
+                    (alpha(i, row), band(right).contains(&i)),
+                ] {
+                    assert!(
+                        if inside { covered > 0.9 } else { covered < 0.1 },
+                        "right {right}, down {down}, pixel {i}: {covered:.3}"
+                    );
+                }
+            }
+            assert_eq!(
+                alpha(size - 1 - column, size - 1 - row),
+                0.0,
+                "the far corner"
+            );
+        }
     }
 
     #[test]

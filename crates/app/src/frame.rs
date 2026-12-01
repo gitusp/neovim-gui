@@ -34,7 +34,7 @@ pub struct Glyph {
     /// x, y, width, and height in atlas pixels.
     pub atlas: [f32; 4],
     /// From the pen on the baseline to the image's top left, in pixels. The undercurl's offset is
-    /// from the cell's top left instead.
+    /// from the cell's top left instead, and an arc's curve has none, since its square places it.
     pub offset: (i32, i32),
     /// The advance in pixels.
     pub advance: f64,
@@ -63,6 +63,16 @@ pub struct Metrics {
     pub strikethrough: i32,
     /// The thickness of both lines, at least 1.
     pub thickness: i32,
+    /// The thin box drawing line's thickness, at least 1 (spec.md 「罫線」).
+    pub box_line: i32,
+}
+
+impl Metrics {
+    /// The side of the square that holds an arc's curve: half the smaller of the cell's width and
+    /// height before rounding, rounded down (spec.md 「罫線」).
+    pub fn arc_size(&self) -> usize {
+        (self.cell.0.min(self.cell.1) / 2.0).floor() as usize
+    }
 }
 
 /// Builds the frame in drawing order: backgrounds, glyphs, lines, then the cursor.
@@ -221,8 +231,9 @@ fn wide(ui: &Ui, (row, col): (u16, u16)) -> bool {
 }
 
 /// One cell's text in `color` over `span`, the rect of the one or two cells it takes. A space
-/// draws nothing (spec.md 「描画」), and a block element draws as rects that fill `span` (spec.md
-/// 「ブロック要素」).
+/// draws nothing (spec.md 「描画」), a block element draws as rects that fill `span` (spec.md
+/// 「ブロック要素」), and a box drawing character as lines through the middle of `span` (spec.md
+/// 「罫線」).
 pub fn text(
     metrics: &Metrics,
     glyphs: &mut impl Glyphs,
@@ -248,19 +259,25 @@ pub fn text(
                 ..solid
             });
         }
+    } else if let Some(shape) = box_drawing(text) {
+        box_lines(text, shape, metrics, glyphs, span, color, out);
     } else if let Some(glyph) = glyphs.glyph(text, bold, italic) {
         out.push(place(&glyph, metrics, span, color));
+    }
+}
+
+fn only_char(text: &str) -> Option<char> {
+    let mut chars = text.chars();
+    match (chars.next(), chars.next()) {
+        (Some(c), None) => Some(c),
+        _ => None,
     }
 }
 
 /// The rects of a cell whose text is one block element, as `[left, top, right, bottom]` in
 /// eighths of the cell, and their opacity in quarters (spec.md 「ブロック要素」).
 fn block_element(text: &str) -> Option<(&'static [[u8; 4]], u8)> {
-    let mut chars = text.chars();
-    let (Some(c), None) = (chars.next(), chars.next()) else {
-        return None;
-    };
-    let element: (&[[u8; 4]], u8) = match c {
+    let element: (&[[u8; 4]], u8) = match only_char(text)? {
         '▀' => (&[[0, 0, 8, 4]], 4),
         '▁' => (&[[0, 7, 8, 8]], 4),
         '▂' => (&[[0, 6, 8, 8]], 4),
@@ -296,6 +313,296 @@ fn block_element(text: &str) -> Option<(&'static [[u8; 4]], u8)> {
         _ => return None,
     };
     Some(element)
+}
+
+/// What one box drawing character is made of (spec.md 「罫線」).
+#[derive(Clone, Copy)]
+pub enum BoxDrawing {
+    /// The thickness of the up, right, down, and left arms, in thin lines.
+    Arms([u8; 4]),
+    /// A straight line, with arms as in `Arms`, cut into `n` short lines.
+    Dashes(u8, [u8; 4]),
+    /// Rects as `[left, top, right, bottom]` in the numbered positions of spec.md's double line
+    /// table.
+    Double(&'static [[usize; 4]]),
+    /// A quarter circle that joins two thin arms.
+    Arc(Corner),
+}
+
+/// Where an arc's two arms point: right or left, and down or up.
+#[derive(Clone, Copy)]
+pub struct Corner {
+    pub right: bool,
+    pub down: bool,
+}
+
+/// The shape of a cell whose text is one box drawing character, which leaves out the diagonals
+/// (spec.md 「罫線」). The arms follow the Unicode names.
+pub fn box_drawing(text: &str) -> Option<BoxDrawing> {
+    use BoxDrawing::{Arc, Arms, Dashes, Double};
+    let shape = match only_char(text)? {
+        '─' => Arms([0, 1, 0, 1]),
+        '━' => Arms([0, 2, 0, 2]),
+        '│' => Arms([1, 0, 1, 0]),
+        '┃' => Arms([2, 0, 2, 0]),
+        '┄' => Dashes(3, [0, 1, 0, 1]),
+        '┅' => Dashes(3, [0, 2, 0, 2]),
+        '┆' => Dashes(3, [1, 0, 1, 0]),
+        '┇' => Dashes(3, [2, 0, 2, 0]),
+        '┈' => Dashes(4, [0, 1, 0, 1]),
+        '┉' => Dashes(4, [0, 2, 0, 2]),
+        '┊' => Dashes(4, [1, 0, 1, 0]),
+        '┋' => Dashes(4, [2, 0, 2, 0]),
+        '┌' => Arms([0, 1, 1, 0]),
+        '┍' => Arms([0, 2, 1, 0]),
+        '┎' => Arms([0, 1, 2, 0]),
+        '┏' => Arms([0, 2, 2, 0]),
+        '┐' => Arms([0, 0, 1, 1]),
+        '┑' => Arms([0, 0, 1, 2]),
+        '┒' => Arms([0, 0, 2, 1]),
+        '┓' => Arms([0, 0, 2, 2]),
+        '└' => Arms([1, 1, 0, 0]),
+        '┕' => Arms([1, 2, 0, 0]),
+        '┖' => Arms([2, 1, 0, 0]),
+        '┗' => Arms([2, 2, 0, 0]),
+        '┘' => Arms([1, 0, 0, 1]),
+        '┙' => Arms([1, 0, 0, 2]),
+        '┚' => Arms([2, 0, 0, 1]),
+        '┛' => Arms([2, 0, 0, 2]),
+        '├' => Arms([1, 1, 1, 0]),
+        '┝' => Arms([1, 2, 1, 0]),
+        '┞' => Arms([2, 1, 1, 0]),
+        '┟' => Arms([1, 1, 2, 0]),
+        '┠' => Arms([2, 1, 2, 0]),
+        '┡' => Arms([2, 2, 1, 0]),
+        '┢' => Arms([1, 2, 2, 0]),
+        '┣' => Arms([2, 2, 2, 0]),
+        '┤' => Arms([1, 0, 1, 1]),
+        '┥' => Arms([1, 0, 1, 2]),
+        '┦' => Arms([2, 0, 1, 1]),
+        '┧' => Arms([1, 0, 2, 1]),
+        '┨' => Arms([2, 0, 2, 1]),
+        '┩' => Arms([2, 0, 1, 2]),
+        '┪' => Arms([1, 0, 2, 2]),
+        '┫' => Arms([2, 0, 2, 2]),
+        '┬' => Arms([0, 1, 1, 1]),
+        '┭' => Arms([0, 1, 1, 2]),
+        '┮' => Arms([0, 2, 1, 1]),
+        '┯' => Arms([0, 2, 1, 2]),
+        '┰' => Arms([0, 1, 2, 1]),
+        '┱' => Arms([0, 1, 2, 2]),
+        '┲' => Arms([0, 2, 2, 1]),
+        '┳' => Arms([0, 2, 2, 2]),
+        '┴' => Arms([1, 1, 0, 1]),
+        '┵' => Arms([1, 1, 0, 2]),
+        '┶' => Arms([1, 2, 0, 1]),
+        '┷' => Arms([1, 2, 0, 2]),
+        '┸' => Arms([2, 1, 0, 1]),
+        '┹' => Arms([2, 1, 0, 2]),
+        '┺' => Arms([2, 2, 0, 1]),
+        '┻' => Arms([2, 2, 0, 2]),
+        '┼' => Arms([1, 1, 1, 1]),
+        '┽' => Arms([1, 1, 1, 2]),
+        '┾' => Arms([1, 2, 1, 1]),
+        '┿' => Arms([1, 2, 1, 2]),
+        '╀' => Arms([2, 1, 1, 1]),
+        '╁' => Arms([1, 1, 2, 1]),
+        '╂' => Arms([2, 1, 2, 1]),
+        '╃' => Arms([2, 1, 1, 2]),
+        '╄' => Arms([2, 2, 1, 1]),
+        '╅' => Arms([1, 1, 2, 2]),
+        '╆' => Arms([1, 2, 2, 1]),
+        '╇' => Arms([2, 2, 1, 2]),
+        '╈' => Arms([1, 2, 2, 2]),
+        '╉' => Arms([2, 1, 2, 2]),
+        '╊' => Arms([2, 2, 2, 1]),
+        '╋' => Arms([2, 2, 2, 2]),
+        '╌' => Dashes(2, [0, 1, 0, 1]),
+        '╍' => Dashes(2, [0, 2, 0, 2]),
+        '╎' => Dashes(2, [1, 0, 1, 0]),
+        '╏' => Dashes(2, [2, 0, 2, 0]),
+        '═' => Double(&[[0, 1, 5, 2], [0, 3, 5, 4]]),
+        '║' => Double(&[[1, 0, 2, 5], [3, 0, 4, 5]]),
+        '╒' => Double(&[[2, 1, 3, 5], [2, 1, 5, 2], [3, 3, 5, 4]]),
+        '╓' => Double(&[[1, 2, 5, 3], [1, 2, 2, 5], [3, 3, 4, 5]]),
+        '╔' => Double(&[[1, 1, 5, 2], [1, 1, 2, 5], [3, 3, 5, 4], [3, 3, 4, 5]]),
+        '╕' => Double(&[[2, 1, 3, 5], [0, 1, 3, 2], [0, 3, 2, 4]]),
+        '╖' => Double(&[[0, 2, 4, 3], [3, 2, 4, 5], [1, 3, 2, 5]]),
+        '╗' => Double(&[[0, 1, 4, 2], [3, 1, 4, 5], [0, 3, 2, 4], [1, 3, 2, 5]]),
+        '╘' => Double(&[[2, 0, 3, 4], [2, 3, 5, 4], [3, 1, 5, 2]]),
+        '╙' => Double(&[[1, 2, 5, 3], [1, 0, 2, 3], [3, 0, 4, 2]]),
+        '╚' => Double(&[[1, 0, 2, 4], [1, 3, 5, 4], [3, 0, 4, 2], [3, 1, 5, 2]]),
+        '╛' => Double(&[[2, 0, 3, 4], [0, 3, 3, 4], [0, 1, 2, 2]]),
+        '╜' => Double(&[[0, 2, 4, 3], [3, 0, 4, 3], [1, 0, 2, 2]]),
+        '╝' => Double(&[[3, 0, 4, 4], [0, 3, 4, 4], [1, 0, 2, 2], [0, 1, 2, 2]]),
+        '╞' => Double(&[[2, 0, 3, 5], [3, 1, 5, 2], [3, 3, 5, 4]]),
+        '╟' => Double(&[[1, 0, 2, 5], [3, 0, 4, 5], [4, 2, 5, 3]]),
+        '╠' => Double(&[
+            [1, 0, 2, 5],
+            [3, 0, 4, 2],
+            [3, 1, 5, 2],
+            [3, 3, 4, 5],
+            [3, 3, 5, 4],
+        ]),
+        '╡' => Double(&[[2, 0, 3, 5], [0, 1, 2, 2], [0, 3, 2, 4]]),
+        '╢' => Double(&[[1, 0, 2, 5], [3, 0, 4, 5], [0, 2, 1, 3]]),
+        '╣' => Double(&[
+            [3, 0, 4, 5],
+            [1, 0, 2, 2],
+            [0, 1, 2, 2],
+            [1, 3, 2, 5],
+            [0, 3, 2, 4],
+        ]),
+        '╤' => Double(&[[0, 1, 5, 2], [0, 3, 5, 4], [2, 4, 3, 5]]),
+        '╥' => Double(&[[0, 2, 5, 3], [1, 3, 2, 5], [3, 3, 4, 5]]),
+        '╦' => Double(&[
+            [0, 1, 5, 2],
+            [0, 3, 2, 4],
+            [1, 3, 2, 5],
+            [3, 3, 5, 4],
+            [3, 3, 4, 5],
+        ]),
+        '╧' => Double(&[[0, 1, 5, 2], [0, 3, 5, 4], [2, 0, 3, 1]]),
+        '╨' => Double(&[[0, 2, 5, 3], [1, 0, 2, 2], [3, 0, 4, 2]]),
+        '╩' => Double(&[
+            [0, 3, 5, 4],
+            [0, 1, 2, 2],
+            [1, 0, 2, 2],
+            [3, 1, 5, 2],
+            [3, 0, 4, 2],
+        ]),
+        '╪' => Double(&[[0, 1, 5, 2], [0, 3, 5, 4], [2, 0, 3, 5]]),
+        '╫' => Double(&[[1, 0, 2, 5], [3, 0, 4, 5], [0, 2, 5, 3]]),
+        '╬' => Double(&[
+            [0, 1, 2, 2],
+            [1, 0, 2, 2],
+            [3, 1, 5, 2],
+            [3, 0, 4, 2],
+            [0, 3, 2, 4],
+            [1, 3, 2, 5],
+            [3, 3, 5, 4],
+            [3, 3, 4, 5],
+        ]),
+        '╭' => Arc(Corner {
+            right: true,
+            down: true,
+        }),
+        '╮' => Arc(Corner {
+            right: false,
+            down: true,
+        }),
+        '╯' => Arc(Corner {
+            right: false,
+            down: false,
+        }),
+        '╰' => Arc(Corner {
+            right: true,
+            down: false,
+        }),
+        '╴' => Arms([0, 0, 0, 1]),
+        '╵' => Arms([1, 0, 0, 0]),
+        '╶' => Arms([0, 1, 0, 0]),
+        '╷' => Arms([0, 0, 1, 0]),
+        '╸' => Arms([0, 0, 0, 2]),
+        '╹' => Arms([2, 0, 0, 0]),
+        '╺' => Arms([0, 2, 0, 0]),
+        '╻' => Arms([0, 0, 2, 0]),
+        '╼' => Arms([0, 2, 0, 1]),
+        '╽' => Arms([1, 0, 2, 0]),
+        '╾' => Arms([0, 1, 0, 2]),
+        '╿' => Arms([2, 0, 1, 0]),
+        _ => return None,
+    };
+    Some(shape)
+}
+
+/// A box drawing character's lines over `span`. An arc's curve is the image that `glyphs` has for
+/// `text` with neither bold nor italic (spec.md 「罫線」).
+fn box_lines(
+    text: &str,
+    shape: BoxDrawing,
+    metrics: &Metrics,
+    glyphs: &mut impl Glyphs,
+    span: [f32; 4],
+    color: u32,
+    out: &mut Vec<Instance>,
+) {
+    let [x, y, width, height] = span;
+    let t = metrics.box_line as f32;
+    let band = |start: f32, length: f32, s: f32| {
+        let from = start + ((length - s) / 2.0).round();
+        [from, from + s]
+    };
+    let mut fill = |[x0, x1]: [f32; 2], [y0, y1]: [f32; 2]| {
+        out.push(Instance::solid([x0, y0, x1 - x0, y1 - y0], color));
+    };
+    match shape {
+        BoxDrawing::Arms(arms) => {
+            let [up, right, down, left] = arms.map(|n| f32::from(n) * t);
+            let [middle_x0, middle_x1] = band(x, width, up.max(down));
+            let [middle_y0, middle_y1] = band(y, height, left.max(right));
+            if up > 0.0 {
+                fill(band(x, width, up), [y, middle_y1]);
+            }
+            if down > 0.0 {
+                fill(band(x, width, down), [middle_y0, y + height]);
+            }
+            if left > 0.0 {
+                fill([x, middle_x1], band(y, height, left));
+            }
+            if right > 0.0 {
+                fill([middle_x0, x + width], band(y, height, right));
+            }
+        }
+        BoxDrawing::Dashes(n, [up, right, _, _]) => {
+            let s = f32::from(up.max(right)) * t;
+            let end = |start: f32, length: f32, m: u8| {
+                start + (length * f32::from(m) / f32::from(4 * n)).round()
+            };
+            for k in 0..n {
+                let dash =
+                    |start, length| [end(start, length, 4 * k + 1), end(start, length, 4 * k + 3)];
+                if up > 0 {
+                    fill(band(x, width, s), dash(y, height));
+                } else {
+                    fill(dash(x, width), band(y, height, s));
+                }
+            }
+        }
+        BoxDrawing::Double(rects) => {
+            let stops = |start: f32, length: f32| {
+                let [outer0, outer1] = band(start, length, 3.0 * t);
+                let [inner0, inner1] = band(start, length, t);
+                [start, outer0, inner0, inner1, outer1, start + length]
+            };
+            let (xs, ys) = (stops(x, width), stops(y, height));
+            for &[left, top, right, bottom] in rects {
+                fill([xs[left], xs[right]], [ys[top], ys[bottom]]);
+            }
+        }
+        BoxDrawing::Arc(corner) => {
+            let size = metrics.arc_size() as f32;
+            let [x0, x1] = band(x, width, t);
+            let [y0, y1] = band(y, height, t);
+            let left = if corner.right { x0 } else { x1 - size };
+            let top = if corner.down { y0 } else { y1 - size };
+            let across = if corner.right {
+                [left + size, x + width]
+            } else {
+                [x, left]
+            };
+            let along = if corner.down {
+                [top + size, y + height]
+            } else {
+                [y, top]
+            };
+            fill(across, [y0, y1]);
+            fill([x0, x1], along);
+            if let Some(curve) = glyphs.glyph(text, false, false) {
+                out.push(Instance::image([left, top, size, size], &curve, color));
+            }
+        }
+    }
 }
 
 /// The glyph with its advance centered on `span` (spec.md 「セルの位置」).
@@ -344,6 +651,9 @@ pub fn rgba(color: u32) -> [f32; 4] {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+    use std::ops::Range;
+
     use neovim_gui_core::rpc::{Message, Value};
 
     use super::*;
@@ -355,6 +665,7 @@ mod tests {
         underline: 17,
         strikethrough: 11,
         thickness: 1,
+        box_line: 1,
     };
 
     /// Hands out a 6x14 image per text. The advance comes from the table, or 10 (one cell).
@@ -363,7 +674,7 @@ mod tests {
     }
 
     impl Glyphs for FakeGlyphs {
-        fn glyph(&mut self, text: &str, _bold: bool, _italic: bool) -> Option<Glyph> {
+        fn glyph(&mut self, text: &str, bold: bool, italic: bool) -> Option<Glyph> {
             if text == " " {
                 return None;
             }
@@ -372,8 +683,9 @@ mod tests {
                 .iter()
                 .find(|(t, _)| *t == text)
                 .map_or(10.0, |(_, advance)| *advance);
+            let row = if bold || italic { 300.0 } else { 200.0 };
             Some(Glyph {
-                atlas: [100.0, 200.0, 6.0, 14.0],
+                atlas: [100.0, row, 6.0, 14.0],
                 offset: (2, -12),
                 advance,
                 color: text == "😀",
@@ -927,6 +1239,345 @@ mod tests {
             [
                 (Kind::Mask, [2.0, 3.0, 6.0, 14.0]),
                 (Kind::Solid, [10.0, 0.0, 10.0, 20.0]),
+            ]
+        );
+    }
+
+    fn grid(attr: Value, rows: &[&str]) -> Ui {
+        let mut ui = ui(DEFAULTS, vec![(1, attr)], vec![]);
+        let cols = rows
+            .iter()
+            .map(|row| row.chars().count())
+            .max()
+            .unwrap_or(0);
+        let lines = rows
+            .iter()
+            .enumerate()
+            .map(|(r, row)| {
+                let cells = row.chars().map(|c| cell(&c.to_string(), 1)).collect();
+                vec![
+                    int(1),
+                    int(r as i64),
+                    int(0),
+                    Value::Array(cells),
+                    Value::Bool(false),
+                ]
+            })
+            .collect();
+        let size = vec![int(1), int(cols as i64), int(rows.len() as i64)];
+        ui.handle(&redraw(vec![
+            ("grid_resize", vec![size]),
+            ("grid_line", lines),
+            ("flush", vec![vec![]]),
+        ]));
+        ui
+    }
+
+    fn pixels(xs: Range<i32>, ys: Range<i32>) -> BTreeSet<(i32, i32)> {
+        xs.flat_map(|x| ys.clone().map(move |y| (x, y))).collect()
+    }
+
+    fn solid_pixels(frame: &[Instance], color: u32) -> BTreeSet<(i32, i32)> {
+        let mut covered = BTreeSet::new();
+        for i in of_kind(frame, Kind::Solid) {
+            assert_eq!(i.color, rgba(color), "{i:?}");
+            assert!(i.rect.iter().all(|v| v.fract() == 0.0), "{i:?}");
+            let [x, y, width, height] = i.rect.map(|v| v as i32);
+            covered.extend(pixels(x..x + width, y..y + height));
+        }
+        covered
+    }
+
+    #[test]
+    fn a_vertical_line_runs_through_every_row_whatever_bold_and_italic() {
+        let red_bold_italic = map(&[
+            ("foreground", int(0xff0000)),
+            ("bold", Value::Bool(true)),
+            ("italic", Value::Bool(true)),
+        ]);
+        let ui = grid(red_bold_italic, &["│", "│"]);
+        for (t, band) in [(1, 6..7), (2, 6..8)] {
+            let metrics = Metrics {
+                cell: (13.0, 33.0),
+                box_line: t,
+                ..METRICS
+            };
+            let frame = build(&ui, &metrics, &mut glyphs());
+            assert_eq!(
+                solid_pixels(&frame, 0xff0000),
+                pixels(band, 0..66),
+                "t = {t}"
+            );
+        }
+    }
+
+    const ARMS: &str = "
+        ─ .l.l  ━ .h.h  │ l.l.  ┃ h.h.  ┌ .ll.  ┍ .hl.  ┎ .lh.  ┏ .hh.
+        ┐ ..ll  ┑ ..lh  ┒ ..hl  ┓ ..hh  └ ll..  ┕ lh..  ┖ hl..  ┗ hh..
+        ┘ l..l  ┙ l..h  ┚ h..l  ┛ h..h  ├ lll.  ┝ lhl.  ┞ hll.  ┟ llh.
+        ┠ hlh.  ┡ hhl.  ┢ lhh.  ┣ hhh.  ┤ l.ll  ┥ l.lh  ┦ h.ll  ┧ l.hl
+        ┨ h.hl  ┩ h.lh  ┪ l.hh  ┫ h.hh  ┬ .lll  ┭ .llh  ┮ .hll  ┯ .hlh
+        ┰ .lhl  ┱ .lhh  ┲ .hhl  ┳ .hhh  ┴ ll.l  ┵ ll.h  ┶ lh.l  ┷ lh.h
+        ┸ hl.l  ┹ hl.h  ┺ hh.l  ┻ hh.h  ┼ llll  ┽ lllh  ┾ lhll  ┿ lhlh
+        ╀ hlll  ╁ llhl  ╂ hlhl  ╃ hllh  ╄ hhll  ╅ llhh  ╆ lhhl  ╇ hhlh
+        ╈ lhhh  ╉ hlhh  ╊ hhhl  ╋ hhhh  ═ .d.d  ║ d.d.  ╒ .dl.  ╓ .ld.
+        ╔ .dd.  ╕ ..ld  ╖ ..dl  ╗ ..dd  ╘ ld..  ╙ dl..  ╚ dd..  ╛ l..d
+        ╜ d..l  ╝ d..d  ╞ ldl.  ╟ dld.  ╠ ddd.  ╡ l.ld  ╢ d.dl  ╣ d.dd
+        ╤ .dld  ╥ .ldl  ╦ .ddd  ╧ ld.d  ╨ dl.l  ╩ dd.d  ╪ ldld  ╫ dldl
+        ╬ dddd  ╭ .ll.  ╮ ..ll  ╯ l..l  ╰ ll..  ╴ ...l  ╵ l...  ╶ .l..
+        ╷ ..l.  ╸ ...h  ╹ h...  ╺ .h..  ╻ ..h.  ╼ .h.l  ╽ l.h.  ╾ .l.h
+        ╿ h.l.
+    ";
+
+    #[test]
+    fn each_line_reaches_the_cell_edges_in_exactly_the_band_of_its_arm() {
+        let padding = 12;
+        for cell in [(11.6_f64, 21.4_f64), (13.0, 26.0)] {
+            let (width, height) = (cell.0.round() as i32, cell.1.round() as i32);
+            let (x0, y0) = (padding, padding);
+            let (x1, y1) = (x0 + width, y0 + height);
+            for t in [1, 2] {
+                let metrics = Metrics {
+                    cell,
+                    padding: f64::from(padding),
+                    box_line: t,
+                    ..METRICS
+                };
+                let band = |start: i32, length: i32, s: i32| {
+                    let from = start + (f64::from(length - s) / 2.0).round() as i32;
+                    from..from + s
+                };
+                let arm = |kind: char, start: i32, length: i32| -> BTreeSet<i32> {
+                    match kind {
+                        '.' => BTreeSet::new(),
+                        'l' => band(start, length, t).collect(),
+                        'h' => band(start, length, 2 * t).collect(),
+                        'd' => {
+                            let outer = band(start, length, 3 * t);
+                            let inner = band(start, length, t);
+                            outer.filter(|p| !inner.contains(p)).collect()
+                        }
+                        _ => unreachable!("{kind}"),
+                    }
+                };
+                for entry in ARMS.split_whitespace().collect::<Vec<_>>().chunks(2) {
+                    let &[c, kinds] = entry else { unreachable!() };
+                    let ui = grid(map(&[]), &[c]);
+                    let covered = solid_pixels(&build(&ui, &metrics, &mut glyphs()), DEFAULTS.0);
+                    let row = |y: i32| covered.iter().filter(|p| p.1 == y).map(|p| p.0).collect();
+                    let col = |x: i32| covered.iter().filter(|p| p.0 == x).map(|p| p.1).collect();
+                    let edges: Vec<BTreeSet<i32>> =
+                        vec![row(y0), col(x1 - 1), row(y1 - 1), col(x0)];
+                    let along = [(x0, width), (y0, height), (x0, width), (y0, height)];
+                    let want: Vec<_> = kinds
+                        .chars()
+                        .zip(along)
+                        .map(|(kind, (start, length))| arm(kind, start, length))
+                        .collect();
+                    assert_eq!(edges, want, "{c} in {cell:?} with t = {t}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn lines_in_neighboring_cells_meet_with_no_gap() {
+        let ui = grid(map(&[]), &["─┼", " │"]);
+        for (t, across, down) in [(1, 8..9, 11..12), (2, 8..10, 11..13)] {
+            let metrics = Metrics {
+                cell: (7.5, 16.5),
+                box_line: t,
+                ..METRICS
+            };
+            let mut want = pixels(0..15, across);
+            want.extend(pixels(down, 0..33));
+            assert_eq!(
+                solid_pixels(&build(&ui, &metrics, &mut glyphs()), DEFAULTS.0),
+                want,
+                "t = {t}"
+            );
+        }
+    }
+
+    #[test]
+    fn dashes_cut_the_line_at_rounded_quarters_of_the_cell() {
+        let metrics = Metrics {
+            cell: (18.0, 33.0),
+            ..METRICS
+        };
+        let ui = grid(map(&[]), &["┄╏"]);
+        let mut want = BTreeSet::new();
+        for xs in [2..5, 8..11, 14..17] {
+            want.extend(pixels(xs, 16..17));
+        }
+        for ys in [4..12, 21..29] {
+            want.extend(pixels(26..28, ys));
+        }
+        assert_eq!(
+            solid_pixels(&build(&ui, &metrics, &mut glyphs()), DEFAULTS.0),
+            want
+        );
+    }
+
+    #[test]
+    fn a_wide_box_drawing_character_centers_its_lines_on_both_cells() {
+        let ui = ui(DEFAULTS, vec![], vec![cell("┼", 0), cell("", 0)]);
+        let mut want = pixels(0..20, 10..11);
+        want.extend(pixels(10..11, 0..20));
+        assert_eq!(
+            solid_pixels(&build(&ui, &METRICS, &mut glyphs()), DEFAULTS.0),
+            want
+        );
+    }
+
+    #[test]
+    fn the_block_cursor_redraws_a_box_drawing_character_in_its_foreground() {
+        let hls = vec![(1, map(&[("foreground", int(0xff0000))]))];
+        let mut ui = ui(DEFAULTS, hls, vec![cell("a", 1), cell("╶", 1)]);
+        cursor_at(&mut ui, (0, 1), 0);
+        assert_eq!(
+            cursor_of(&mut ui),
+            [
+                (Kind::Solid, [10.0, 0.0, 10.0, 20.0], rgba(0xff0000)),
+                (Kind::Solid, [15.0, 10.0, 5.0, 1.0], rgba(0x202020)),
+            ]
+        );
+    }
+
+    fn masks(frame: &[Instance]) -> Vec<([f32; 4], [f32; 4])> {
+        of_kind(frame, Kind::Mask)
+            .iter()
+            .map(|i| (i.rect, i.atlas))
+            .collect()
+    }
+
+    const REGULAR_IMAGE: [f32; 4] = [100.0, 200.0, 6.0, 14.0];
+
+    #[test]
+    fn an_arc_puts_its_curve_on_the_bands_and_runs_straight_to_the_edges() {
+        let metrics = Metrics {
+            cell: (13.0, 33.0),
+            ..METRICS
+        };
+        let red_bold_italic = map(&[
+            ("foreground", int(0xff0000)),
+            ("bold", Value::Bool(true)),
+            ("italic", Value::Bool(true)),
+        ]);
+        let ui = grid(red_bold_italic, &["╭╮╯╰"]);
+        let frame = build(&ui, &metrics, &mut glyphs());
+        assert_eq!(
+            masks(&frame),
+            [
+                ([6.0, 16.0, 6.0, 6.0], REGULAR_IMAGE),
+                ([14.0, 16.0, 6.0, 6.0], REGULAR_IMAGE),
+                ([27.0, 11.0, 6.0, 6.0], REGULAR_IMAGE),
+                ([45.0, 11.0, 6.0, 6.0], REGULAR_IMAGE),
+            ]
+        );
+        assert!(
+            of_kind(&frame, Kind::Mask)
+                .iter()
+                .all(|i| i.color == rgba(0xff0000))
+        );
+        let mut want = BTreeSet::new();
+        for (xs, ys) in [
+            (12..13, 16..17),
+            (6..7, 22..33),
+            (13..14, 16..17),
+            (19..20, 22..33),
+            (26..27, 16..17),
+            (32..33, 0..11),
+            (51..52, 16..17),
+            (45..46, 0..11),
+        ] {
+            want.extend(pixels(xs, ys));
+        }
+        assert_eq!(solid_pixels(&frame, 0xff0000), want);
+    }
+
+    #[test]
+    fn a_wide_arc_keeps_the_square_of_one_cell() {
+        let metrics = Metrics {
+            cell: (13.0, 33.0),
+            ..METRICS
+        };
+        let ui = ui(DEFAULTS, vec![], vec![cell("╭", 0), cell("", 0)]);
+        let frame = build(&ui, &metrics, &mut glyphs());
+        assert_eq!(masks(&frame), [([13.0, 16.0, 6.0, 6.0], REGULAR_IMAGE)]);
+        let mut want = pixels(19..26, 16..17);
+        want.extend(pixels(13..14, 22..33));
+        assert_eq!(solid_pixels(&frame, DEFAULTS.0), want);
+    }
+
+    struct NoImages;
+
+    impl Glyphs for NoImages {
+        fn glyph(&mut self, _text: &str, _bold: bool, _italic: bool) -> Option<Glyph> {
+            None
+        }
+
+        fn undercurl(&mut self) -> Option<Glyph> {
+            None
+        }
+    }
+
+    #[test]
+    fn an_arc_with_no_curve_image_draws_its_straight_parts() {
+        let ui = grid(map(&[]), &["╯"]);
+        let frame = build(&ui, &METRICS, &mut NoImages);
+        let mut want = pixels(0..1, 10..11);
+        want.extend(pixels(5..6, 0..6));
+        assert_eq!(solid_pixels(&frame, DEFAULTS.0), want);
+        assert_eq!(frame.len(), 2);
+    }
+
+    #[test]
+    fn a_rounded_box_meets_its_curves_with_no_gap() {
+        let ui = grid(map(&[]), &["╭─╮", "│ │", "╰─╯"]);
+        let size = 3;
+        for (t, [left, right], [top, bottom]) in [(1, [4, 19], [8, 41]), (2, [3, 18], [8, 41])] {
+            let metrics = Metrics {
+                cell: (7.5, 16.5),
+                box_line: t,
+                ..METRICS
+            };
+            let frame = build(&ui, &metrics, &mut glyphs());
+            let (right_end, bottom_end) = (right + t, bottom + t);
+            let across = left + size..right_end - size;
+            let along = top + size..bottom_end - size;
+            let mut want = pixels(across.clone(), top..top + t);
+            want.extend(pixels(across, bottom..bottom_end));
+            want.extend(pixels(left..left + t, along.clone()));
+            want.extend(pixels(right..right_end, along));
+            assert_eq!(solid_pixels(&frame, DEFAULTS.0), want, "t = {t}");
+            let squares: Vec<_> = masks(&frame).iter().map(|(rect, _)| *rect).collect();
+            let square = |x: i32, y: i32| [x as f32, y as f32, size as f32, size as f32];
+            assert_eq!(
+                squares,
+                [
+                    square(left, top),
+                    square(right_end - size, top),
+                    square(left, bottom_end - size),
+                    square(right_end - size, bottom_end - size),
+                ],
+                "t = {t}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_box_drawing_character_with_a_zero_width_character_draws_the_glyph() {
+        let ui = ui(DEFAULTS, vec![], vec![cell("╶\u{301}", 0), cell("╶", 0)]);
+        let drawn: Vec<_> = build(&ui, &METRICS, &mut glyphs())
+            .iter()
+            .map(|i| (i.kind, i.rect))
+            .collect();
+        assert_eq!(
+            drawn,
+            [
+                (Kind::Mask, [2.0, 3.0, 6.0, 14.0]),
+                (Kind::Solid, [15.0, 10.0, 5.0, 1.0]),
             ]
         );
     }
