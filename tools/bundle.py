@@ -57,6 +57,8 @@ def main() -> int:
         shutil.copy2(ICON, resources / "AppIcon.icns")
         with open(app / "Contents" / "Info.plist", "wb") as f:
             plistlib.dump(INFO, f)
+        if subprocess.run(["codesign", "--force", "--sign", "-", app]).returncode != 0:
+            return 1
         print(app)
     return 0
 
