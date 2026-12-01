@@ -276,7 +276,7 @@ enum Disposition {
 
 `insertText` の後に `doCommandBySelector` が呼ばれたら、確定した文字列と元のキーの両方を送る。どちらを送るかは IME が決める。
 
-`mode_change` か cmdline の種類の変化で経路が IME から生に変わったとき、preedit が残っていれば、`NSTextInputContext.discardMarkedText()` を呼び、preedit を消す。
+`mode_change` か cmdline の種類の変化で経路が IME から生に変わったとき、preedit が残っていれば、`NSTextInputContext.discardMarkedText()` を呼び、preedit を消す。画面の preedit は次の flush のフレームで消す (R4.9)。
 
 ### キーイベントの受け方
 
@@ -446,6 +446,7 @@ GUI は、大きさを伝える要求として最後に送った `UiAttach` か 
 - 「今のカーソルの形」と `Ui::busy` は、最後に描いたフレームの値である。
 - preedit が変わったら、`flush` を待たずに、最後に作ったインスタンスの列に preedit を足して描き直す。
 - ただし、`insertText` の確定で preedit が消えたときは描き直さない。確定した文字列は、nvim の次の `flush` で grid に入る。描き直すと、preedit も確定した文字列もないフレームが、それまで見える ([D24](decisions.md#d24-確定した-preedit-は次の-flush-まで描く))。
+- 経路が IME から生に変わって preedit を破棄したときも、描き直さない。経路が変わるのは nvim のモードか cmdline の種類が変わったときで、その後には nvim の `flush` が来る。preedit は、その `flush` のフレームで消える ([D35](decisions.md#d35-経路の変化で破棄した-preedit-は次の-flush-まで描く))。
 
 ### atlas
 
@@ -757,4 +758,5 @@ pub mod font {
 - `Ui::busy` は、`busy_start` の後は true、`busy_stop` の後は false を返す。初めは false である。
 - `Input::key_down` は、経路が生なら `Done` に送る文字列を入れて返す。経路が IME なら `AskIme` を返す。preedit がないときの `<Esc>` は、ルート表で IME でも生として扱う (R3.14)。呼び出し側は `interpretKeyEvents` を呼び、届いた callback を `insert_text` などに渡し、最後に `finish_ime` を呼ぶ。
 - `Input::do_command` は selector を受け取らない。どの selector でも、`finish_ime` が元のキーを生のキーとして送る (R3.7)。
-- `Effect` の並びは、起きた順にする。preedit を消してから文字列を送る場合は、`ClearPreeditAtFlush` が `Send` より前に来る。`set_mode` と `set_cmdtype` で preedit を破棄する場合は、`DiscardMarkedText` が `ClearPreedit` より前に来る。経路が IME のまま変わる場合は、preedit を残す。
+- `Effect` の並びは、起きた順にする。preedit を消してから文字列を送る場合は、`ClearPreeditAtFlush` が `Send` より前に来る。`set_mode` と `set_cmdtype` で preedit を破棄する場合は、`DiscardMarkedText` が `ClearPreeditAtFlush` より前に来る。経路が IME のまま変わる場合は、preedit を残す。
+- `set_mode` と `set_cmdtype` が返す効果は、`DiscardMarkedText` と `ClearPreeditAtFlush` だけである。どちらも描き直さないので、main がブロックの中で描くのは、手元の最後の `flush` のときだけになる ([D35](decisions.md#d35-経路の変化で破棄した-preedit-は次の-flush-まで描く))。
