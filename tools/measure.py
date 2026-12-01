@@ -22,7 +22,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent / "golden"))
 import golden  # noqa: E402
 
-golden.NVIM_ARGS = ["--embed", "--clean", "-n", "-i", "NONE"]
+golden.NVIM_ARGS = ["--embed", *golden.CLEAN]
 ATTACH = ("nvim_ui_attach", 80, 24, {"ext_linegrid": True, "rgb": True})
 MAX_LOAD = 3.0
 
