@@ -4,6 +4,10 @@ use neovim_gui_core::ui::{Ui, flushes};
 
 use crate::nvim::Nvim;
 
+/// How many times `follow_window` sends the window's size again until the size changes (spec.md
+/// R6.5, D30).
+const RESENDS: u8 = 2;
+
 pub struct Session {
     pub nvim: Nvim,
     decoder: Decoder,
@@ -18,6 +22,8 @@ pub struct Session {
     resize: Option<u32>,
     /// The size in the last `UiAttach` or `TryResize`, which the window and the font give.
     window: (u16, u16),
+    /// How many more times `follow_window` may send `window` again.
+    resends: u8,
     flushed_size: Option<(u16, u16)>,
     /// Whether the last redraw notification ended with flush, so `ui` holds no half batch.
     at_flush: bool,
@@ -37,6 +43,7 @@ impl Session {
             api_info,
             resize,
             window: (cols, rows),
+            resends: RESENDS,
             flushed_size: None,
             at_flush: false,
         }
@@ -46,6 +53,7 @@ impl Session {
     pub fn fit(&mut self, window: (u16, u16)) {
         if window != self.window {
             self.window = window;
+            self.resends = RESENDS;
             self.send_window();
         }
     }
@@ -57,10 +65,16 @@ impl Session {
 
     /// Runs at every flush, drawn or not (spec.md R6.5). nvim reports a `TryResize` size it will
     /// not take before its response (D15), so the flushes after the response see no change and
-    /// send nothing.
+    /// send nothing. When a setting changes the size back after each response, this sends no
+    /// more after `RESENDS` until the window's size changes (D30).
     fn follow_window(&mut self) {
         let size = self.ui.size();
-        if self.resize.is_none() && Some(size) != self.flushed_size && size != self.window {
+        if self.resize.is_none()
+            && Some(size) != self.flushed_size
+            && size != self.window
+            && self.resends > 0
+        {
+            self.resends -= 1;
             self.send_window();
         }
         self.flushed_size = Some(size);
@@ -300,7 +314,6 @@ mod tests {
 
     /// R6.5: the GUI sends the window's size again at most twice until the window's size changes.
     #[test]
-    #[ignore = "the GUI and nvim send sizes back and forth until the fix"]
     fn sends_the_window_size_again_at_most_twice_per_window_size() {
         let mut h = Harness::start((40, 8));
         h.next_flush("the first flush", Instant::now() + WAIT);
