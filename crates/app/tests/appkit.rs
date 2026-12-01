@@ -34,14 +34,21 @@ use objc2_foundation::{
 const WAIT: Duration = Duration::from_secs(10);
 
 /// A number for <C-a>, mappings and autocmds that show in the title or leave insert mode by a raw
-/// key, and a mapping that flushes twice with a different cursor line each time.
+/// key, a mapping that flushes twice with a different cursor line each time, and two █ in the
+/// same colors, of which only the first is dim.
 const NVIM_ARGS: &[&str] = &[
     "--clean",
     "-n",
     "-i",
     "NONE",
     "-c",
-    "call setline(1, ['10', 'x'])",
+    "call setline(1, ['10', 'x', '██'])",
+    "-c",
+    "hi Faint gui=dim guifg=#fe0000 guibg=#0000fe",
+    "-c",
+    "hi Plain guifg=#fe0000 guibg=#0000fe",
+    "-c",
+    "call matchadd('Faint', '^█') | call matchadd('Plain', '█$')",
     "-c",
     "nnoremap <D-s> <Cmd>set title titlestring=cmd-s<CR>",
     "-c",
@@ -242,6 +249,35 @@ fn checks() {
     wait("insertText of ESC leaves insert mode", |ui| {
         ui.mode() == "normal"
     });
+
+    // Both █ are #fe0000 on #0000fe, and the dim one draws halfway to its background (D25).
+    let (plain, faint) = main_thread(|mtm| {
+        let size = grid_window(mtm).frame().size;
+        with_ui(|ui| {
+            let (cols, rows) = ui.size();
+            let r = (0..rows)
+                .find(|&r| row(ui, r).starts_with("██"))
+                .expect("a row starts with ██");
+            // The grid sits inside 6 points of padding (spec.md 「レイアウト」).
+            let cell = (
+                (size.width - 12.0) / f64::from(cols),
+                (size.height - 12.0) / f64::from(rows),
+            );
+            let center = |col: f64| {
+                (
+                    6.0 + (col + 0.5) * cell.0,
+                    6.0 + (f64::from(r) + 0.5) * cell.1,
+                )
+            };
+            (center(1.0), center(0.0))
+        })
+    });
+    wait_for_window("the plain █ shows its foreground", plain, 0xfe0000);
+    wait_for_window(
+        "the dim █ shows the color halfway to its background",
+        faint,
+        0x7f007f,
+    );
 
     // Quitting asks nvim first, and the GUI ends only when nvim does.
     terminate();

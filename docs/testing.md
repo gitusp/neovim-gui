@@ -344,8 +344,9 @@ cargo test -p neovim-gui --test appkit
 	11. main スレッドを止めたまま `insertText` に `漢字` を渡し、200 ms 後にウィンドウを撮る。`か` の 2 セルには、preedit が見えたままである (R4.9)。止めている間、GUI は nvim の flush を処理しないので、確定の直後の画面が撮れる。列 0 には nvim のカーソルがあるので、`か` のセルだけを見る。その後、行 2 が `漢字` になり、preedit は消える。preedit の `▽か` は nvim に届かない。
 	12. `setMarkedText` に `▽あ` を渡した後、Cmd+e の `<D-e>` を生で送る。`inoremap <D-e> <Esc>` でモードが `normal` になると、経路が生に変わるので、preedit は消える。行 2 は `漢字` のままで、行 0 は `11` のままである。
 	13. `A` で insert モードに入り、`a` を `sendEvent:` で送り、結果を表示する。前面にないアプリでは、入力ソースが macSKK でも、`a` は macSKK に届かない ([D20](decisions.md#前面にないアプリではキーは-macskk-に届かない))。その後、`insertText` に ESC を渡すと、モードが `normal` に戻る。`insertText` の制御文字を取り除かないこと (R3.5) を確かめる。macSKK も `cancel` に割り当てていない `<Esc>` をこう送るが、実機ではこの ESC はビューに届かない ([D22](decisions.md#d22-preedit-のない-esc-は-ime-に通さない))。
-	14. `NSApp` の `terminate:` で、nvim が `confirm qa` の問い合わせを出し、GUI は終わらない。問い合わせの種類は `-` で生のキーを受けるので、テストは `c` のキーを `sendEvent:` で送って取り消す。
-	15. `:set nomod` で変更をなくした後、`terminate:` で nvim が終わり、GUI が終了コード 0 で終わる。
+	14. `██` の 2 つの `█` は、どちらも前景色が `#fe0000`、背景色が `#0000fe` で、左だけが dim である。ウィンドウで、右のセルの中央は `#fe0000` になり、左のセルの中央は `#7f007f` になる ([D25](decisions.md#d25-dim-は前景色と背景色を半分ずつ混ぜて描く))。右のセルでは、`█` がセルの中央を覆い、前景色がそのまま見えることを確かめる。
+	15. `NSApp` の `terminate:` で、nvim が `confirm qa` の問い合わせを出し、GUI は終わらない。問い合わせの種類は `-` で生のキーを受けるので、テストは `c` のキーを `sendEvent:` で送って取り消す。
+	16. `:set nomod` で変更をなくした後、`terminate:` で nvim が終わり、GUI が終了コード 0 で終わる。
 - 最後の条件より前に GUI が終わると、`atexit` の処理が終了コードを 1 にする。条件を満たさなかったときも、終了コードは 1 である。
 
 ## 手動で確認すること
