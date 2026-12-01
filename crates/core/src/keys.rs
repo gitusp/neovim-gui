@@ -43,6 +43,14 @@ const SPECIAL_KEYS: &[(u16, &str)] = &[
     (0x6D, "F10"),
     (0x67, "F11"),
     (0x6F, "F12"),
+    (0x69, "F13"),
+    (0x6B, "F14"),
+    (0x71, "F15"),
+    (0x6A, "F16"),
+    (0x40, "F17"),
+    (0x4F, "F18"),
+    (0x50, "F19"),
+    (0x5A, "F20"),
 ];
 
 pub fn encode(ev: &KeyEvent) -> Option<String> {
@@ -70,7 +78,8 @@ pub fn encode(ev: &KeyEvent) -> Option<String> {
 }
 
 fn printable(s: &str) -> Option<&str> {
-    (!s.is_empty() && !s.chars().any(char::is_control)).then_some(s)
+    let unconvertible = |c: char| c.is_control() || ('\u{F700}'..='\u{F8FF}').contains(&c);
+    (!s.is_empty() && !s.chars().any(unconvertible)).then_some(s)
 }
 
 fn notation(m: &Mods, shift: bool, name: &str) -> String {
