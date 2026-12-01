@@ -57,7 +57,7 @@
 
 | ID | 要件 | 確認 |
 |---|---|---|
-| R4.1 | GUI は Metal と CAMetalLayer で描く。文字の形は CoreText でラスタライズし、atlas に入れる。 | M |
+| R4.1 | GUI は Metal と CAMetalLayer で描く。ブロック要素 (R4.10) を除き、文字の形は CoreText でラスタライズし、atlas に入れる。 | M |
 | R4.2 | 全角文字は、nvim が決めた 2 セル分の幅で描く。フォントの文字幅は使わない。 | G, M |
 | R4.3 | preedit はカーソル位置に重ねて描き、下線を付ける。grid の内容は変えない。 | M |
 | R4.4 | `hl_attr_define` の前景色、背景色、特殊色、bold、italic、underline、undercurl、strikethrough、reverse、dim を描き分ける。 | G, M |
@@ -66,6 +66,7 @@
 | R4.7 | 大きさの要求を nvim に送ってから返事が届くまでは、grid の大きさがウィンドウから計算した大きさと合わないフレームを表示しない。 | M |
 | R4.8 | IME が preedit の中の範囲を選んでいるとき、preedit のカーソルはその範囲の終わりに描く。 | G, M |
 | R4.9 | `insertText` の確定か、経路が IME から生に変わったことで preedit が消えるときは、すぐには描き直さない。preedit は、nvim の次の flush のフレームで消す。 | G, M |
+| R4.10 | ブロック要素 (U+2580 から U+259F) は、フォントの字形を使わず、セルを区切った矩形で描く。隣り合うブロック要素の間に隙間を作らない。 | M |
 
 ## R5 見た目
 

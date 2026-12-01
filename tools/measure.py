@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Measures the nvim timings that docs/decisions.md records in D3, D6, D9, and D35.
+"""Measures the nvim timings that docs/decisions.md records in D3, D6, D9, and D36.
 
     python3 tools/measure.py first-flush   # D3: from nvim_ui_attach to the first flush
     python3 tools/measure.py mode-change   # D6: from nvim_input to its mode_change
     python3 tools/measure.py macism        # D6: starting macism, next to starting /usr/bin/true
     python3 tools/measure.py terminal      # D9: :terminal /usr/bin/seq 1 3000000 at three scrollback values
-    python3 tools/measure.py discard-flush # D35: from the message that turns the route raw to the next flush
+    python3 tools/measure.py discard-flush # D36: from the message that turns the route raw to the next flush
 
 Every nvim runs as `nvim --embed --clean -n -i NONE` through golden.py's Nvim, attaches an
 80x24 UI with ext_linegrid and rgb, and quits at the end of its run. Each run waits until the
@@ -226,7 +226,7 @@ DISCARDS = [
 ]
 
 
-# D35. Each case types keys that put nvim where the GUI sends keys through the input method, then
+# D36. Each case types keys that put nvim where the GUI sends keys through the input method, then
 # sends a key that takes nvim to where the GUI sends raw keys. The time runs from the read that
 # brings the message that turns the route raw to the read that brings the next flush, so it is 0
 # when one read brings both. Every nvim starts as the GUI's does, with the cmdline type hook.

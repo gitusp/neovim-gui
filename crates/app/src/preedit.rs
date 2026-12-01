@@ -4,7 +4,9 @@
 use neovim_gui_core::ui::{CursorShape, Ui};
 use unicode_width::UnicodeWidthChar;
 
-use crate::frame::{Cell, Glyphs, Instance, Metrics, cursor_rect, place};
+use crate::frame::{Cell, Glyphs, Instance, Metrics, cursor_rect, text};
+
+const REGULAR: (bool, bool) = (false, false);
 
 /// The marked text that the input method has not committed yet.
 #[derive(Clone, Debug, PartialEq)]
@@ -109,13 +111,10 @@ pub fn overlay(
     let mut texts = Vec::new();
     let mut lines = Vec::new();
     for piece in &layout.pieces {
-        let cell = Cell::at(metrics, row, piece.col);
-        let wide = piece.width == 2;
-        let [x, y, width, _] = cell.rect(wide);
-        instances.push(Instance::solid(cell.rect(wide), bg));
-        if let Some(glyph) = glyphs.glyph(&piece.text, false, false) {
-            texts.push(place(&glyph, metrics, &cell, wide, fg));
-        }
+        let span = Cell::at(metrics, row, piece.col).rect(piece.width == 2);
+        let [x, y, width, _] = span;
+        instances.push(Instance::solid(span, bg));
+        text(metrics, glyphs, &piece.text, REGULAR, span, fg, &mut texts);
         let underline = [
             x,
             y + metrics.underline as f32,
@@ -137,9 +136,16 @@ pub fn overlay(
     instances.push(Instance::solid(cursor_rect(anchor.shape, &cell, wide), fg));
     if anchor.shape == CursorShape::Block
         && let Some(piece) = piece
-        && let Some(glyph) = glyphs.glyph(&piece.text, false, false)
     {
-        instances.push(place(&glyph, metrics, &cell, wide, bg));
+        text(
+            metrics,
+            glyphs,
+            &piece.text,
+            REGULAR,
+            cell.rect(wide),
+            bg,
+            &mut instances,
+        );
     }
     instances
 }
@@ -305,5 +311,20 @@ mod tests {
         assert_eq!(draw("a", 0, &busy).len(), 3, "no cursor while busy");
         assert!(draw("a", 0, &anchor((2, 0), CursorShape::Block)).is_empty());
         assert!(draw("a", 0, &anchor((0, 8), CursorShape::Block)).is_empty());
+    }
+
+    #[test]
+    fn a_block_element_draws_as_rects_under_the_block_cursor_too() {
+        let at = anchor((0, 0), CursorShape::Block);
+        assert_eq!(
+            draw("▐", 0, &at),
+            [
+                (Kind::Solid, [0.0, 0.0, 10.0, 20.0], rgba(BG)),
+                (Kind::Solid, [5.0, 0.0, 5.0, 20.0], rgba(FG)),
+                (Kind::Solid, [0.0, 17.0, 10.0, 1.0], rgba(FG)),
+                (Kind::Solid, [0.0, 0.0, 10.0, 20.0], rgba(FG)),
+                (Kind::Solid, [5.0, 0.0, 5.0, 20.0], rgba(BG)),
+            ]
+        );
     }
 }
