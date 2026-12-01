@@ -58,6 +58,12 @@ pub struct Input {
     disposition: Disposition,
 }
 
+impl Default for Input {
+    fn default() -> Input {
+        Input::new()
+    }
+}
+
 impl Input {
     pub fn new() -> Input {
         Input {
