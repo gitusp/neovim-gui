@@ -124,6 +124,8 @@ nvim は `[2, "redraw", [[name, args…], …]]` の形で通知を送る。1 �
 
 grid の番号は `ext_multigrid` を使わないので常に 1 である。ほかのイベントは無視する。
 
+`grid_line` と `grid_scroll` のうち、grid の外を指す部分は無視する。`grid_line` の行が grid の外なら、何も書かない。右の端を越えるセルは書かない。`grid_scroll` は、範囲のうち grid の中の部分だけを動かす。
+
 全角文字の幅は、nvim が `grid_line` で右半分のセルを空文字列にして伝える。GUI はその幅で描くので (R4.2)、`ambiwidth` と `emoji` は覚えない。
 
 redraw のほかに、GUI はフックが送る通知 `[2, "neovim_gui_cmdtype", [cmdtype]]` を扱う。`cmdtype` を覚える。ほかの通知は無視する。
