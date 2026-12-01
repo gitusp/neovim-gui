@@ -124,6 +124,19 @@ pub fn encode(id: u32, request: &Request) -> Vec<u8> {
     out
 }
 
+/// The error answer `[1, id, message, nil]` to nvim's request `id`.
+pub fn encode_error(id: u32, message: &str) -> Vec<u8> {
+    let answer = Value::Array(vec![
+        Value::Int(1),
+        Value::Int(i64::from(id)),
+        Value::Str(message.to_owned()),
+        Value::Nil,
+    ]);
+    let mut out = Vec::new();
+    msgpack::encode(&answer, &mut out);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use std::process::Command;
@@ -235,6 +248,14 @@ mod tests {
             }
             assert_eq!(messages, expected, "fed {chunk} bytes at a time");
         }
+    }
+
+    #[test]
+    fn encode_error_answers_with_the_request_msgid_and_no_result() {
+        assert_eq!(
+            encode_error(300, "no"),
+            [0x94, 0x01, 0xcd, 0x01, 0x2c, 0xa2, b'n', b'o', 0xc0]
+        );
     }
 
     #[test]
