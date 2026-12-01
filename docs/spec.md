@@ -41,7 +41,7 @@ reader は kqueue で、stdout に読めるバイト列があることと、nvim
 
 ### 起動の順序 (R1.1, R1.2, R1.8, R1.9, R4.7)
 
-1. `$SHELL -lc 'exec nvim --embed … <&3 >&4 3<&- 4>&-'` で nvim を起動する。`…` には GUI 用でない起動引数を入れる。各引数は `'` で囲み、引数の中の `'` は `'\''` と、`\` は `'\\'` と書く。単一引用符の中に `'` と `\` を残さないので、POSIX shell と fish は、引数を同じバイト列として読む。fish は、単一引用符の中でも `\\` と `\'` をエスケープとして読むからである ([D38](decisions.md#d38-fish-でも引数を変えずに渡す))。引数は UTF-8 でなくてもよい。GUI は引数のバイト列を変えずに渡す。`SHELL` が設定されていないか空なら、GUI は shell を推測せず、[起動できないとき](#起動できないとき-r19) の扱いで終わる。`SHELL` のパスの最後の要素が `csh` か `tcsh` なら、GUI は nvim を起動せず、同じ扱いで終わる。csh と tcsh は `-l` を `-c` と一緒に受け付けず、単一引用符の中の `!` と改行の扱いも POSIX shell と違うからである ([D29](decisions.md#d29-csh-と-tcsh-には対応しない))。GUI は、nvim の stdin と stdout にする pipe を 1 つずつ作る。shell は、stdin にする pipe を fd 3 で、stdout にする pipe を fd 4 で受け取る。`exec` の後ろのリダイレクトが、fd 3 と fd 4 を nvim の stdin と stdout に移し、nvim には fd 3 と fd 4 を残さない。shell 自身の stdin は `/dev/null` で、stdout は GUI の標準エラーである。そのため、login shell の設定が stdout に書いたバイト列は、GUI の標準エラーに出る。stdin を読む設定は、GUI の要求ではなく、stdin の終わりを読む ([D34](decisions.md#d34-nvim-との-pipe-は-shell-の-fd-3-と-fd-4-で渡す))。nvim と shell の標準エラーは、GUI の標準エラーをそのまま使う。nvim は GUI と同じ作業ディレクトリで起動する。ただし、GUI の作業ディレクトリが `/` なら、nvim は `HOME` のディレクトリで起動する (R1.8)。Dock、Finder、`open` は、アプリを `/` で起動するからである。`HOME` が設定されていないか空なら、`/` のままにする。GUI の作業ディレクトリが消えていて読めないときは、`/` と同じに扱う。
+1. `$SHELL -lc 'exec nvim --embed <&3 >&4 3<&- 4>&-'` で nvim を起動する。GUI の起動引数は、このスクリプトに入れない (R1.3、[D40](decisions.md#d40-gui-の起動引数を-nvim-に渡さない))。テストが `run_inactive` に渡す引数だけは、`--embed` の後ろに入れる。各引数は `'` で囲み、引数の中の `'` は `'\''` と、`\` は `'\\'` と書く。単一引用符の中に `'` と `\` を残さないので、POSIX shell と fish は、引数を同じバイト列として読む。fish は、単一引用符の中でも `\\` と `\'` をエスケープとして読むからである ([D39](decisions.md#d39-fish-でも引数を変えずに渡す))。引数は UTF-8 でなくてもよい。GUI は引数のバイト列を変えずに渡す。`SHELL` が設定されていないか空なら、GUI は shell を推測せず、[起動できないとき](#起動できないとき-r19) の扱いで終わる。`SHELL` のパスの最後の要素が `csh` か `tcsh` なら、GUI は nvim を起動せず、同じ扱いで終わる。csh と tcsh は `-l` を `-c` と一緒に受け付けず、単一引用符の中の `!` と改行の扱いも POSIX shell と違うからである ([D29](decisions.md#d29-csh-と-tcsh-には対応しない))。GUI は、nvim の stdin と stdout にする pipe を 1 つずつ作る。shell は、stdin にする pipe を fd 3 で、stdout にする pipe を fd 4 で受け取る。`exec` の後ろのリダイレクトが、fd 3 と fd 4 を nvim の stdin と stdout に移し、nvim には fd 3 と fd 4 を残さない。shell 自身の stdin は `/dev/null` で、stdout は GUI の標準エラーである。そのため、login shell の設定が stdout に書いたバイト列は、GUI の標準エラーに出る。stdin を読む設定は、GUI の要求ではなく、stdin の終わりを読む ([D34](decisions.md#d34-nvim-との-pipe-は-shell-の-fd-3-と-fd-4-で渡す))。nvim と shell の標準エラーは、GUI の標準エラーをそのまま使う。nvim は GUI と同じ作業ディレクトリで起動する。ただし、GUI の作業ディレクトリが `/` なら、nvim は `HOME` のディレクトリで起動する (R1.8)。Dock、Finder、`open` は、アプリを `/` で起動するからである。`HOME` が設定されていないか空なら、`/` のままにする。GUI の作業ディレクトリが消えていて読めないときは、`/` と同じに扱う。
 2. NSWindow を作り、保存されたフレームを読み込む。ウィンドウはまだ表示しない。[起動時のフォント](#guifont-の書式-r51) とウィンドウの内側の大きさから `cols` と `rows` を計算し、`SetClientInfo`、`UiAttach`、`GetApiInfo` を続けて送る。`SetClientInfo` を最初に送るのは、nvim が `nvim_ui_attach` を受け取るまでユーザーの設定を読まないからである。そのため、プラグインが GUI に要求を送る前に、チャンネルの種類が決まる ([メッセージの形](#メッセージの形-r23)、[D33](decisions.md#d33-gui-のチャンネルの種類は-msgpack-rpc-にする))。`GetApiInfo` の返事が届いたら、`result` の先頭の要素を自分のチャンネル番号とする。その番号で `InstallCmdtypeHook` を送り、[cmdline の種類のフック](#cmdline-の種類) を入れる。要求の中身は [nvim に送る要求](#nvim-に送る要求-r21) にある。
 3. nvim の起動を待つ間に、GPU スレッドが Metal の device、command queue、pipeline を作る。shader は起動のたびにソースからコンパイルする。main は手順 1 の直後に GPU スレッドを起動し、最初のフレームを描くときに結果を受け取る。main は手順 2 の AppKit の準備で止まっているので、GPU の準備を main に足さない (R1.2, R7.1)。CAMetalLayer は、手順 2 でウィンドウの内容のビューと一緒に main で作る。
 4. `Ui::handle` が true を返したとき、`Ui::guifont` か `Ui::linespace` が今のフォントを作った値と違えば、フォントを読み直し、grid の大きさを計算し直す。大きさが変われば `TryResize` を送る。nvim は attach の後の最初の redraw の通知で `guifont` と `linespace` を送るので、最初の `flush` の時点では両方の値が分かっている ([D8](decisions.md#d8-見た目は-initlua-の-guifont-と-linespace-で決める))。起動の後に値が変わったときも、同じ手順で扱う (R5.3)。
@@ -55,11 +55,11 @@ GUI は、nvim を動かせないと分かったら、理由を示してから�
 
 次のときに、この扱いで終わる。
 
-- `--instance` の後に名前がない。名前が UTF-8 でない。
+- 起動引数がある。
 - `SHELL` が設定されていないか空である。
 - `SHELL` が csh か tcsh である。
 - shell のプロセスを起動できない。
-- shell のプロセスが、`GetApiInfo` の返事を書く前に終わった。login shell の `PATH` に nvim がないときと、nvim が起動引数を受け付けないときがこれに当たる。
+- shell のプロセスが、`GetApiInfo` の返事を書く前に終わった。login shell の `PATH` に nvim がないときがこれに当たる。テストが `run_inactive` に渡した引数を nvim が受け付けないときも、同じである。
 
 最後の場合の理由には、shell のコマンドと終了状態を書く。コマンドは、ターミナルに貼ればそのまま同じものが動く形で書く。ただし、UTF-8 でないバイトは U+FFFD に置き換えて書く。macOS のファイルシステム (APFS) は UTF-8 でないファイル名を受け付けないので、そのようなバイトを含む引数が既存のファイルを指すことはないからである。コマンドの終わりには `3<&0 4>&1` を付け、ターミナルの stdin と stdout を shell の fd 3 と fd 4 にする。shell と nvim が書いたエラーは、そのコマンドをターミナルで動かせば読める。
 
@@ -683,12 +683,12 @@ GUI は、送り直すかどうかを、その `flush` を描くかどうかよ�
 
 - `TryResize` で送った大きさを nvim が受け付けなかったときは、送り直さない。nvim は受け付けなかった大きさを返事より前の `flush` で伝えるので、返事の後の `flush` では大きさが変わっていない ([D15](decisions.md#d15-nvim-が決めた大きさでも描く))。
 - `UiAttach` の返事は、`grid_resize` より先に届く。attach で送った大きさを nvim が受け付けなかったときは、最初の `flush` で 1 回だけ送り直す。
-- modeline のあるファイルを起動引数で開くと、nvim は最初の `flush` で modeline の大きさを伝える。このときも送り直す。
+- modeline のあるファイルを起動時に開くと、nvim は最初の `flush` で modeline の大きさを伝える。このときも送り直す。
 - `VimResized` の autocmd が `vim.schedule` などで後から `columns` か `lines` を変えると、nvim は送り直した大きさをすぐに打ち消す。この送り合いは、`Input` なしで続く。GUI は 2 回送り直したら送らなくなるので、送り合いは止まる。grid は nvim が変えた大きさのまま残る。
 - 人が打ったコマンドで nvim が大きさを変えたときは、何回目でも送り直す。コマンドのキーを `Input` で送ったときに、回数が 0 に戻るからである。modeline のあるファイルで `:e!` を何回打っても、grid はそのたびにウィンドウの大きさに戻る。
 - ほかのツールが modeline のあるファイルを書き換えると、ウィンドウがフォーカスを得たときに、nvim がファイルを読み直して大きさを変えることがある。GUI は、この大きさも何回目でも送り直す。`SetFocus(true)` を送ったときに、回数が 0 に戻るからである ([D30](decisions.md#フォーカスで数え直す))。
 - 上の autocmd を入れたまま、人が大きさを変えるコマンドを打つと、GUI はまた 2 回送り直してから止まる。
-- `Input` もウィンドウの大きさの変化もフォーカスの変化もないまま、nvim が大きさを 3 回変えると、3 回目の大きさは戻さない。たとえば、modeline のあるファイルを起動引数で開き、timer で `:e!` を 2 回実行すると、2 回目の `:e!` の大きさは残る。GUI は、この変化と上の autocmd を、送り直した回数でしか見分けられない ([D30](decisions.md#送り直す回数))。
+- `Input` もウィンドウの大きさの変化もフォーカスの変化もないまま、nvim が大きさを 3 回変えると、3 回目の大きさは戻さない。たとえば、modeline のあるファイルを起動時に開き、timer で `:e!` を 2 回実行すると、2 回目の `:e!` の大きさは残る。GUI は、この変化と上の autocmd を、送り直した回数でしか見分けられない ([D30](decisions.md#送り直す回数))。
 - ウィンドウかフォントで大きさが変わると、GUI は新しい大きさを送る。その後は、また 2 回まで送り直す。
 
 ## ウィンドウとアプリ (R5.5, R6)
@@ -697,9 +697,9 @@ GUI は、送り直すかどうかを、その `flush` を描くかどうかよ�
 - `NSUserDefaults` の値は bundle ID ごとに保存される。bundle ID を変えると、保存したウィンドウのフレームは使われなくなる。
 - アプリは、Dock に出る通常のアプリとして動く。最初のフレームでウィンドウを表示するときに、アプリを前面に出す。
 - タイトルバーは透明にし、内容をウィンドウ全体に広げる。信号機のボタンは表示しない。タイトルの文字列も表示しない。`set_title` の値は、表示しなくても NSWindow のタイトルに入れる (R6.3)。
-- ウィンドウのフレームは `setFrameAutosaveName` で保存する。保存名は起動引数 `--instance NAME` で変えられ、既定は `main` である。
+- ウィンドウのフレームは `setFrameAutosaveName` で保存する。保存名は `main` である。
 - 保存されたフレームがなければ、ウィンドウの内側を、[起動時のフォント](#guifont-の書式-r51) の 80 列 24 行に[四辺の余白](#レイアウト-r61)を足した大きさにし、画面の中央に置く。
-- `--instance` とその次の引数は GUI が使い、nvim には渡さない。ほかの引数は、順序を変えずにすべて nvim に渡す (R1.3)。`--instance` の後に引数がなければ、GUI は [起動できないとき](#起動できないとき-r19) の扱いで終わる。`--instance` の次の引数が UTF-8 でないときも、同じように終わる。保存名は NSString なので、UTF-8 の文字列でなければならない。
+- GUI は起動引数を受け付けない。起動引数があれば、GUI は [起動できないとき](#起動できないとき-r19) の扱いで終わる。GUI の起動引数は nvim に渡さない (R1.3)。ファイルは nvim の中で開く。テストが使う `run_inactive` は、保存名を空にし、受け取った引数をすべて nvim に渡す。
 - メニューは作らない。Cmd 付きのキーは `performKeyEquivalent` で受け取り、生のキーとして送る。
 - ウィンドウを閉じる操作 (`performClose:` など) では、`confirm qa` を実行し、閉じる操作を取り消す (R6.4)。
 - アプリの終了の要求 (Dock の「終了」など) でも、`confirm qa` を実行し、終了を取り消す。終了を取り消さないと、nvim の保存していない変更が失われる。

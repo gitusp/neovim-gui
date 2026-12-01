@@ -328,8 +328,8 @@ cargo test -p neovim-gui
 - 別のテストは、プラグインが GUI に要求を送った後も、nvim が入力を処理することを確かめる。`ihello<Esc>` の後に、`:silent! call rpcrequest(nvim_list_uis()[0].chan, 'gui_query')<CR>Abye<Esc>` を 1 回の `Input` で送る。`<CR>` の後のキーは、`rpcrequest` が戻るまで処理されない。GUI がエラーで返事をすると、行 0 が `hellobye` になる (issue #16)。
 - 別のテストは、nvim が GUI に送った要求が 2 つ重なっても、nvim が入力を処理することを確かめる。`call rpcrequest(nvim_list_uis()[0].chan, 'first')` を `Command` で送り、続けて `'second'` を送る同じ形の `Command` を送る。nvim は `first` への返事を待つ間に 2 つ目の `Command` を処理するので、`second` の要求は `first` の中に重なる。テストは 2 つの要求が届くまで扱わずに待ち、まとめて `Session` に渡す。GUI は届いた順に返事をする。その後に `ihello<Esc>` を送ると、行 0 が `hello` になる。`SetClientInfo` を送らない GUI では、nvim は `first` への返事でチャンネルを閉じて終了する。
 - テストが失敗しても nvim は残らない。`Nvim` は drop されるときに、動いている nvim を kill する。
-- 同じコマンドで、`guifont` の照合、文字のラスタライズ、atlas の棚の詰め方、atlas が一杯になったと扱う条件、フレームのインスタンスの列、preedit の並べ方、preedit で atlas が一杯になったときの作り直し、`NSEvent` から `KeyEvent` への変換、引数の引用、`--instance` の解釈の単体テストも動く。
-- 引数の引用のテストは、`SHELL`、`/bin/sh`、`/bin/bash`、`/bin/zsh`、`/bin/dash`、`/bin/ksh` と、`PATH` に fish があれば fish に、`-lc` で引数を渡す。`HOME` と作業ディレクトリは一時ディレクトリにする。どの shell でも、引数が変わらずに届き、引数の中のコマンド置換が動かないことを確かめる ([D38](decisions.md#d38-fish-でも引数を変えずに渡す))。
+- 同じコマンドで、`guifont` の照合、文字のラスタライズ、atlas の棚の詰め方、atlas が一杯になったと扱う条件、フレームのインスタンスの列、preedit の並べ方、preedit で atlas が一杯になったときの作り直し、`NSEvent` から `KeyEvent` への変換、引数の引用、起動引数の解釈の単体テストも動く。
+- 引数の引用のテストは、`SHELL`、`/bin/sh`、`/bin/bash`、`/bin/zsh`、`/bin/dash`、`/bin/ksh` と、`PATH` に fish があれば fish に、`-lc` で引数を渡す。`HOME` と作業ディレクトリは一時ディレクトリにする。どの shell でも、引数が変わらずに届き、引数の中のコマンド置換が動かないことを確かめる ([D39](decisions.md#d39-fish-でも引数を変えずに渡す))。
 
 ## crates/app の AppKit テスト
 
@@ -341,7 +341,7 @@ cargo test -p neovim-gui --test appkit
 
 - `crates/app` は lib と、lib の `run` を呼ぶだけの bin に分かれている。テストは `harness = false` の実行ファイルで、main スレッドで lib の `run_inactive` を呼ぶ。手順は別のスレッドから main のキューに送り、`with_ui` で画面の状態を確かめる。
 - `run_inactive` は `run` と同じ GUI を動かすが、アプリの activation policy を `Prohibited` にし、最初のフレームで `activate` を呼ばない。`Prohibited` のアプリは macOS が前面に出さない。ウィンドウは画面に出るので、描画とスクリーンショットは `run` と同じように確かめられる。bin は `run` を呼ぶので、アプリを前面に出す。
-- nvim は `--clean -n -i NONE` と、確かめるための `-c` と `--cmd` で起動する。nvim が受け付ける `-c` は 10 個までなので、残りは `--cmd` で渡す。`--instance` には空文字列を渡す。保存名が空なら AppKit はウィンドウの位置を保存しないので、テストは defaults に何も残さない。
+- nvim は `--clean -n -i NONE` と、確かめるための `-c` と `--cmd` で起動する。nvim が受け付ける `-c` は 10 個までなので、残りは `--cmd` で渡す。`run_inactive` は保存名を空にし、受け取った引数をそのまま nvim に渡す。保存名が空なら AppKit はウィンドウの位置を保存しないので、テストは defaults に何も残さない。
 - テスト中、アプリは一度も前面に出ない。前面に出ると、ほかのアプリに向けたキーが届くからである ([D17](decisions.md#d17-ctrl-と-cmd-のキーは-performkeyequivalent-で受ける))。
 - 条件を待つ間、テストは確かめるたびに `NSApp.isActive()` が false であることも確かめる。true なら失敗とする。
 - テスト中にウィンドウをクリックすると前面に出るので、触らない。ほかのアプリでキーを打つのはかまわない。

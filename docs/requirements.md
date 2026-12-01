@@ -14,7 +14,7 @@
 |---|---|---|
 | R1.1 | GUI は起動直後に、login shell 経由で `nvim --embed` を起動する。Dock から起動しても、shell で設定した `PATH` が nvim に渡る。 | M |
 | R1.2 | GUI は nvim の起動を先に始め、window と GPU の準備をその間に行う。 | P |
-| R1.3 | GUI は、自分の起動引数のうち GUI 用でないものを、そのまま nvim に渡す。 | M |
+| R1.3 | GUI は起動引数を受け付けない。起動引数を nvim にも渡さない。 | M |
 | R1.4 | nvim が終了したら、GUI も終了する。 | M |
 | R1.5 | GUI は bundle ID を持つ `.app` として起動する。macSKK はアプリ別の設定を bundle ID で見分ける。 | M |
 | R1.6 | GUI は起動時に、アプリの既定値として `ApplePressAndHoldEnabled = NO` を登録する。 | M |
@@ -77,7 +77,7 @@
 | R5.2 | 行間は nvim の `linespace` で決める。単位はポイントにする。 | G |
 | R5.3 | `guifont` と `linespace` が変わったら、atlas を作り直し、`nvim_ui_try_resize` を送る。 | M |
 | R5.4 | フォントにない文字は CoreText に代わりのフォントを探させる。bold と italic の書体がなければ合成する。 | M |
-| R5.5 | タイトルバーは表示しない。ウィンドウの位置と大きさは、インスタンス名ごとに自動保存する。 | M |
+| R5.5 | タイトルバーは表示しない。ウィンドウの位置と大きさは自動保存する。 | M |
 | R5.6 | 表示倍率の違うディスプレイに移ったら、atlas を作り直す。 | M |
 
 ## R6 ウィンドウ
