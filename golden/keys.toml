@@ -940,6 +940,78 @@ chars_ignoring_mods = ""
 mods = []
 expect = "<F12>"
 
+[[key]]
+name = "F13"
+req = ["R3.3"]
+keycode = 0x69
+chars = "\uf710"
+chars_ignoring_mods = "\uf710"
+mods = []
+expect = "<F13>"
+
+[[key]]
+name = "F14"
+req = ["R3.3"]
+keycode = 0x6B
+chars = "\uf711"
+chars_ignoring_mods = "\uf711"
+mods = []
+expect = "<F14>"
+
+[[key]]
+name = "F15"
+req = ["R3.3"]
+keycode = 0x71
+chars = "\uf712"
+chars_ignoring_mods = "\uf712"
+mods = []
+expect = "<F15>"
+
+[[key]]
+name = "F16"
+req = ["R3.3"]
+keycode = 0x6A
+chars = "\uf713"
+chars_ignoring_mods = "\uf713"
+mods = []
+expect = "<F16>"
+
+[[key]]
+name = "F17"
+req = ["R3.3"]
+keycode = 0x40
+chars = "\uf714"
+chars_ignoring_mods = "\uf714"
+mods = []
+expect = "<F17>"
+
+[[key]]
+name = "F18"
+req = ["R3.3"]
+keycode = 0x4F
+chars = "\uf715"
+chars_ignoring_mods = "\uf715"
+mods = []
+expect = "<F18>"
+
+[[key]]
+name = "F19"
+req = ["R3.3"]
+keycode = 0x50
+chars = "\uf716"
+chars_ignoring_mods = "\uf716"
+mods = []
+expect = "<F19>"
+
+[[key]]
+name = "F20"
+req = ["R3.3"]
+keycode = 0x5A
+chars = "\uf717"
+chars_ignoring_mods = "\uf717"
+mods = []
+expect = "<F20>"
+
 # ---------------------------------------------------------------- 修飾付きの特殊キー
 
 [[key]]
@@ -1130,6 +1202,80 @@ chars = ""
 chars_ignoring_mods = ""
 mods = ["shift", "ctrl", "alt", "cmd"]
 expect = "<M-C-S-D-Left>"
+
+[[key]]
+name = "Shift と F13 は <S-F13>"
+req = ["R3.3"]
+keycode = 0x69
+chars = "\uf710"
+chars_ignoring_mods = "\uf710"
+mods = ["shift"]
+expect = "<S-F13>"
+
+[[key]]
+name = "Ctrl と F13"
+req = ["R3.3"]
+keycode = 0x69
+chars = "\uf710"
+chars_ignoring_mods = "\uf710"
+mods = ["ctrl"]
+expect = "<C-F13>"
+
+[[key]]
+name = "Option と F20"
+req = ["R3.3"]
+keycode = 0x5A
+chars = "\uf717"
+chars_ignoring_mods = "\uf717"
+mods = ["alt"]
+expect = "<M-F20>"
+
+# ---------------------------------------------------------------- 変換できない文字
+
+[[key]]
+name = "テンキーの Clear は何も送らない"
+req = ["R3.3"]
+keycode = 0x47
+chars = "\uf739"
+chars_ignoring_mods = "\uf739"
+mods = []
+expect_none = true
+
+[[key]]
+name = "Shift とテンキーの Clear"
+req = ["R3.3"]
+keycode = 0x47
+chars = "\uf739"
+chars_ignoring_mods = "\uf739"
+mods = ["shift"]
+expect_none = true
+
+[[key]]
+name = "Ctrl とテンキーの Clear"
+req = ["R3.3"]
+keycode = 0x47
+chars = "\uf739"
+chars_ignoring_mods = "\uf739"
+mods = ["ctrl"]
+expect_none = true
+
+[[key]]
+name = "Option とテンキーの Clear"
+req = ["R3.3"]
+keycode = 0x47
+chars = "\uf739"
+chars_ignoring_mods = "\uf739"
+mods = ["alt"]
+expect_none = true
+
+[[key]]
+name = "Cmd とテンキーの Clear"
+req = ["R3.3", "R3.10"]
+keycode = 0x47
+chars = "\uf739"
+chars_ignoring_mods = "\uf739"
+mods = ["cmd"]
+expect_none = true
 
 # ---------------------------------------------------------------- 修飾キーだけ
 
