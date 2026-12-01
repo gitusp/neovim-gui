@@ -582,6 +582,33 @@ GUI は、preedit が変わると `flush` を待たずに描き直していた�
 - 空の `insertText`、空の `setMarkedText`、`unmarkText` では、nvim に何も送らないので、次の `flush` が来るとは限らない。これらでは、これまでどおりすぐに描き直す。
 - 確定した文字列と最後の preedit が違うとき、たとえば `k` の preedit が `か` で確定したときは、次の `flush` まで `k` が見える。
 
+## D25 dim は前景色と背景色を半分ずつ混ぜて描く
+
+GitHub issue #9 で、Claude Code の入力欄の placeholder の色が濃いと報告があった。Claude Code は、nvim の `:terminal` の中で動かしている。
+
+2026-12-01 に、nvim 0.12.6 で原因を確かめた。
+
+- Claude Code 2.1.332 は、placeholder の文字列を `dim` で装飾する。配布物の中の placeholder を作る処理で確かめた。
+- 同じ配布物の style の表で、`dim` は SGR 2 で始まり、SGR 22 で終わる。SGR 2 は faint とも呼ぶ。
+- nvim の `:terminal` は、SGR 2 の文字を、`rgb_attr` に `dim: true` を持つ `hl_attr_define` で UI に伝える。`--clean -n -i NONE` の nvim に UI として attach し、`:terminal printf` で SGR 2 の文字を出して確かめた。3 回とも同じだった。
+- GUI は `dim` を読んでいなかった。そのため、dim の文字を、普通の文字と同じ色で描いていた。
+
+terminal によって、dim の描き方は違う。次の 3 つは、2026-12-01 の各 main branch のソースで確かめた。
+
+| terminal | dim の描き方 |
+|---|---|
+| Ghostty | 文字を不透明度 0.5 で背景に重ねる。0.5 は `faint-opacity` の既定値である。macOS では、非線形の値のまま重ねる。 |
+| kitty | 文字を不透明度 0.4 で背景に重ねる。0.4 は `dim_opacity` の既定値である。 |
+| WezTerm | OpenType の太さの値を 300 下げた書体で描く。その書体がなく、Regular 以上の書体で描くときは、文字の色の明るさを 0.5 倍にする。 |
+
+GUI は、Ghostty の既定と同じく、dim の文字を不透明度 0.5 で背景に重ねた色で描く。そのために、前景色を背景色と半分ずつ混ぜる。GUI は sRGB の値のまま重ねるので、混ぜた色で描いた文字は、不透明度 0.5 で重ねた文字と同じ色になる。
+
+- 背景色に近づけるので、明るい背景でも暗い背景でも薄く見える。
+- 明るさを下げる描き方では、明るい背景の dim の文字がかえって濃くなる。今使っている github_light の背景は `#ffffff` である ([D21](#d21-文字の形は-font-smoothing-なしでラスタライズする))。
+- 色だけで決まるので、atlas とフォントは変えない。細い書体を使う描き方では、結果がフォントの書体の揃い方で変わる。
+- 割合は Ghostty の既定値の 0.5 にした。kitty の 0.4 とは見比べていない。
+- github_light の前景色 `#24292f` の dim は、`#929497` になる。
+
 ## D26 アイコンは Neovim のロゴを CC BY 3.0 の表示つきで使う
 
 GitHub issue #6 で、アイコンの希望が出た。Neovim のアイコンを、ライセンスに配慮して使う。
@@ -626,3 +653,9 @@ GUI は次のように示す。
 - [WezTerm wezterm-gui/src/termwindow/webgpu.rs](https://github.com/wezterm/wezterm/blob/main/wezterm-gui/src/termwindow/webgpu.rs)
 - [winit winit-appkit/src/view.rs](https://github.com/rust-windowing/winit/blob/master/winit-appkit/src/view.rs)
 - [Neovim src/nvim/msgpack_rpc/channel.c](https://github.com/neovim/neovim/blob/master/src/nvim/msgpack_rpc/channel.c)
+- [Neovim runtime/doc/api-ui-events.txt](https://github.com/neovim/neovim/blob/master/runtime/doc/api-ui-events.txt)
+- [Ghostty src/config/Config.zig](https://github.com/ghostty-org/ghostty/blob/main/src/config/Config.zig)
+- [kitty kitty/options/definition.py](https://github.com/kovidgoyal/kitty/blob/master/kitty/options/definition.py)
+- [WezTerm config/src/font.rs](https://github.com/wezterm/wezterm/blob/main/config/src/font.rs)
+- [WezTerm wezterm-font/src/parser.rs](https://github.com/wezterm/wezterm/blob/main/wezterm-font/src/parser.rs)
+- [WezTerm wezterm-font/src/lib.rs](https://github.com/wezterm/wezterm/blob/main/wezterm-font/src/lib.rs)
