@@ -58,6 +58,11 @@ impl Session {
         }
     }
 
+    /// Sends the keys and the text that `input` gives (spec.md 「キーイベントの受け方」).
+    pub fn send_keys(&mut self, keys: String) {
+        self.nvim.send(&Request::Input(keys));
+    }
+
     fn send_window(&mut self) {
         let (cols, rows) = self.window;
         self.resize = Some(self.nvim.send(&Request::TryResize { cols, rows }));
