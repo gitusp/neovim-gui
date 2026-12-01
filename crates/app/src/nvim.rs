@@ -410,6 +410,46 @@ mod tests {
         assert_eq!(kind(Some("/bin/zsh")), Ok(OsString::from("/bin/zsh")));
     }
 
+    /// The alert shows the command for the person to paste in a terminal (spec.md 「起動できないとき」).
+    #[test]
+    #[ignore = "fails until the command shows a non-UTF-8 byte as $'\\xNN', not as U+FFFD"]
+    fn zsh_and_bash_read_the_shown_command_as_the_words_that_ran() {
+        let args = [
+            &b"--clean"[..],
+            b"-n",
+            b"-i",
+            b"NONE",
+            b"--badflag",
+            b"\xff.txt",
+            b"it'\xfe\x80",
+        ]
+        .map(|arg| OsString::from_vec(arg.to_vec()));
+        let nvim = spawn(&args, Path::new(env!("CARGO_MANIFEST_DIR")), |_| {})
+            .expect("spawn nvim through $SHELL -lc");
+        let shell = env::var_os("SHELL").expect("SHELL is set");
+        let script = script("exec nvim --embed", &args);
+        let expected =
+            [shell.as_bytes(), b"-lc", script.as_bytes()].map(|word| [word, b"\0"].concat());
+        for terminal in [
+            &["/bin/zsh", "-f"][..],
+            &["/bin/bash", "--noprofile", "--norc"],
+        ] {
+            let out = Command::new(terminal[0])
+                .args(&terminal[1..])
+                .arg("-c")
+                .arg(format!("printf '%s\\0' {}", nvim.command))
+                .env_remove("BASH_ENV")
+                .output()
+                .unwrap();
+            assert_eq!(
+                OsStr::from_bytes(&out.stdout),
+                OsStr::from_bytes(&expected.concat()),
+                "{}",
+                terminal[0]
+            );
+        }
+    }
+
     #[test]
     fn quote_survives_the_login_shell() {
         let args = [
