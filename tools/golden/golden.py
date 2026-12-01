@@ -302,19 +302,20 @@ class Nvim:
             self.msgs.append((obj, self.parsed, end))
             self.parsed = end
 
-    def _response(self, msgid, first):
-        for i in range(first, len(self.msgs)):
-            obj = self.msgs[i][0]
-            if obj[0] == 1 and obj[1] == msgid:
-                return i
-        return None
+    def wait_for(self, found, first, what, timeout=TIMEOUT):
+        """Index into msgs of the first message at or after first that found accepts, waiting up to timeout."""
+        deadline = time.monotonic() + timeout
+        while True:
+            for index in range(first, len(self.msgs)):
+                if found(self.msgs[index][0]):
+                    return index
+            first = len(self.msgs)
+            if not self._read(deadline - time.monotonic()) and time.monotonic() >= deadline:
+                raise Fail(f"no {what} within {timeout}s")
 
     def wait_response(self, msgid, first):
         """Index into msgs of the response to msgid, waiting up to TIMEOUT."""
-        deadline = time.monotonic() + TIMEOUT
-        while (index := self._response(msgid, first)) is None:
-            if not self._read(deadline - time.monotonic()) and time.monotonic() >= deadline:
-                raise Fail(f"no response to request {msgid} within {TIMEOUT}s")
+        index = self.wait_for(lambda m: m[0] == 1 and m[1] == msgid, first, f"response to request {msgid}")
         _, _, error, _ = self.msgs[index][0]
         if error is not None:
             raise Fail(f"nvim returned an error: {error}")
@@ -332,15 +333,6 @@ class Nvim:
             if now >= deadline:
                 raise Fail(f"nvim did not go quiet within {TIMEOUT}s")
             self._read(min(quiet_at, deadline) - now if now < quiet_at else 0.05)
-
-    def wait_notification(self, method, first):
-        deadline = time.monotonic() + TIMEOUT
-        while True:
-            for obj, _, _ in self.msgs[first:]:
-                if obj[0] == 2 and obj[1] == method:
-                    return obj[2]
-            if not self._read(deadline - time.monotonic()) and time.monotonic() >= deadline:
-                raise Fail(f"no {method} notification within {TIMEOUT}s")
 
     def call(self, method, *params, trailing=False):
         """Request with nothing else in flight. Any other message in between is an error, and so is
@@ -690,9 +682,10 @@ def check_text(expect, original):
         for keys in ("i", expect, "<F35>"):
             nv.request("nvim_input", keys)
         try:
-            line = nv.wait_notification("golden_text", first)[0]
+            index = nv.wait_for(lambda m: m[0] == 2 and m[1] == "golden_text", first, "golden_text notification")
         except Fail as e:
             return f"{expect!r}: {e}"
+        line = nv.msgs[index][0][2][0]
     if line != original:
         return f"{expect!r}: insert mode gives {line!r}, want {original!r}"
     return None
