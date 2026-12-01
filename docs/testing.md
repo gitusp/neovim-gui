@@ -91,7 +91,7 @@ bold = true
 - 手順 0 は GUI の起動と同じ要求を送る。`nvim_set_client_info` でチャンネルの種類を `msgpack-rpc` にし、`size` の大きさで `nvim_ui_attach` を送り、`nvim_get_api_info` でチャンネル番号を得て、`crates/core/src/cmdtype_hook.lua` を `nvim_exec_lua` で入れる。フックの Lua はこのファイルだけに置き、Rust と `golden.py` の両方がこのファイルを読む。
 - 手順の種類は `input` (`nvim_input`)、`command` (`nvim_command`)、`lua` (`nvim_exec_lua`)、`resize` (`nvim_ui_try_resize`) のどれか 1 つである。手順の番号は、起動が 0、最初の `[[step]]` が 1 である。
 - nvim は、作業ディレクトリを `/`、`LANG` と `LC_ALL` を `en_US.UTF-8`、XDG のディレクトリと `NVIM_LOG_FILE` を一時ディレクトリにして動かす。
-- 手順は、要求への返事が届き、その後 nvim が 200 ms 何も書かなくなったら終わる。手順 0 は、`nvim_ui_attach` と `nvim_exec_lua` のそれぞれでこれを待つ。`nvim_set_client_info` と `nvim_get_api_info` では返事だけを待つ。`nvim_ui_attach` が届くまで、nvim は要求への返事のほかに何も書かない。全シナリオを 5 回記録したとき、要求から最初の出力までは最大 30.3 ms、手順の中の出力の間隔は最大 18.6 ms だった。200 ms はその 6 倍以上である。
+- 手順は、要求への返事が届き、その後 nvim が 200 ms 何も書かなくなったら終わる。手順 0 は、`nvim_ui_attach` と `nvim_exec_lua` のそれぞれでこれを待つ。`nvim_set_client_info` と `nvim_get_api_info` では返事だけを待つ。`nvim_ui_attach` が届くまで、nvim は要求への返事のほかに何も書かない。nvim 0.12.6 を、各シナリオの起動引数で 3 回ずつ、合わせて 33 回起動して確かめた。`nvim_set_client_info` の返事の後、attach せずに 1 秒待つと、nvim が書いたバイトは 33 回とも 0 だった。全シナリオを 5 回記録したとき、要求から最初の出力までは最大 30.3 ms、手順の中の出力の間隔は最大 18.6 ms だった。200 ms はその 6 倍以上である。
 - `probe` は、その手順の後の状態について、期待値を要件から手で書いたものである。書いた項目だけを比べる。
 	- `foreground`、`background`、`special` は色の整数か、色が指定されていないことを表す `"none"` を書く。`bold` などの属性は真偽値を書く。これらは `Ui::hl(row, col)` と比べるので、`row` と `col` が必要である。
 	- `default_colors = [fg, bg, sp]` は `Ui::default_colors` と比べる。
