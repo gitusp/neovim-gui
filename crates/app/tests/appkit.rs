@@ -593,12 +593,10 @@ fn char_key(c: char) -> Key {
         'm' => (0x2E, "m", NONE),
         'n' => (0x2D, "n", NONE),
         'o' => (0x1F, "o", NONE),
-        'q' => (0x0C, "q", NONE),
         's' => (0x01, "s", NONE),
         't' => (0x11, "t", NONE),
         'w' => (0x0D, "w", NONE),
         ' ' => (0x31, " ", NONE),
-        '!' => (0x12, "!", SHIFT),
         ':' => (0x29, ":", SHIFT),
         _ => panic!("no key for {c:?}"),
     };
