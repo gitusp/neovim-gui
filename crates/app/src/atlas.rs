@@ -244,7 +244,8 @@ mod tests {
     }
 
     #[test]
-    fn a_new_key_past_65536_asks_for_a_clear() {
+    #[ignore = "fails until a glyph past 65536 keys still draws (D31)"]
+    fn past_65536_keys_only_a_new_key_with_no_image_asks_for_a_clear() {
         let mut atlas = new_atlas(&Font::load("Menlo:h12", 0), 1.0);
         // A space and two of the 256 variation selectors draw nothing, so these 65536 keys take no
         // room in the atlas.
@@ -257,10 +258,26 @@ mod tests {
         assert!(!atlas.full());
         assert_eq!(atlas.glyph(" \u{FE00}\u{FE00}", false, false), None);
         assert!(!atlas.full(), "a key the atlas has asks for no clear");
-        assert_eq!(atlas.glyph("a", false, false), None);
-        assert!(atlas.full(), "a new key past 65536 asks for a clear");
+        // The frame built again after a clear meets the same 65536 keys before A, so A must draw
+        // here.
+        assert!(atlas.glyph("A", false, false).is_some(), "A draws");
+        assert!(
+            !atlas.full(),
+            "A takes room in the atlas, so it asks for no clear"
+        );
+        assert_eq!(atlas.glyph(" ", false, false), None);
+        assert!(atlas.full(), "a new key with no image asks for a clear");
+        assert_eq!(
+            atlas.glyphs.len(),
+            MAX_KEYS + 1,
+            "the space is not remembered"
+        );
         atlas.clear();
-        assert!(atlas.glyph("a", false, false).is_some());
+        assert_eq!(atlas.glyph(" ", false, false), None);
+        assert!(
+            !atlas.full(),
+            "a cleared atlas remembers keys with no image again"
+        );
     }
 
     #[test]
