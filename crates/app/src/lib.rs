@@ -173,7 +173,7 @@ impl App {
     }
 
     fn fit(&mut self) {
-        self.session.fit(fit_grid(&self.window, self.font.cell));
+        self.session.fit(fit_grid(&self.view, self.font.cell));
     }
 }
 
@@ -434,12 +434,8 @@ fn create_window(
 }
 
 /// The grid size that fits the window's content (spec.md 「レイアウト」).
-fn fit_grid(window: &NSWindow, cell: (f64, f64)) -> (u16, u16) {
-    let size = window
-        .contentView()
-        .expect("an NSWindow has a content view")
-        .frame()
-        .size;
+fn fit_grid(view: &GridView, cell: (f64, f64)) -> (u16, u16) {
+    let size = view.frame().size;
     grid_inside((size.width, size.height), cell)
 }
 
@@ -521,7 +517,7 @@ fn start(args: impl Iterator<Item = OsString>, activate: bool) {
     let font = Font::load(STARTUP_GUIFONT, 0);
     let (window, view) = create_window(mtm, &instance, font.cell);
     APP.set(Some(App {
-        session: Session::start(nvim, fit_grid(&window, font.cell)),
+        session: Session::start(nvim, fit_grid(&view, font.cell)),
         font,
         font_source: (STARTUP_GUIFONT.to_owned(), 0),
         window: window.clone(),
