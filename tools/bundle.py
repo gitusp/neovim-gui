@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Builds target/release/neovim-gui.app (docs/spec.md 「.app (R1.5)」).
+"""Builds neovim-gui.app next to the executable cargo builds (docs/spec.md 「.app (R1.5)」).
 
 macSKK and Karabiner-Elements tell apps apart by bundle ID, so the GUI runs as an .app with
-the bundle ID io.github.gitusp.neovim-gui. This script writes nothing outside target/.
+the bundle ID io.github.gitusp.neovim-gui. This script writes nothing outside cargo's output
+directory.
 """
 
+import json
 import plistlib
 import shutil
 import subprocess
@@ -12,8 +14,6 @@ import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-RELEASE = ROOT / "target" / "release"
-APP = RELEASE / "neovim-gui.app"
 ICON = ROOT / "assets" / "icon" / "AppIcon.icns"
 
 INFO = {
@@ -31,20 +31,30 @@ INFO = {
 
 
 def main() -> int:
-    build = ["cargo", "build", "--release", "-p", "neovim-gui"]
-    if subprocess.run(build, cwd=ROOT).returncode != 0:
+    build = [
+        "cargo", "build", "--release", "-p", "neovim-gui",
+        "--message-format=json-render-diagnostics",
+    ]
+    result = subprocess.run(build, cwd=ROOT, stdout=subprocess.PIPE, text=True)
+    if result.returncode != 0:
         return 1
+    [executable] = [
+        Path(m["executable"])
+        for m in map(json.loads, result.stdout.splitlines())
+        if m["reason"] == "compiler-artifact" and m["target"]["kind"] == ["bin"]
+    ]
+    app = executable.parent / "neovim-gui.app"
     # Start from an empty bundle, so no file from an older build stays in it.
-    shutil.rmtree(APP, ignore_errors=True)
-    macos = APP / "Contents" / "MacOS"
+    shutil.rmtree(app, ignore_errors=True)
+    macos = app / "Contents" / "MacOS"
     macos.mkdir(parents=True)
-    shutil.copy2(RELEASE / "neovim-gui", macos / "neovim-gui")
-    resources = APP / "Contents" / "Resources"
+    shutil.copy2(executable, macos / "neovim-gui")
+    resources = app / "Contents" / "Resources"
     resources.mkdir()
     shutil.copy2(ICON, resources / "AppIcon.icns")
-    with open(APP / "Contents" / "Info.plist", "wb") as f:
+    with open(app / "Contents" / "Info.plist", "wb") as f:
         plistlib.dump(INFO, f)
-    print(APP)
+    print(app)
     return 0
 
 
