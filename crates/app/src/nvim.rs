@@ -1,5 +1,6 @@
 use std::env;
 use std::io::{self, ErrorKind, Read, Write};
+use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
@@ -19,9 +20,11 @@ pub struct Nvim {
 }
 
 /// Starts `nvim --embed` through `$SHELL -lc`, so nvim sees the PATH from the login shell (R1.1).
+/// `from` is the GUI's working directory, and nvim starts there.
 /// A reader thread hands each read of nvim's stdout to `on_output`, then `Output::Exited` at EOF.
 pub fn spawn(
     args: &[String],
+    from: &Path,
     mut on_output: impl FnMut(Output) + Send + 'static,
 ) -> io::Result<Nvim> {
     let shell = env::var_os("SHELL")
@@ -40,6 +43,7 @@ pub fn spawn(
     let mut child = Command::new(shell)
         .arg("-lc")
         .arg(script)
+        .current_dir(from)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()?;
@@ -105,7 +109,56 @@ fn quote(arg: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+    use std::path::PathBuf;
+    use std::time::Duration;
+
+    use neovim_gui_core::rpc::{Decoder, Message, Value};
+
     use super::*;
+
+    /// The directory that nvim reports from `getcwd()` when the GUI starts in `from`.
+    fn nvim_dir(from: &Path) -> PathBuf {
+        let (tx, output) = mpsc::channel();
+        let args = ["--clean", "-n", "-i", "NONE"].map(String::from);
+        let mut nvim = spawn(&args, from, move |out| {
+            let _ = tx.send(out);
+        })
+        .expect("spawn nvim through $SHELL -lc");
+        nvim.send(&Request::Command(
+            "call rpcnotify(0, 'cwd', getcwd())".to_owned(),
+        ));
+        let mut decoder = Decoder::new();
+        loop {
+            match output.recv_timeout(Duration::from_secs(10)) {
+                Ok(Output::Bytes(bytes)) => decoder.push(&bytes),
+                Ok(Output::Exited) => panic!("nvim exited before it sent getcwd()"),
+                Err(_) => panic!("no getcwd() from nvim within 10 s"),
+            }
+            for msg in decoder.by_ref() {
+                if let Message::Notification { method, params } = msg
+                    && method == "cwd"
+                    && let [Value::Str(dir)] = &params[..]
+                {
+                    return PathBuf::from(dir);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn nvim_starts_in_the_guis_working_directory() {
+        let src = fs::canonicalize(concat!(env!("CARGO_MANIFEST_DIR"), "/src")).unwrap();
+        assert_eq!(nvim_dir(&src), src);
+    }
+
+    /// Dock, Finder, and `open` start the GUI in `/` (R1.8).
+    #[test]
+    #[ignore = "fails until nvim starts in $HOME when the GUI starts in / (R1.8)"]
+    fn nvim_starts_in_home_when_the_gui_starts_in_root() {
+        let home = env::var_os("HOME").expect("HOME is set");
+        assert_eq!(nvim_dir(Path::new("/")), fs::canonicalize(home).unwrap());
+    }
 
     #[test]
     fn quote_survives_the_login_shell() {

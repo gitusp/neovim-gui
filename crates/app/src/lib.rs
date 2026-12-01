@@ -8,9 +8,10 @@ mod session;
 mod view;
 
 use std::cell::RefCell;
+use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex};
-use std::{mem, process, thread};
+use std::{env, mem, process, thread};
 
 use dispatch2::DispatchQueue;
 use neovim_gui_core::font::grid_size;
@@ -470,9 +471,11 @@ pub fn run_inactive(args: impl Iterator<Item = String>) {
 
 fn start(args: impl Iterator<Item = String>, activate: bool) {
     let (instance, nvim_args) = parse_args(args).unwrap_or_else(|err| fail(&err));
+    // A working directory that no longer exists counts as / (spec.md 「起動の順序」 step 1).
+    let from = env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
     // R1.2: nvim starts first, and the window is built while it boots.
     let inbox = Arc::new(Inbox::default());
-    let nvim = nvim::spawn(&nvim_args, move |output| forward(&inbox, output))
+    let nvim = nvim::spawn(&nvim_args, &from, move |output| forward(&inbox, output))
         .unwrap_or_else(|err| fail(&format!("cannot start nvim: {err}")));
     // R7.1: the Metal objects are made off the main thread, which AppKit keeps busy until run.
     let (gpu_sender, gpu) = mpsc::sync_channel(1);
