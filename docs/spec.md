@@ -38,7 +38,7 @@ reader が nvim の stdout の終わりを読んだら、main は GUI を終了�
 
 ### 起動の順序 (R1.1, R1.2, R1.8, R4.7)
 
-1. `$SHELL -lc 'exec nvim --embed …'` で nvim を起動する。`…` には GUI 用でない起動引数を入れる。各引数は `'` で囲み、引数の中の `'` は `'\''` と書く。`SHELL` が設定されていないか空なら、GUI は shell を推測しない。理由を標準エラーに書き、終了コード 1 で終わる。nvim と shell の標準エラーは、GUI の標準エラーをそのまま使う。nvim は GUI と同じ作業ディレクトリで起動する。ただし、GUI の作業ディレクトリが `/` なら、nvim は `HOME` のディレクトリで起動する (R1.8)。Dock、Finder、`open` は、アプリを `/` で起動するからである。`HOME` が設定されていないか空なら、`/` のままにする。GUI の作業ディレクトリが消えていて読めないときは、`/` と同じに扱う。
+1. `$SHELL -lc 'exec nvim --embed …'` で nvim を起動する。`…` には GUI 用でない起動引数を入れる。各引数は `'` で囲み、引数の中の `'` は `'\''` と書く。引数は UTF-8 でなくてもよい。GUI は引数のバイト列を変えずに渡す。`SHELL` が設定されていないか空なら、GUI は shell を推測しない。理由を標準エラーに書き、終了コード 1 で終わる。nvim と shell の標準エラーは、GUI の標準エラーをそのまま使う。nvim は GUI と同じ作業ディレクトリで起動する。ただし、GUI の作業ディレクトリが `/` なら、nvim は `HOME` のディレクトリで起動する (R1.8)。Dock、Finder、`open` は、アプリを `/` で起動するからである。`HOME` が設定されていないか空なら、`/` のままにする。GUI の作業ディレクトリが消えていて読めないときは、`/` と同じに扱う。
 2. NSWindow を作り、保存されたフレームを読み込む。ウィンドウはまだ表示しない。[起動時のフォント](#guifont-の書式-r51) とウィンドウの内側の大きさから `cols` と `rows` を計算し、`UiAttach` と `GetApiInfo` を続けて送る。`GetApiInfo` の返事が届いたら、`result` の先頭の要素を自分のチャンネル番号とする。その番号で `InstallCmdtypeHook` を送り、[cmdline の種類のフック](#cmdline-の種類) を入れる。要求の中身は [nvim に送る要求](#nvim-に送る要求-r21) にある。
 3. nvim の起動を待つ間に、GPU スレッドが Metal の device、command queue、pipeline を作る。shader は起動のたびにソースからコンパイルする。main は手順 1 の直後に GPU スレッドを起動し、最初のフレームを描くときに結果を受け取る。main は手順 2 の AppKit の準備で止まっているので、GPU の準備を main に足さない (R1.2, R7.1)。CAMetalLayer は、手順 2 でウィンドウの内容のビューと一緒に main で作る。
 4. `Ui::handle` が true を返したとき、`Ui::guifont` か `Ui::linespace` が今のフォントを作った値と違えば、フォントを読み直し、grid の大きさを計算し直す。大きさが変われば `TryResize` を送る。nvim は attach の後の最初の redraw の通知で `guifont` と `linespace` を送るので、最初の `flush` の時点では両方の値が分かっている ([D8](decisions.md#d8-見た目は-initlua-の-guifont-と-linespace-で決める))。起動の後に値が変わったときも、同じ手順で扱う (R5.3)。
@@ -498,7 +498,7 @@ rows = max(1, floor((window_height - 2 × padding) / cell_height))
 - タイトルバーは透明にし、内容をウィンドウ全体に広げる。信号機のボタンは表示しない。タイトルの文字列も表示しない。`set_title` の値は、表示しなくても NSWindow のタイトルに入れる (R6.3)。
 - ウィンドウのフレームは `setFrameAutosaveName` で保存する。保存名は起動引数 `--instance NAME` で変えられ、既定は `main` である。
 - 保存されたフレームがなければ、ウィンドウの内側を、[起動時のフォント](#guifont-の書式-r51) の 80 列 24 行に[四辺の余白](#レイアウト-r61)を足した大きさにし、画面の中央に置く。
-- `--instance` とその次の引数は GUI が使い、nvim には渡さない。ほかの引数は、順序を変えずにすべて nvim に渡す (R1.3)。`--instance` の後に引数がなければ、GUI は理由を標準エラーに書き、終了コード 1 で終わる。
+- `--instance` とその次の引数は GUI が使い、nvim には渡さない。ほかの引数は、順序を変えずにすべて nvim に渡す (R1.3)。`--instance` の後に引数がなければ、GUI は理由を標準エラーに書き、終了コード 1 で終わる。`--instance` の次の引数が UTF-8 でないときも、同じように終わる。保存名は NSString なので、UTF-8 の文字列でなければならない。
 - メニューは作らない。Cmd 付きのキーは `performKeyEquivalent` で受け取り、生のキーとして送る。
 - ウィンドウを閉じる操作 (`performClose:` など) では、`confirm qa` を実行し、閉じる操作を取り消す (R6.4)。
 - アプリの終了の要求 (Dock の「終了」など) でも、`confirm qa` を実行し、終了を取り消す。終了を取り消さないと、nvim の保存していない変更が失われる。
