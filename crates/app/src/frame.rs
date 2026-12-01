@@ -21,7 +21,8 @@ pub struct Instance {
     pub rect: [f32; 4],
     /// x, y, width, and height in atlas pixels. Solid ignores it.
     pub atlas: [f32; 4],
-    /// Opaque RGB in 0..=1, with alpha 1.
+    /// RGBA in 0..=1, with RGB premultiplied by alpha. Alpha is 1 except for the shades ░, ▒, and
+    /// ▓ (spec.md 「ブロック要素」).
     pub color: [f32; 4],
     pub kind: Kind,
     _pad: [u32; 3],
@@ -221,7 +222,8 @@ fn wide(ui: &Ui, (row, col): (u16, u16)) -> bool {
 
 /// One cell's text in `color` over `span`, the rect of the one or two cells it takes. The grid,
 /// the preedit, and the Block cursor over either draw text here, so they follow one rule. A space
-/// draws nothing and never reaches the atlas (spec.md 「描画」).
+/// draws nothing (spec.md 「描画」). A block element draws as rects that fill `span` (spec.md
+/// 「ブロック要素」). Neither reaches the atlas.
 pub fn text(
     metrics: &Metrics,
     glyphs: &mut impl Glyphs,
@@ -234,9 +236,68 @@ pub fn text(
     if text.is_empty() || text == " " {
         return;
     }
-    if let Some(glyph) = glyphs.glyph(text, bold, italic) {
+    if let Some((rects, quarters)) = block_element(text) {
+        let [x, y, width, height] = span;
+        // Rects that share an edge compute it the same way, so they meet with no gap.
+        let edge = |start: f32, length: f32, n: u8| start + (length * f32::from(n) / 8.0).round();
+        let opacity = f32::from(quarters) / 4.0;
+        for &[left, top, right, bottom] in rects {
+            let [x0, x1] = [left, right].map(|n| edge(x, width, n));
+            let [y0, y1] = [top, bottom].map(|n| edge(y, height, n));
+            let solid = Instance::solid([x0, y0, x1 - x0, y1 - y0], color);
+            out.push(Instance {
+                color: solid.color.map(|c| c * opacity),
+                ..solid
+            });
+        }
+    } else if let Some(glyph) = glyphs.glyph(text, bold, italic) {
         out.push(place(&glyph, metrics, span, color));
     }
+}
+
+/// The rects of a cell whose text is one block element, as `[left, top, right, bottom]` in
+/// eighths of the cell, and their opacity in quarters (spec.md 「ブロック要素」).
+fn block_element(text: &str) -> Option<(&'static [[u8; 4]], u8)> {
+    let mut chars = text.chars();
+    let (Some(c), None) = (chars.next(), chars.next()) else {
+        return None;
+    };
+    let element: (&[[u8; 4]], u8) = match c {
+        '▀' => (&[[0, 0, 8, 4]], 4),
+        '▁' => (&[[0, 7, 8, 8]], 4),
+        '▂' => (&[[0, 6, 8, 8]], 4),
+        '▃' => (&[[0, 5, 8, 8]], 4),
+        '▄' => (&[[0, 4, 8, 8]], 4),
+        '▅' => (&[[0, 3, 8, 8]], 4),
+        '▆' => (&[[0, 2, 8, 8]], 4),
+        '▇' => (&[[0, 1, 8, 8]], 4),
+        '█' => (&[[0, 0, 8, 8]], 4),
+        '▉' => (&[[0, 0, 7, 8]], 4),
+        '▊' => (&[[0, 0, 6, 8]], 4),
+        '▋' => (&[[0, 0, 5, 8]], 4),
+        '▌' => (&[[0, 0, 4, 8]], 4),
+        '▍' => (&[[0, 0, 3, 8]], 4),
+        '▎' => (&[[0, 0, 2, 8]], 4),
+        '▏' => (&[[0, 0, 1, 8]], 4),
+        '▐' => (&[[4, 0, 8, 8]], 4),
+        '░' => (&[[0, 0, 8, 8]], 1),
+        '▒' => (&[[0, 0, 8, 8]], 2),
+        '▓' => (&[[0, 0, 8, 8]], 3),
+        '▔' => (&[[0, 0, 8, 1]], 4),
+        '▕' => (&[[7, 0, 8, 8]], 4),
+        '▖' => (&[[0, 4, 4, 8]], 4),
+        '▗' => (&[[4, 4, 8, 8]], 4),
+        '▘' => (&[[0, 0, 4, 4]], 4),
+        '▙' => (&[[0, 0, 4, 8], [4, 4, 8, 8]], 4),
+        '▚' => (&[[0, 0, 4, 4], [4, 4, 8, 8]], 4),
+        '▛' => (&[[0, 0, 8, 4], [0, 4, 4, 8]], 4),
+        '▜' => (&[[0, 0, 8, 4], [4, 4, 8, 8]], 4),
+        '▝' => (&[[4, 0, 8, 4]], 4),
+        '▞' => (&[[4, 0, 8, 4], [0, 4, 4, 8]], 4),
+        '▟' => (&[[4, 0, 8, 8], [0, 4, 4, 8]], 4),
+        _ => return None,
+    };
+    Some(element)
 }
 
 /// The glyph with its advance centered on `span` (spec.md 「セルの位置」).
@@ -757,5 +818,127 @@ mod tests {
         // The cursor can sit past the grid between a grid_resize and the next grid_cursor_goto.
         cursor_at(&mut ui, (5, 9), 0);
         assert_eq!(build(&ui, &METRICS, &mut glyphs()), hidden);
+    }
+
+    fn kinds_rects_colors(frame: &[Instance]) -> Vec<(Kind, [f32; 4], [f32; 4])> {
+        frame.iter().map(|i| (i.kind, i.rect, i.color)).collect()
+    }
+
+    #[test]
+    fn a_block_element_fills_eighths_of_its_cell_in_the_foreground() {
+        // 13 and 33 are odd, so the edges at 4 eighths round 6.5 and 16.5 up.
+        let metrics = Metrics {
+            cell: (13.0, 33.0),
+            ..METRICS
+        };
+        let red_bold_italic = map(&[
+            ("foreground", int(0xff0000)),
+            ("bold", Value::Bool(true)),
+            ("italic", Value::Bool(true)),
+        ]);
+        let ui = ui(
+            DEFAULTS,
+            vec![(1, red_bold_italic)],
+            vec![cell("▙", 1), cell("▕", 1), cell("▌", 1), cell("", 1)],
+        );
+        let red = rgba(0xff0000);
+        assert_eq!(
+            kinds_rects_colors(&build(&ui, &metrics, &mut glyphs())),
+            [
+                // ▙ is [0, 0, 4, 8] and [4, 4, 8, 8]. Bold and italic change neither.
+                (Kind::Solid, [0.0, 0.0, 7.0, 33.0], red),
+                (Kind::Solid, [7.0, 17.0, 6.0, 16.0], red),
+                // ▕ is [7, 0, 8, 8], and 13 × 7 / 8 = 11.375 rounds to 11.
+                (Kind::Solid, [24.0, 0.0, 2.0, 33.0], red),
+                // ▌ is [0, 0, 4, 8] of both cells of a wide character.
+                (Kind::Solid, [26.0, 0.0, 13.0, 33.0], red),
+            ]
+        );
+    }
+
+    #[test]
+    fn block_elements_in_neighboring_cells_meet_with_no_gap_or_overlap() {
+        // Columns are 8 and 7 pixels wide, and rows 17 and 16 pixels high.
+        let metrics = Metrics {
+            cell: (7.5, 16.5),
+            ..METRICS
+        };
+        let mut ui = ui(
+            DEFAULTS,
+            vec![],
+            vec![cell("▐", 0), cell("▌", 0), cell("▄", 0)],
+        );
+        let below = Value::Array(vec![cell("▀", 0)]);
+        let line = vec![int(1), int(1), int(2), below, Value::Bool(false)];
+        ui.handle(&redraw(vec![
+            ("grid_line", vec![line]),
+            ("flush", vec![vec![]]),
+        ]));
+        let rects: Vec<_> = build(&ui, &metrics, &mut glyphs())
+            .iter()
+            .map(|i| i.rect)
+            .collect();
+        assert_eq!(
+            rects,
+            [
+                // ▐ ends where ▌ starts, on the column edge at 8.
+                [4.0, 0.0, 4.0, 17.0],
+                [8.0, 0.0, 4.0, 17.0],
+                // ▄ ends where ▀ starts, on the row edge at 17.
+                [15.0, 9.0, 8.0, 8.0],
+                [15.0, 17.0, 8.0, 8.0],
+            ]
+        );
+    }
+
+    #[test]
+    fn shades_cover_the_cell_in_the_foreground_at_their_opacity() {
+        let white = map(&[("foreground", int(0xffffff))]);
+        let ui = ui(
+            DEFAULTS,
+            vec![(1, white)],
+            vec![cell("░", 1), cell("▒", 1), cell("▓", 1)],
+        );
+        // The colors are premultiplied, as the shader's blend expects.
+        assert_eq!(
+            kinds_rects_colors(&build(&ui, &METRICS, &mut glyphs())),
+            [
+                (Kind::Solid, [0.0, 0.0, 10.0, 20.0], [0.25; 4]),
+                (Kind::Solid, [10.0, 0.0, 10.0, 20.0], [0.5; 4]),
+                (Kind::Solid, [20.0, 0.0, 10.0, 20.0], [0.75; 4]),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_block_cursor_redraws_a_block_element_in_its_foreground() {
+        let hls = vec![(1, map(&[("foreground", int(0xff0000))]))];
+        let mut ui = ui(DEFAULTS, hls, vec![cell("a", 1), cell("▞", 1)]);
+        cursor_at(&mut ui, (0, 1), 0);
+        assert_eq!(
+            cursor_of(&mut ui),
+            [
+                (Kind::Solid, [10.0, 0.0, 10.0, 20.0], rgba(0xff0000)),
+                // ▞ is [4, 0, 8, 4] and [0, 4, 4, 8].
+                (Kind::Solid, [15.0, 0.0, 5.0, 10.0], rgba(0x202020)),
+                (Kind::Solid, [10.0, 10.0, 5.0, 10.0], rgba(0x202020)),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_block_element_with_a_zero_width_character_draws_the_glyph() {
+        let ui = ui(DEFAULTS, vec![], vec![cell("█\u{301}", 0), cell("█", 0)]);
+        let drawn: Vec<_> = build(&ui, &METRICS, &mut glyphs())
+            .iter()
+            .map(|i| (i.kind, i.rect))
+            .collect();
+        assert_eq!(
+            drawn,
+            [
+                (Kind::Mask, [2.0, 3.0, 6.0, 14.0]),
+                (Kind::Solid, [10.0, 0.0, 10.0, 20.0]),
+            ]
+        );
     }
 }

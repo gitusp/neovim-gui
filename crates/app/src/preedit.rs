@@ -313,4 +313,20 @@ mod tests {
         assert!(draw("a", 0, &anchor((2, 0), CursorShape::Block)).is_empty());
         assert!(draw("a", 0, &anchor((0, 8), CursorShape::Block)).is_empty());
     }
+
+    #[test]
+    fn a_block_element_draws_as_rects_under_the_block_cursor_too() {
+        let at = anchor((0, 0), CursorShape::Block);
+        assert_eq!(
+            draw("▐", 0, &at),
+            [
+                (Kind::Solid, [0.0, 0.0, 10.0, 20.0], rgba(BG)),
+                // ▐ is [4, 0, 8, 8].
+                (Kind::Solid, [5.0, 0.0, 5.0, 20.0], rgba(FG)),
+                (Kind::Solid, [0.0, 17.0, 10.0, 1.0], rgba(FG)),
+                (Kind::Solid, [0.0, 0.0, 10.0, 20.0], rgba(FG)),
+                (Kind::Solid, [5.0, 0.0, 5.0, 20.0], rgba(BG)),
+            ]
+        );
+    }
 }
