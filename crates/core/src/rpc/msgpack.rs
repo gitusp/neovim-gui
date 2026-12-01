@@ -133,7 +133,8 @@ impl Head {
             0xcb => (Head::Float(f64::from_bits(uint(8)?)), 9),
             0xcc..=0xcf => {
                 let n = width(0xcc);
-                (Head::Int(uint(n)? as i64), 1 + n)
+                let int = i64::try_from(uint(n)?).map_or(Head::Nil, Head::Int);
+                (int, 1 + n)
             }
             0xd0..=0xd3 => {
                 let n = width(0xd0);
@@ -399,7 +400,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "fails until the decoder reads a uint64 above i64::MAX as Nil"]
     fn a_uint64_reads_as_int_up_to_i64_max_and_as_nil_above() {
         let uint64 = |n: u64| [&[0xcf][..], &n.to_be_bytes()].concat();
         let bytes = [
