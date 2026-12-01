@@ -23,7 +23,7 @@ use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
 use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
-    NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate,
+    NSAlert, NSApplication, NSApplicationActivationPolicy, NSApplicationDelegate,
     NSApplicationTerminateReply, NSBackingStoreType, NSWindow, NSWindowButton, NSWindowDelegate,
     NSWindowStyleMask, NSWindowTitleVisibility,
 };
@@ -217,6 +217,17 @@ fn forward(inbox: &Arc<Inbox>, output: Output) {
             let mtm = MainThreadMarker::new().expect("the main queue runs on the main thread");
             with_app(|app| app.nvim_exited = true);
             NSApplication::sharedApplication(mtm).terminate(None);
+        }),
+        Output::Failed(status) => DispatchQueue::main().exec_async(move || {
+            let (command, activate) =
+                with_app(|app| (app.session.nvim.command.clone(), app.activate));
+            fail(
+                &format!(
+                    "{command} ended with {status} before nvim wrote anything. Run it in a \
+                     terminal to see why."
+                ),
+                activate,
+            );
         }),
     }
 }
@@ -454,8 +465,21 @@ fn parse_args(mut args: impl Iterator<Item = OsString>) -> Result<(String, Vec<O
     Ok((instance, nvim_args))
 }
 
-fn fail(message: &str) -> ! {
+/// Tells the person why the GUI cannot run nvim, then ends with 1 (spec.md 「起動できないとき」).
+/// A GUI started from the Dock shows no stderr, so the reason also goes in an alert, unless
+/// `activate` is false for `run_inactive`.
+fn fail(message: &str, activate: bool) -> ! {
     eprintln!("neovim-gui: {message}");
+    if activate {
+        let mtm = MainThreadMarker::new().expect("the GUI runs on the main thread");
+        let app = NSApplication::sharedApplication(mtm);
+        app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
+        app.activate();
+        let alert = NSAlert::new(mtm);
+        alert.setMessageText(&NSString::from_str("neovim-gui cannot start"));
+        alert.setInformativeText(&NSString::from_str(message));
+        alert.runModal();
+    }
     process::exit(1);
 }
 
@@ -474,13 +498,13 @@ pub fn run_inactive(args: impl Iterator<Item = OsString>) {
 }
 
 fn start(args: impl Iterator<Item = OsString>, activate: bool) {
-    let (instance, nvim_args) = parse_args(args).unwrap_or_else(|err| fail(&err));
+    let (instance, nvim_args) = parse_args(args).unwrap_or_else(|err| fail(&err, activate));
     // A working directory that no longer exists counts as / (spec.md 「起動の順序」 step 1).
     let from = env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
     // R1.2: nvim starts first, and the window is built while it boots.
     let inbox = Arc::new(Inbox::default());
     let nvim = nvim::spawn(&nvim_args, &from, move |output| forward(&inbox, output))
-        .unwrap_or_else(|err| fail(&format!("cannot start nvim: {err}")));
+        .unwrap_or_else(|err| fail(&format!("cannot start nvim: {err}"), activate));
     // R7.1: the Metal objects are made off the main thread, which AppKit keeps busy until run.
     let (gpu_sender, gpu) = mpsc::sync_channel(1);
     thread::spawn(move || gpu_sender.send(Gpu::new()));

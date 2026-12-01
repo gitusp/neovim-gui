@@ -138,7 +138,9 @@ mod tests {
             while !self.session.until_last_flush(&mut effects) {
                 match self.recv(what, deadline) {
                     Output::Bytes(bytes) => self.session.push(&bytes),
-                    Output::Exited => panic!("nvim exited while waiting for {what}"),
+                    Output::Exited | Output::Failed(_) => {
+                        panic!("nvim exited while waiting for {what}")
+                    }
                 }
             }
             assert_eq!(effects, [], "Input has no preedit to discard");
