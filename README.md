@@ -24,7 +24,7 @@ cargo test -p neovim-gui
 python3 tools/bundle.py
 ```
 
-`target/release/neovim-gui.app` ができる。bundle ID は `io.github.gitusp.neovim-gui` である。`/Applications` などに置くのは、使う人が行う。
+既定では `target/release/neovim-gui.app` ができる。`CARGO_TARGET_DIR` などで cargo の出力先を変えたときは、その中の実行ファイルの隣にできる。`build.target` に複数のターゲットを書いたときは、ターゲットごとに `.app` ができる。`bundle.py` は、作った `.app` のパスを最後に表示する。bundle ID は `io.github.gitusp.neovim-gui` である。`/Applications` などに置くのは、使う人が行う。
 
 ## ライセンス
 
