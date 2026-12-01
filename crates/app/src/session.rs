@@ -30,8 +30,9 @@ pub struct Session {
 }
 
 impl Session {
-    /// Sends `UiAttach` and `GetApiInfo` (spec.md 「起動の順序」 step 2).
+    /// Sends `SetClientInfo`, `UiAttach` and `GetApiInfo` (spec.md 「起動の順序」 step 2).
     pub fn start(mut nvim: Nvim, (cols, rows): (u16, u16)) -> Session {
+        nvim.send(&Request::SetClientInfo);
         let resize = Some(nvim.send(&Request::UiAttach { cols, rows }));
         let api_info = Some(nvim.send(&Request::GetApiInfo));
         Session {
@@ -415,7 +416,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "nvim closes the channel at the answer to the outer request"]
     fn nvim_takes_input_after_two_nested_requests_to_the_gui() {
         let mut h = Harness::start((40, 8));
         h.next_flush("the first flush", Instant::now() + WAIT);
