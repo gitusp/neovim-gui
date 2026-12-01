@@ -49,7 +49,6 @@ struct App {
     window: Retained<NSWindow>,
     view: Retained<GridView>,
     drawing: Drawing,
-    shown: bool,
     /// The input method's marked text, drawn over the last frame (R4.3).
     preedit: Option<Preedit>,
     /// Set when nvim's process ends. From then on the GUI may quit (R1.4).
@@ -102,12 +101,11 @@ impl App {
         if self.window.title().to_string() != title {
             self.window.setTitle(&NSString::from_str(title));
         }
-        let frame = self.session.drawable();
-        if frame {
-            self.draw();
+        if !self.session.drawable() {
+            return false;
         }
-        let first = frame && !self.shown;
-        self.shown |= frame;
+        let first = matches!(self.drawing, Drawing::Starting(_));
+        self.draw();
         first
     }
 
@@ -175,7 +173,7 @@ impl App {
     }
 
     fn fit(&mut self) {
-        self.session.fit(fit_grid(&self.window, self.font.cell));
+        self.session.fit(fit_grid(&self.view, self.font.cell));
     }
 }
 
@@ -280,17 +278,16 @@ fn run_effects(effects: Vec<Effect>) {
 }
 
 define_class!(
-    // SAFETY: NSObject has no subclassing requirements, and WindowDelegate does not implement
-    // Drop.
+    // SAFETY: NSObject has no subclassing requirements, and Delegate does not implement Drop.
     #[unsafe(super = NSObject)]
     #[thread_kind = MainThreadOnly]
-    struct WindowDelegate;
+    struct Delegate;
 
     // SAFETY: NSObjectProtocol has no safety requirements.
-    unsafe impl NSObjectProtocol for WindowDelegate {}
+    unsafe impl NSObjectProtocol for Delegate {}
 
     // SAFETY: NSWindowDelegate has no safety requirements.
-    unsafe impl NSWindowDelegate for WindowDelegate {
+    unsafe impl NSWindowDelegate for Delegate {
         // SAFETY: the signature matches windowDidResize:.
         #[unsafe(method(windowDidResize:))]
         fn window_did_resize(&self, _notification: &NSNotification) {
@@ -324,19 +321,9 @@ define_class!(
             with_app(|app| app.session.set_focus(false));
         }
     }
-);
-
-define_class!(
-    // SAFETY: NSObject has no subclassing requirements, and AppDelegate does not implement Drop.
-    #[unsafe(super = NSObject)]
-    #[thread_kind = MainThreadOnly]
-    struct AppDelegate;
-
-    // SAFETY: NSObjectProtocol has no safety requirements.
-    unsafe impl NSObjectProtocol for AppDelegate {}
 
     // SAFETY: NSApplicationDelegate has no safety requirements.
-    unsafe impl NSApplicationDelegate for AppDelegate {
+    unsafe impl NSApplicationDelegate for Delegate {
         /// Quitting from the Dock runs confirm qa as closing the window does, so unsaved changes
         /// survive. The GUI ends only after nvim exits (R1.4).
         // SAFETY: the signature matches applicationShouldTerminate:.
@@ -357,9 +344,9 @@ define_class!(
     }
 );
 
-impl AppDelegate {
-    fn new(mtm: MainThreadMarker) -> Retained<AppDelegate> {
-        let this = AppDelegate::alloc(mtm).set_ivars(());
+impl Delegate {
+    fn new(mtm: MainThreadMarker) -> Retained<Delegate> {
+        let this = Delegate::alloc(mtm).set_ivars(());
         // SAFETY: NSObject's init has this signature.
         unsafe { msg_send![super(this), init] }
     }
@@ -374,14 +361,6 @@ fn turn_off_press_and_hold() {
     let defaults = NSDictionary::from_slices(&[&*key], &[no.as_ref()]);
     // SAFETY: the dictionary maps an NSString to an NSNumber, as registerDefaults: expects.
     unsafe { NSUserDefaults::standardUserDefaults().registerDefaults(&defaults) };
-}
-
-impl WindowDelegate {
-    fn new(mtm: MainThreadMarker) -> Retained<WindowDelegate> {
-        let this = WindowDelegate::alloc(mtm).set_ivars(());
-        // SAFETY: NSObject's init has this signature.
-        unsafe { msg_send![super(this), init] }
-    }
 }
 
 /// Creates the hidden window with a GridView inside, and restores the frame saved under
@@ -436,12 +415,8 @@ fn create_window(
 }
 
 /// The grid size that fits the window's content (spec.md 「レイアウト」).
-fn fit_grid(window: &NSWindow, cell: (f64, f64)) -> (u16, u16) {
-    let size = window
-        .contentView()
-        .expect("an NSWindow has a content view")
-        .frame()
-        .size;
+fn fit_grid(view: &GridView, cell: (f64, f64)) -> (u16, u16) {
+    let size = view.frame().size;
     grid_inside((size.width, size.height), cell)
 }
 
@@ -523,24 +498,22 @@ fn start(args: impl Iterator<Item = OsString>, activate: bool) {
     let font = Font::load(STARTUP_GUIFONT, 0);
     let (window, view) = create_window(mtm, &instance, font.cell);
     APP.set(Some(App {
-        session: Session::start(nvim, fit_grid(&window, font.cell)),
+        session: Session::start(nvim, fit_grid(&view, font.cell)),
         font,
         font_source: (STARTUP_GUIFONT.to_owned(), 0),
         window: window.clone(),
         view,
         drawing: Drawing::Starting(gpu),
-        shown: false,
         preedit: None,
         nvim_exited: false,
         activate,
     }));
     // The delegate goes on last, because restoring the frame above resizes the window before APP
-    // is set.
-    let delegate = WindowDelegate::new(mtm);
+    // is set. The window and the app hold it weakly, so it lives on this frame, which run never
+    // leaves.
+    let delegate = Delegate::new(mtm);
     window.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
-    // Both delegates are weak references, so they live on this frame, which run never leaves.
-    let app_delegate = AppDelegate::new(mtm);
-    app.setDelegate(Some(ProtocolObject::from_ref(&*app_delegate)));
+    app.setDelegate(Some(ProtocolObject::from_ref(&*delegate)));
     app.run();
 }
 
