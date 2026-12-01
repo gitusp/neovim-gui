@@ -67,6 +67,11 @@ impl Session {
         self.nvim.send(&Request::Input(keys));
     }
 
+    /// Sends `SetFocus` when the window becomes key or stops being key (R6.2).
+    pub fn set_focus(&mut self, gained: bool) {
+        self.nvim.send(&Request::SetFocus(gained));
+    }
+
     fn send_window(&mut self) {
         let (cols, rows) = self.window;
         self.resize = Some(self.nvim.send(&Request::TryResize { cols, rows }));
@@ -155,9 +160,11 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use std::ffi::OsString;
+    use std::io::Write;
     use std::path::Path;
     use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
-    use std::time::{Duration, Instant};
+    use std::time::{Duration, Instant, SystemTime};
+    use std::{env, fs, process, thread};
 
     use neovim_gui_core::input::KeyDown;
     use neovim_gui_core::keys::{KeyEvent, Mods};
@@ -394,6 +401,46 @@ mod tests {
             );
             h.flush_until("the window's size again", |ui| ui.size() == (40, 8));
         }
+    }
+
+    /// R6.5: after the count runs out at one window size, each time the window gains focus gets
+    /// the window's size sent again. nvim reads a file that changed on disk again when the window
+    /// gains focus, and the file's modeline changes the size (issue #47).
+    #[test]
+    #[ignore = "issue #47: gaining focus does not start the count again"]
+    fn sends_the_window_size_again_after_each_focus_gain() {
+        let dir = env::temp_dir().join(format!("neovim-gui-focus-{}", process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("modeline.txt");
+        fs::write(&path, "x\n").unwrap();
+        let mut h = Harness::start((40, 8));
+        h.next_flush("the first flush", Instant::now() + WAIT);
+        // With the default statusline, the modeline's size makes nvim show E12 and E117 and wait
+        // at "Press ENTER", and nvim reads the file again only after a key (D30).
+        h.send(Request::Command("set statusline=%f".to_owned()));
+        h.send(Request::Command(format!("edit {}", path.display())));
+        h.flush_until("the file", |ui| row(ui, 0).starts_with('x'));
+
+        for round in 1..=3 {
+            // Another tool rewrites the file while the window has no focus.
+            h.session.set_focus(false);
+            let file = fs::File::create(&path).unwrap();
+            writeln!(&file, "round {round}\n# vim: set columns=300 lines=100 :").unwrap();
+            file.set_modified(SystemTime::UNIX_EPOCH + Duration::from_secs(round))
+                .unwrap();
+            drop(file);
+            // nvim checks the files at most once in 2 seconds of focus gains (D30).
+            thread::sleep(Duration::from_millis(2100));
+            h.session.set_focus(true);
+            h.flush_until("the modeline's size after focus", |ui| ui.size() != (40, 8));
+            assert!(
+                !h.session.drawable(),
+                "follow_window sends 40x8 again after focus {round}"
+            );
+            h.flush_until("the window's size again", |ui| ui.size() == (40, 8));
+            assert!(row(&h.session.ui, 0).starts_with(&format!("round {round}")));
+        }
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
