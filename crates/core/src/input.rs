@@ -38,8 +38,8 @@ pub fn route(mode: &str, cmdtype: &str, mods: &Mods) -> Route {
     match mode {
         "insert" | "showmatch" | "terminal" => Route::Ime,
         "cmdline_normal" | "cmdline_insert" | "cmdline_replace" => match cmdtype {
-            ":" | "=" | ">" | "-" => Route::Raw,
-            _ => Route::Ime,
+            "/" | "?" | "@" => Route::Ime,
+            _ => Route::Raw,
         },
         _ => Route::Raw,
     }

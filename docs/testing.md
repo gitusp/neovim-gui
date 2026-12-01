@@ -257,7 +257,8 @@ expect = []
 - `/`、`?`、`@` の cmdline では IME を通す。
 - `-` の cmdline では、IME がかなモードでも生で届く。
 - `:` の中で `<C-r>=` に入ると生のまま、`<Esc>` で `:` に戻っても生のままになる。
-- `/` の cmdline で preedit が残ったまま種類が空になり `normal` に戻ると、marked text を破棄し、preedit を消す。
+- `:` の cmdline を `<CR>` で出て種類が空になった後は、`mode_change` が届く前でも、IME がかなモードのまま `j` が生で届く。
+- `/` の cmdline で preedit が残ったまま種類が空になると、marked text を破棄し、preedit を消す。`normal` に戻るときは何もしない。
 - insert で `<C-o>` を押すと、`normal` の間のキーは生で届き、`insert` に戻ると IME を通す。どちらの経路でも、入力ソースを切り替える効果は出ない。
 - かなモードで `a` を押すと、marked text なしで「あ」が確定する。
 - `k` で marked text が出て、`a` で「か」が確定する。preedit は、次の flush のフレームで消える。
