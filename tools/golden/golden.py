@@ -570,29 +570,28 @@ def record_scenario(name):
     with Nvim(sc.get("args", [])) as nv:
         start, first = 0, 0
         for index, (method, params) in enumerate(steps):
-            where = f"{name} step {index:02}"
-            sent_start = len(nv.sent)
-            if method == "startup":
-                startup(nv, *params)
-            else:
-                nv.wait_quiet(nv.request(method, *params), first)
-            data = bytes(nv.data[start:])
-            sent = bytes(nv.sent[sent_start:])
-            answer = len(nv.msgs)
             try:
+                sent_start = len(nv.sent)
+                if method == "startup":
+                    startup(nv, *params)
+                else:
+                    nv.wait_quiet(nv.request(method, *params), first)
+                data = bytes(nv.data[start:])
+                sent = bytes(nv.sent[sent_start:])
+                answer = len(nv.msgs)
                 oracle = nv.call("nvim_exec_lua", ORACLE, [], trailing=True)
+                # In a :confirm query nvim draws the cmdline again after it answers any request. What
+                # nvim writes after the answer starts the next step, whichever read it arrives in.
+                start, first = nv.msgs[answer][2], answer + 1
+                replay.feed(data)
+                errors = compare(replay, oracle)
+                for i, probe in enumerate(probes):
+                    if probe["step"] == index:
+                        errors += [f"probe {i}: {e}" for e in check_probe(probe, replay)]
+                if errors:
+                    raise Fail("replay disagrees with nvim:\n  " + "\n  ".join(errors))
             except Fail as e:
-                raise Fail(f"{where}: {e}")
-            # In a :confirm query nvim draws the cmdline again after it answers any request. What
-            # nvim writes after the answer starts the next step, whichever read it arrives in.
-            start, first = nv.msgs[answer][2], answer + 1
-            replay.feed(data)
-            errors = compare(replay, oracle)
-            for i, probe in enumerate(probes):
-                if probe["step"] == index:
-                    errors += [f"probe {i}: {e}" for e in check_probe(probe, replay)]
-            if errors:
-                raise Fail(f"{where}: replay disagrees with nvim:\n  " + "\n  ".join(errors))
+                raise Fail(f"step {index:02}: {e}")
             cursor = replay.cursor if replay.mode.startswith("cmdline_") else (oracle["row"], oracle["col"])
             files[f"{index:02}.msgpack"] = data
             files[f"{index:02}.sent.msgpack"] = sent
