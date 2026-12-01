@@ -75,11 +75,11 @@ impl Input {
     }
 
     pub fn set_mode(&mut self, mode: &str) -> Vec<Effect> {
-        self.reroute(|input| input.mode = mode.to_string())
+        self.reroute(|input| mode.clone_into(&mut input.mode))
     }
 
     pub fn set_cmdtype(&mut self, cmdtype: &str) -> Vec<Effect> {
-        self.reroute(|input| input.cmdtype = cmdtype.to_string())
+        self.reroute(|input| cmdtype.clone_into(&mut input.cmdtype))
     }
 
     fn reroute(&mut self, update: impl FnOnce(&mut Input)) -> Vec<Effect> {
@@ -147,7 +147,7 @@ impl Input {
         self.clear_preedit()
     }
 
-    pub fn do_command(&mut self, _selector: &str) {
+    pub fn do_command(&mut self) {
         self.disposition = Disposition::Continue;
     }
 

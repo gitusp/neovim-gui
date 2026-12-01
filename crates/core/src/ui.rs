@@ -318,11 +318,11 @@ impl Grid {
         let width = usize::from(self.cols);
         let bot = bot.min(usize::from(self.rows));
         let right = right.min(width);
+        let left = left.min(right);
         let n = rows.unsigned_abs() as usize;
         let mut copy_row = |dst: usize, src: usize| {
-            for c in left..right {
-                self.cells[dst * width + c] = self.cells[src * width + c].clone();
-            }
+            self.cells
+                .copy_within(src * width + left..src * width + right, dst * width + left);
         };
         if rows > 0 {
             (top..bot.saturating_sub(n)).for_each(|r| copy_row(r, r + n));
@@ -334,7 +334,7 @@ impl Grid {
     }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 struct Cell {
     text: CellText,
     hl: u32,
@@ -347,39 +347,34 @@ impl Cell {
     };
 }
 
-const INLINE: usize = 22;
+/// nvim sends at most 31 bytes of text for one cell (spec.md 「UI の状態」).
+const INLINE: usize = 31;
 
-#[derive(Clone)]
-enum CellText {
-    Inline(u8, [u8; INLINE]),
-    Heap(Box<str>),
+#[derive(Clone, Copy)]
+struct CellText {
+    len: u8,
+    bytes: [u8; INLINE],
 }
-
-const _: () = assert!(size_of::<CellText>() == 24);
 
 impl CellText {
     const SPACE: CellText = {
         let mut bytes = [0; INLINE];
         bytes[0] = b' ';
-        CellText::Inline(1, bytes)
+        CellText { len: 1, bytes }
     };
 
     fn new(text: &str) -> CellText {
-        if text.len() > INLINE {
-            return CellText::Heap(text.into());
-        }
+        let text = &text[..text.floor_char_boundary(INLINE)];
         let mut bytes = [0; INLINE];
         bytes[..text.len()].copy_from_slice(text.as_bytes());
-        CellText::Inline(text.len() as u8, bytes)
+        CellText {
+            len: text.len() as u8,
+            bytes,
+        }
     }
 
     fn as_str(&self) -> &str {
-        match self {
-            CellText::Inline(len, bytes) => {
-                str::from_utf8(&bytes[..usize::from(*len)]).expect("Inline holds a whole str")
-            }
-            CellText::Heap(text) => text,
-        }
+        str::from_utf8(&self.bytes[..usize::from(self.len)]).expect("CellText holds a whole str")
     }
 }
 
@@ -498,6 +493,36 @@ mod tests {
         let mut ui = letters();
         ui.handle(&scroll(-1));
         assert_eq!(rows(&ui), ["abcd", "ebcd", "ifgh"]);
+    }
+
+    #[test]
+    fn grid_scroll_by_no_rows_or_over_no_columns_changes_nothing() {
+        let scroll = |left: i64, right: i64, rows: i64| {
+            let args = [1, 0, 3, left, right, rows, 0].map(int).to_vec();
+            redraw(vec![("grid_scroll", args)])
+        };
+        let mut ui = letters();
+        ui.handle(&scroll(0, 4, 0));
+        ui.handle(&scroll(3, 1, 1));
+        ui.handle(&scroll(9, 4, -1));
+        ui.handle(&scroll(9, 12, 1));
+        assert_eq!(rows(&ui), ["abcd", "efgh", "ijkl"]);
+    }
+
+    #[test]
+    fn a_cell_keeps_at_most_31_bytes_of_text_and_cuts_between_characters() {
+        let mut ui = letters();
+        let fits = format!("a{}", "\u{301}".repeat(15));
+        let long = format!("\u{304b}{}", "\u{3099}".repeat(10));
+        let cell = |text: &str| Value::Array(vec![str(text)]);
+        ui.handle(&redraw(vec![grid_line(
+            0,
+            0,
+            vec![cell(&fits), cell(&long)],
+        )]));
+        assert_eq!(ui.cell(0, 0), fits);
+        assert_eq!(ui.cell(0, 1), &long[..30]);
+        assert_eq!(ui.cell(0, 2), "c");
     }
 
     #[test]

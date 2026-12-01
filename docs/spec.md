@@ -174,7 +174,7 @@ enum CursorShape {
 
 - `cells` は行優先で並べる。
 - 全角文字の右半分のセルは、`text` が空文字列になる。nvim の `grid_line` も `screenstring()` も、右半分を空文字列で表す。
-- `CellText` は 1 つの書記素を持つ。多くは 1 文字なので、ヒープを使わずに持てる形を選ぶ。
+- `CellText` は 1 つの書記素を持つ。31 バイトまでを、ヒープを使わずに持つ。nvim は、1 つのセルの文字列を 31 バイトまでしか送らない。nvim 0.12.6 で、33 から 81 バイトの書記素を 4 つ送り、1 回確かめた。届いた文字列は 30 か 31 バイトだった。それより長い文字列が届いたら、31 バイト以内の最後の文字の境界で切る。
 - `hl` は `hl_attr_define` の id で、`hl` の表を直接引く。
 - `mode_info` は `mode_info_set` の表で、`mode_idx` は最後の `mode_change` の `mode_idx` である。`mode_idx` で `mode_info` を引いた要素が、今のカーソルの形になる。
 - `mode_info_set` の各要素から読むのは、`cursor_shape`、`cell_percentage`、`attr_id` だけである。`cursor_shape` が `horizontal` なら `Horizontal(cell_percentage)`、`vertical` なら `Vertical(cell_percentage)`、それ以外とキーがない場合は `Block` にする。`attr_id` がなければ 0 にする。
@@ -725,7 +725,7 @@ pub mod input {
 			selected_length_utf16: usize,
 		) -> Vec<Effect>;
 		pub fn unmark_text(&mut self) -> Vec<Effect>;
-		pub fn do_command(&mut self, selector: &str);
+		pub fn do_command(&mut self);
 		pub fn finish_ime(&mut self, ev: &KeyEvent) -> Vec<Effect>;
 	}
 }
@@ -754,4 +754,5 @@ pub mod font {
 - `Ui::cursor_hl` は、カーソルの `attr_id` の hl の内容を返す。`attr_id` が 0 のときと、`Ui::cursor_shape` が上の理由で `Block` を返すときは `None` を返す。
 - `Ui::busy` は、`busy_start` の後は true、`busy_stop` の後は false を返す。初めは false である。
 - `Input::key_down` は、経路が生なら `Done` に送る文字列を入れて返す。経路が IME なら `AskIme` を返す。preedit がないときの `<Esc>` は、ルート表で IME でも生として扱う (R3.14)。呼び出し側は `interpretKeyEvents` を呼び、届いた callback を `insert_text` などに渡し、最後に `finish_ime` を呼ぶ。
+- `Input::do_command` は selector を受け取らない。どの selector でも、`finish_ime` が元のキーを生のキーとして送る (R3.7)。
 - `Effect` の並びは、起きた順にする。preedit を消してから文字列を送る場合は、`ClearPreeditAtFlush` が `Send` より前に来る。`set_mode` と `set_cmdtype` で preedit を破棄する場合は、`DiscardMarkedText` が `ClearPreedit` より前に来る。経路が IME のまま変わる場合は、preedit を残す。

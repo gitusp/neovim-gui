@@ -219,40 +219,23 @@ pub fn encode(value: &Value, out: &mut Vec<u8>) {
         Value::Nil => out.push(0xc0),
         Value::Bool(b) => out.push(if *b { 0xc3 } else { 0xc2 }),
         Value::Int(n) => encode_int(*n, out),
-        Value::Float(x) => {
-            out.push(0xcb);
-            out.extend(x.to_be_bytes());
-        }
         Value::Str(s) => {
-            head(out, s.len(), Some((0xa0, 32)), Some(0xd9), 0xda, 0xdb);
+            head(out, s.len(), (0xa0, 32), Some(0xd9), 0xda, 0xdb);
             out.extend(s.as_bytes());
         }
-        Value::Bin(bytes) => {
-            head(out, bytes.len(), None, Some(0xc4), 0xc5, 0xc6);
-            out.extend(bytes);
-        }
         Value::Array(items) => {
-            head(out, items.len(), Some((0x90, 16)), None, 0xdc, 0xdd);
+            head(out, items.len(), (0x90, 16), None, 0xdc, 0xdd);
             items.iter().for_each(|item| encode(item, out));
         }
         Value::Map(entries) => {
-            head(out, entries.len(), Some((0x80, 16)), None, 0xde, 0xdf);
+            head(out, entries.len(), (0x80, 16), None, 0xde, 0xdf);
             for (key, value) in entries {
                 encode(key, out);
                 encode(value, out);
             }
         }
-        Value::Ext(kind, data) => {
-            match data.len() {
-                1 => out.push(0xd4),
-                2 => out.push(0xd5),
-                4 => out.push(0xd6),
-                8 => out.push(0xd7),
-                16 => out.push(0xd8),
-                n => head(out, n, None, Some(0xc7), 0xc8, 0xc9),
-            }
-            out.push(*kind as u8);
-            out.extend(data);
+        Value::Float(_) | Value::Bin(_) | Value::Ext(..) => {
+            unreachable!("rpc::encode builds no such value")
         }
     }
 }
@@ -287,17 +270,10 @@ fn encode_int(n: i64, out: &mut Vec<u8>) {
 
 /// Writes the header for a length `n`: the fix form `(tag, limit)` below its limit, else the
 /// narrowest of the 8, 16 and 32 bit length forms.
-fn head(
-    out: &mut Vec<u8>,
-    n: usize,
-    fix: Option<(u8, usize)>,
-    tag8: Option<u8>,
-    tag16: u8,
-    tag32: u8,
-) {
-    match (fix, tag8) {
-        (Some((tag, limit)), _) if n < limit => out.push(tag | n as u8),
-        (_, Some(tag)) if n < 1 << 8 => out.extend([tag, n as u8]),
+fn head(out: &mut Vec<u8>, n: usize, fix: (u8, usize), tag8: Option<u8>, tag16: u8, tag32: u8) {
+    match tag8 {
+        _ if n < fix.1 => out.push(fix.0 | n as u8),
+        Some(tag) if n < 1 << 8 => out.extend([tag, n as u8]),
         _ if n < 1 << 16 => {
             out.push(tag16);
             out.extend((n as u16).to_be_bytes());

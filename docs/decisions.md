@@ -886,7 +886,7 @@ nvim が送った `flush` は 3 つで、grid の大きさは順に 10000x24、1
 
 - modeline のない 1 行のファイルでは、ピークの RSS は 50.1–50.3 MB だった (3 回)。
 - `sample` で 1 回取ると、`App::flushed` の 370 サンプルのうち 367 が `Renderer::draw` の中にあった。上位は、`frame::build` がセルごとに呼ぶ `Atlas::glyph`、`Ui::hl`、`Ui::cell` だった。1000 万セルを見るので、1 セルあたり約 60 ns で 600 ms になる。
-- 10000x1000 の `flush` の `Session::until_flush` は 2.1–3.8 ms だった。nvim の `grid_resize` で、`Ui` が 1000 万セルの grid を作る時間を含む。`Ui` のセルは 32 バイトなので、この grid は 320 MB になる。
+- 10000x1000 の `flush` の `Session::until_flush` は 2.1–3.8 ms だった。nvim の `grid_resize` で、`Ui` が 1000 万セルの grid を作る時間を含む。測ったときの `Ui` のセルは 32 バイトだったので、この grid は 320 MB だった。今のセルは 36 バイトなので、同じ大きさの grid は 360 MB になる。
 
 ### 送り直す規則
 
