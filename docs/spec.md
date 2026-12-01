@@ -479,7 +479,8 @@ rows = max(1, floor((window_height - 2 × padding) / cell_height))
 
 ## ウィンドウとアプリ (R5.5, R6)
 
-- bundle ID は `local.neovim-gui` とする。Karabiner-Elements と macSKK はこの ID でアプリを見分ける。
+- bundle ID は `io.github.gitusp.neovim-gui` とする。GitHub の `gitusp` から作った逆 DNS の名前である。Karabiner-Elements と macSKK はこの ID でアプリを見分ける。
+- `NSUserDefaults` の値は bundle ID ごとに保存される。bundle ID を変えると、保存したウィンドウのフレームは使われなくなる。
 - アプリは、Dock に出る通常のアプリとして動く。最初のフレームでウィンドウを表示するときに、アプリを前面に出す。
 - タイトルバーは透明にし、内容をウィンドウ全体に広げる。信号機のボタンは表示しない。タイトルの文字列も表示しない。`set_title` の値は、表示しなくても NSWindow のタイトルに入れる (R6.3)。
 - ウィンドウのフレームは `setFrameAutosaveName` で保存する。保存名は起動引数 `--instance NAME` で変えられ、既定は `main` である。
@@ -501,7 +502,7 @@ python3 tools/bundle.py
 ```
 
 - `cargo build --release -p neovim-gui` を実行し、実行ファイルを `target/release/neovim-gui.app/Contents/MacOS/neovim-gui` に置く。
-- `Contents/Info.plist` の `CFBundleIdentifier` は `local.neovim-gui`、`CFBundleExecutable` は `neovim-gui`、`CFBundlePackageType` は `APPL` である。`NSHighResolutionCapable` は true にする。
+- `Contents/Info.plist` の `CFBundleIdentifier` は `io.github.gitusp.neovim-gui`、`CFBundleExecutable` は `neovim-gui`、`CFBundlePackageType` は `APPL` である。`NSHighResolutionCapable` は true にする。
 - `.app` を `/Applications` などに置くのは、使う人が行う。`bundle.py` は `target/` の外に書かない。
 
 ## core の公開 API

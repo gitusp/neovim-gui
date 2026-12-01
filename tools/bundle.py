@@ -2,7 +2,7 @@
 """Builds target/release/neovim-gui.app (docs/spec.md 「.app (R1.5)」).
 
 macSKK and Karabiner-Elements tell apps apart by bundle ID, so the GUI runs as an .app with
-the bundle ID local.neovim-gui. This script writes nothing outside target/.
+the bundle ID io.github.gitusp.neovim-gui. This script writes nothing outside target/.
 """
 
 import plistlib
@@ -16,7 +16,7 @@ RELEASE = ROOT / "target" / "release"
 APP = RELEASE / "neovim-gui.app"
 
 INFO = {
-    "CFBundleIdentifier": "local.neovim-gui",
+    "CFBundleIdentifier": "io.github.gitusp.neovim-gui",
     "CFBundleExecutable": "neovim-gui",
     "CFBundlePackageType": "APPL",
     "NSHighResolutionCapable": True,

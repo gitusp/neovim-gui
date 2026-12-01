@@ -24,7 +24,7 @@ cargo test -p neovim-gui
 python3 tools/bundle.py
 ```
 
-`target/release/neovim-gui.app` ができる。bundle ID は `local.neovim-gui` である。`/Applications` などに置くのは、使う人が行う。
+`target/release/neovim-gui.app` ができる。bundle ID は `io.github.gitusp.neovim-gui` である。`/Applications` などに置くのは、使う人が行う。
 
 ## ライセンス
 
