@@ -201,11 +201,21 @@ mod tests {
             while !done(self.next_flush(what, deadline)) {}
         }
 
+        /// Handles flushes until one leaves the grid at `size` and may show. When `size` is not
+        /// the window's, that flush sent no size request (spec.md 「描く flush」).
+        fn settle_at(&mut self, what: &str, size: (u16, u16)) {
+            let deadline = Instant::now() + WAIT;
+            while self.next_flush(what, deadline).size() != size || !self.session.drawable() {}
+        }
+
         /// Reads nvim's output without handling it until the response to the last size request
         /// and a flush after it have arrived, the way main takes every byte that came while it
         /// was busy (spec.md 「スレッド」).
         fn push_through_response(&mut self, what: &str) {
-            let id = self.session.resize.expect("a size request waits for its response");
+            let id = self
+                .session
+                .resize
+                .expect("a size request waits for its response");
             let deadline = Instant::now() + WAIT;
             let mut decoder = Decoder::new();
             let (mut answered, mut flushed) = (false, false);
@@ -271,7 +281,10 @@ mod tests {
         h.session.fit((1, 1));
         h.push_through_response("12x3 and a flush after the TryResize response");
         assert!(h.session.until_last_flush(&mut Vec::new()));
-        assert!(h.session.drawable(), "follow_window sends nothing after nvim clamps 1x1");
+        assert!(
+            h.session.drawable(),
+            "follow_window sends nothing after nvim clamps 1x1"
+        );
         assert!(h.session.at_flush());
         assert_eq!(h.session.ui.size(), (12, 3));
 
@@ -283,5 +296,40 @@ mod tests {
             Some(RecvTimeoutError::Disconnected),
             "nothing follows Exited"
         );
+    }
+
+    /// R6.5: the GUI sends the window's size again at most twice until the window's size changes.
+    #[test]
+    #[ignore = "the GUI and nvim send sizes back and forth until the fix"]
+    fn sends_the_window_size_again_at_most_twice_per_window_size() {
+        let mut h = Harness::start((40, 8));
+        h.next_flush("the first flush", Instant::now() + WAIT);
+
+        // D30: the autocmd sets columns back to 200 after each size that the GUI sends again.
+        h.send(Request::Command(
+            "au VimResized * lua vim.schedule(function() \
+             if vim.o.columns < 200 then vim.o.columns = 200 end end)"
+                .to_owned(),
+        ));
+        h.send(Request::Input(":set columns=300<CR>".to_owned()));
+        h.settle_at("200x8 after the GUI sends 40x8 twice", (200, 8));
+
+        h.send(Request::Command("au! VimResized".to_owned()));
+        h.send(Request::Input(":set columns=30<CR>".to_owned()));
+        h.settle_at("30x8 that the GUI does not send 40x8 against", (30, 8));
+
+        // A new window's size starts the count again.
+        h.session.fit((50, 8));
+        h.flush_until("the new window's 50x8", |ui| ui.size() == (50, 8));
+        for _ in 0..2 {
+            h.send(Request::Input(":set columns=30<CR>".to_owned()));
+            h.flush_until("set columns=30 in the new window", |ui| {
+                ui.size() == (30, 8)
+            });
+            assert!(!h.session.drawable(), "follow_window sends 50x8 again");
+            h.flush_until("the new window's size again", |ui| ui.size() == (50, 8));
+        }
+        h.send(Request::Input(":set columns=30<CR>".to_owned()));
+        h.settle_at("a third 30x8 that the GUI leaves", (30, 8));
     }
 }
