@@ -782,9 +782,9 @@ fn run_input(steps: &[Step]) -> String {
                             ..
                         } => effects.extend(input.unmark_text()),
                         Ime {
-                            do_command: Some(sel),
+                            do_command: Some(_),
                             ..
-                        } => input.do_command(sel),
+                        } => input.do_command(),
                         _ => panic!("step {index}: unknown ime call"),
                     }
                 }

@@ -246,7 +246,7 @@ expect = []
 - `[[case]]` の手順は、`mode`、`cmdtype`、`key` のどれか 1 つを持つ。
 - `mode` の手順は `Input::set_mode` を、`cmdtype` の手順は `Input::set_cmdtype` を呼び、返った効果を `expect` と比べる。
 - `key` の手順は `Input::key_down` を呼ぶ。返り値が `route` と合っていることを確かめる。経路が IME なら、`ime` の callback を順に呼び、最後に `finish_ime` を呼ぶ。手順全体の効果を、順番も含めて `expect` と比べる。経路が生なら、`ime` は「IME に渡したら起きたはずのこと」の記録であり、呼ばれない。
-- `ime` の要素は `{ insert_text = "…" }`、`{ set_marked_text = "…", selected = N }`、`{ unmark_text = true }`、`{ do_command = "selector:" }` のどれかである。
+- `ime` の要素は `{ insert_text = "…" }`、`{ set_marked_text = "…", selected = N }`、`{ unmark_text = true }`、`{ do_command = "selector:" }` のどれかである。`do_command` の値は、callback に届いた selector の記録である。`Input::do_command` には渡さない。
 - `expect` の要素は `{ send_key = "…" }`、`{ send_text = "…" }`、`{ preedit = "…", cursor = N }`、`{ clear_preedit = true }`、`{ discard_marked_text = true }` のどれかである。`send_key` と `send_text` は、どちらも `Effect::Send` と比べる。`golden.py check` は `send_key` の値を keys.toml と同じ方法で確かめる。
 
 最低限、次の場面を含める。

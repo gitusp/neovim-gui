@@ -104,9 +104,8 @@ define_class!(
 
         /// Never calls AppKit's default, which beeps at an unknown selector.
         #[unsafe(method(doCommandBySelector:))]
-        fn do_command_by_selector(&self, selector: Sel) {
-            let name = selector.name().to_str().unwrap_or_default();
-            with_app(|app| app.session.input.do_command(name));
+        fn do_command_by_selector(&self, _selector: Sel) {
+            with_app(|app| app.session.input.do_command());
         }
 
         #[unsafe(method(setMarkedText:selectedRange:replacementRange:))]

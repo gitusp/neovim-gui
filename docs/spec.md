@@ -722,7 +722,7 @@ pub mod input {
 			selected_length_utf16: usize,
 		) -> Vec<Effect>;
 		pub fn unmark_text(&mut self) -> Vec<Effect>;
-		pub fn do_command(&mut self, selector: &str);
+		pub fn do_command(&mut self);
 		pub fn finish_ime(&mut self, ev: &KeyEvent) -> Vec<Effect>;
 	}
 }
@@ -751,4 +751,5 @@ pub mod font {
 - `Ui::cursor_hl` は、カーソルの `attr_id` の hl の内容を返す。`attr_id` が 0 のときと、`Ui::cursor_shape` が上の理由で `Block` を返すときは `None` を返す。
 - `Ui::busy` は、`busy_start` の後は true、`busy_stop` の後は false を返す。初めは false である。
 - `Input::key_down` は、経路が生なら `Done` に送る文字列を入れて返す。経路が IME なら `AskIme` を返す。preedit がないときの `<Esc>` は、ルート表で IME でも生として扱う (R3.14)。呼び出し側は `interpretKeyEvents` を呼び、届いた callback を `insert_text` などに渡し、最後に `finish_ime` を呼ぶ。
+- `Input::do_command` は selector を受け取らない。どの selector でも、`finish_ime` が元のキーを生のキーとして送る (R3.7)。
 - `Effect` の並びは、起きた順にする。preedit を消してから文字列を送る場合は、`ClearPreeditAtFlush` が `Send` より前に来る。`set_mode` と `set_cmdtype` で preedit を破棄する場合は、`DiscardMarkedText` が `ClearPreedit` より前に来る。経路が IME のまま変わる場合は、preedit を残す。

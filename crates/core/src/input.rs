@@ -147,7 +147,7 @@ impl Input {
         self.clear_preedit()
     }
 
-    pub fn do_command(&mut self, _selector: &str) {
+    pub fn do_command(&mut self) {
         self.disposition = Disposition::Continue;
     }
 
