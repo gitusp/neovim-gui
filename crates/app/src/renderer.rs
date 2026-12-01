@@ -286,3 +286,55 @@ impl Renderer {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use neovim_gui_core::rpc::{Message, Value};
+
+    use super::*;
+    use crate::frame::Glyphs;
+
+    /// A flushed grid 100 columns wide, with the cursor at the top left.
+    fn ui() -> Ui {
+        let event = |name: &str, args: &[i64]| {
+            let args = args.iter().map(|&n| Value::Int(n)).collect();
+            Value::Array(vec![Value::Str(name.to_owned()), Value::Array(args)])
+        };
+        let mut ui = Ui::new();
+        ui.handle(&Message::Notification {
+            method: "redraw".to_owned(),
+            params: vec![
+                event("grid_resize", &[1, 100, 2]),
+                event("grid_cursor_goto", &[1, 0, 0]),
+                event("flush", &[]),
+            ],
+        });
+        ui
+    }
+
+    #[test]
+    #[ignore = "fails until the preedit's glyphs take the full atlas's steps (issue #21)"]
+    fn a_preedit_that_fills_the_atlas_is_drawn_whole() {
+        // At 200 points and scale 1, the atlas holds 123 kanji, so the fourth of these preedits of
+        // 40 new kanji fills it. The layer has no size, so nothing reaches the screen.
+        let font = Font::load("Menlo:h200", 0);
+        let mut renderer = Renderer::new(Gpu::new(), CAMetalLayer::new(), &font, 1.0);
+        let ui = ui();
+        renderer.draw(&ui, None);
+        let kanji: Vec<String> = ('\u{4E00}'..).take(240).map(String::from).collect();
+        for text in kanji.chunks(40) {
+            let preedit = Preedit {
+                text: text.concat(),
+                cursor_utf16: 0,
+            };
+            renderer.show(Some(&preedit));
+        }
+        assert!(!renderer.atlas.full());
+        let last = &kanji[200..];
+        assert!(
+            last.iter()
+                .all(|k| renderer.atlas.glyph(k, false, false).is_some()),
+            "the last preedit's kanji are all in the atlas"
+        );
+    }
+}
