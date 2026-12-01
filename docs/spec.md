@@ -506,8 +506,9 @@ python3 tools/bundle.py
 - `cargo build --release -p neovim-gui --message-format=json-render-diagnostics` を実行する。ビルドが失敗したら、`.app` に触れずに終了コード 1 で終わる。
 - 包む実行ファイルのパスは、cargo が標準出力に書く `compiler-artifact` の `executable` から読む。`target/release` を決め打ちすると、`CARGO_TARGET_DIR` や `build.target` で出力先が変わったときに、古い実行ファイルを包んでしまう。
 - `.app` は、実行ファイルと同じディレクトリに `neovim-gui.app` として作る。既定の出力先では `target/release/neovim-gui.app` になる。
+- `build.target` に複数のターゲットを書くと、cargo はターゲットごとに実行ファイルを作る。`.app` も、それぞれの実行ファイルの隣に 1 つずつ作る。
 - 実行ファイルは `neovim-gui.app/Contents/MacOS/neovim-gui` に写す。
-- 最後に、作った `.app` のパスを標準出力に書く。
+- `.app` を 1 つ作り終えるごとに、そのパスを 1 行で標準出力に書く。
 - `Contents/Info.plist` の `CFBundleIdentifier` は `io.github.gitusp.neovim-gui`、`CFBundleExecutable` は `neovim-gui`、`CFBundlePackageType` は `APPL` である。`NSHighResolutionCapable` は true にする。
 - `assets/icon/AppIcon.icns` を `Contents/Resources/AppIcon.icns` に写し、`CFBundleIconFile` を `AppIcon` にする。
 - `NSHumanReadableCopyright` は `App icon based on the Neovim logo by Jason Long, CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/).` にする。Finder の「情報を見る」に出る。
