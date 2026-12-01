@@ -105,3 +105,9 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
 [[test]]
 name = "appkit"
 harness = false
+
+[[test]]
+name = "cannot_start"
+harness = false
+# Off until the GUI judges that nvim started by its answer to GetApiInfo.
+test = false
