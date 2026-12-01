@@ -647,6 +647,60 @@ GUI は次のように示す。
 - 角丸の正方形の大きさと角の半径は、macOS のアイコンの格子に合わせた。
 - macOS 27.0.1 で、作った `.app` のアイコンを `NSWorkspace.icon(forFile:)` で描かせた (1 回)。灰色の枠には入らず、システムの角丸の形と質感を重ねた白いアイコンになった。Dock の表示は確かめていない。
 
+## D27 手元の最後の flush だけを描く
+
+GitHub issue #24 で、`:G push` の後に GUI が長い間止まることがある、と報告があった。秘密鍵のパスフレーズを聞かれたときに起きるらしい。
+
+使う人の lazy-lock.json にある vim-fugitive の 3b753cf で、`:Git push` が git を待つ仕組みを読んだ。
+
+- nvim では、git を `jobstart()` で pty の中に起動する。ssh は、この pty を `/dev/tty` として開き、パスフレーズを聞く。
+- git が終わるまで、fugitive は `jobwait([job], 1)` と `getchar(1)` を繰り返す。git の出力は cmdline に出し、打ったキーは `getchar()` で受けて git に送る。
+
+nvim 0.12.6 を `--embed --clean -n -i NONE` で起動し、GUI と同じ引数で attach した。届いた redraw の通知を数えた。各 1 回である。
+
+| nvim でしたこと | `flush` の数 | 通知の中身 |
+|---|---|---|
+| `sleep 2` の job を `jobwait([j], 1)` の繰り返しで待つ | 2.01 秒で 1736 | 1734 個が `busy_stop`、`busy_start`、`flush` |
+| `getchar(1)` だけを 2 秒繰り返す | 0 | なし |
+| fugitive の `:Git push` で、パスフレーズの問い合わせを 3 秒待つ | 3.0 秒で 2354 以上 | 2354 個が `busy_stop`、`busy_start`、`flush` |
+
+- `flush` は `jobwait()` から来る。1 秒あたり約 870 回である。
+- `busy_stop` と `busy_start` が続けて来るので、画面は変わらない。
+
+問い合わせの間の GUI の遅れを測った。本物の鍵、ssh-agent、リモートは使わず、偽の ssh を `core.sshCommand` に入れた。偽の ssh は `/dev/tty` を開いてパスフレーズを聞き、正しければ手元の bare リポジトリに push する。nvim は `--clean -n -i NONE` に、fugitive だけを runtimepath に足して起動した。問い合わせを開いたままにし、パスフレーズを `--listen` のソケットから送った。その後、nvim の既定の背景色を赤にした。nvim がその色を持ってから、ウィンドウサーバーの画像がその色になるまでの時間を、遅れとした。2026-12-01 に、macOS 27.0.1、M2 Pro、60 Hz の表示で測った。load average は約 2 だった。
+
+| GUI の起動の仕方 | ビルド | 問い合わせ | 回数 | 遅れ |
+|---|---|---|---|---|
+| `run_inactive` で、前面に出さない | debug | 5 秒 | 2 | 29.2 秒、29.1 秒 |
+| `run_inactive` で、前面に出さない | release | 5 秒 | 1 | 29.2 秒 |
+| terminal の中から。制御端末がある | release | 5 秒 | 1 | 29.9 秒 |
+| `.app` を `open -n` で。Dock と同じく制御端末がない | release | 5 秒 | 1 | 27.6 秒 |
+| 比較のため、push せずに背景色だけを変える | debug | なし | 1 | 0.019 秒 |
+
+- 起動の仕方で、遅れは変わらなかった。偽の ssh は、どの起動の仕方でも job の pty を開いた。GUI の制御端末は関係しない。
+- terminal と `.app` の回では、パスフレーズは送ってから 0.021 秒と 0.046 秒で偽の ssh に届いた。nvim は止まっていない。
+- 同じ手順を nvim の TUI で pty の中で動かした。問い合わせは 0.11 秒で terminal に出た。パスフレーズを打つと、push は 0.11 秒で終わった。ui2 を有効にした回では、0.16 秒と 0.11 秒だった。各 1 回である。
+
+遅れている間の main を `sample` で 3 秒調べた。debug ビルドで、1766 回の標本のうち、1763 回が `on_output` の中にあった。そのうち 1394 回は `CAMetalLayer` の `nextDrawable` で待っていた。`frame::build` は 326 回だった。
+
+- main は `flush` のたびにフレームを描き、1 フレームごとに `nextDrawable` で drawable が空くのを待つ。
+- 遅れから計算すると、main は 1 秒あたり約 140 フレームを描いたことになる。この値は計算したもので、測ってはいない。nvim は 1 秒あたり約 870 回 `flush` を送るので、描いていない `flush` が溜まり続ける。
+- reader は読むたびに main へブロックを送る。main の遅れは、問い合わせが開いている時間に比例して伸びる。
+- TUI も同じ `flush` を受け取る。画面が変わらなければ、terminal にはほとんど書かない。
+
+GUI は、手元にあるメッセージのうち、最後の `flush` だけを描く。
+
+- reader は、main がまだ受け取っていないバイト列があれば、その後ろに新しいバイト列を足す。main へのブロックは増やさない。main が描いている間に届いた `flush` は、次のブロックでまとめて扱う。
+- 描かない `flush` も、状態には適用する。画面に出ないのは、次のフレームより前に置き換わる状態だけである。
+- `flush` の途中の状態は描かない (R2.2)。main は、手元の最後の `flush` までのメッセージを扱ってから描き、残りのメッセージはその後で扱う。
+- `flush` を含むかどうかは、`Ui::handle` と同じ規則で `ui::flushes` が答える。
+- 1 つのブロックで描くのは 1 回までになる。それでも、2 つのブロックが run loop の 1 回の中で動くことはある。そのため、`present` のたびに `CATransaction.flush` を呼ぶ規則 ([D19](#d19-present-のたびに-core-animation-の-transaction-を-commit-する)) は残す。
+
+ほかに 2 つの方法を考えた。
+
+- 前のフレームと同じインスタンスの列なら、`present` しない。fugitive の待ちは直るが、画面が変わる `flush` が速く続くと、同じように遅れる。`flush` のたびにインスタンスの列を作る仕事も残る。
+- `flush` のたびに `Ui` を写しておき、描けるときに最後の写しを描く。`flush` のたびに grid 全体を写すことになる。手元の最後の `flush` を探せば、写さずに済む。
+
 ## 出典
 
 - [winit PR #4374](https://github.com/rust-windowing/winit/pull/4374)
@@ -666,3 +720,4 @@ GUI は次のように示す。
 - [WezTerm config/src/font.rs](https://github.com/wezterm/wezterm/blob/main/config/src/font.rs)
 - [WezTerm wezterm-font/src/parser.rs](https://github.com/wezterm/wezterm/blob/main/wezterm-font/src/parser.rs)
 - [WezTerm wezterm-font/src/lib.rs](https://github.com/wezterm/wezterm/blob/main/wezterm-font/src/lib.rs)
+- [vim-fugitive autoload/fugitive.vim (3b753cf)](https://github.com/tpope/vim-fugitive/blob/3b753cf8c6a4dcde6edee8827d464ba9b8c4a6f0/autoload/fugitive.vim)
