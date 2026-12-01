@@ -400,30 +400,75 @@ impl CellText {
 mod tests {
     use super::*;
 
-    fn redraw(events: &[&str]) -> Message {
+    fn int(n: i64) -> Value {
+        Value::Int(n)
+    }
+
+    fn str(s: &str) -> Value {
+        Value::Str(s.to_owned())
+    }
+
+    fn redraw(events: Vec<(&str, Vec<Value>)>) -> Message {
         let batch =
-            |name: &&str| Value::Array(vec![Value::Str((*name).to_owned()), Value::Array(vec![])]);
+            |(name, args): (&str, Vec<Value>)| Value::Array(vec![str(name), Value::Array(args)]);
         Message::Notification {
             method: "redraw".to_owned(),
-            params: events.iter().map(batch).collect(),
+            params: events.into_iter().map(batch).collect(),
         }
+    }
+
+    fn grid_line(row: i64, col: i64, cells: Vec<Value>) -> (&'static str, Vec<Value>) {
+        let args = vec![
+            int(1),
+            int(row),
+            int(col),
+            Value::Array(cells),
+            Value::Bool(false),
+        ];
+        ("grid_line", args)
+    }
+
+    fn letters() -> Ui {
+        let mut ui = Ui::new();
+        let mut events = vec![("grid_resize", vec![int(1), int(4), int(3)])];
+        for (row, text) in ["abcd", "efgh", "ijkl"].into_iter().enumerate() {
+            let cells = text
+                .chars()
+                .map(|c| Value::Array(vec![str(&c.to_string())]))
+                .collect();
+            events.push(grid_line(row as i64, 0, cells));
+        }
+        ui.handle(&redraw(events));
+        ui
+    }
+
+    fn rows(ui: &Ui) -> Vec<String> {
+        let (cols, rows) = ui.size();
+        (0..rows)
+            .map(|row| (0..cols).map(|col| ui.cell(row, col)).collect())
+            .collect()
     }
 
     #[test]
     fn handle_and_flushes_are_true_only_for_a_redraw_with_flush() {
         let cmdtype = Message::Notification {
             method: "neovim_gui_cmdtype".to_owned(),
-            params: vec![Value::Str(":".to_owned())],
+            params: vec![str(":")],
         };
         let response = Message::Response {
             id: 1,
             error: Value::Nil,
-            result: Value::Array(vec![Value::Str("flush".to_owned())]),
+            result: Value::Array(vec![str("flush")]),
         };
+        let busy_stop_start_flush = redraw(vec![
+            ("busy_stop", vec![]),
+            ("busy_start", vec![]),
+            ("flush", vec![]),
+        ]);
         let mut ui = Ui::new();
         for (msg, flush) in [
-            (redraw(&["busy_stop", "busy_start", "flush"]), true),
-            (redraw(&["busy_start"]), false),
+            (busy_stop_start_flush, true),
+            (redraw(vec![("busy_start", vec![])]), false),
             (cmdtype, false),
             (response, false),
         ] {
@@ -431,5 +476,63 @@ mod tests {
             assert_eq!(ui.handle(&msg), flush, "{msg:?}");
         }
         assert_eq!(ui.cmdtype(), ":");
+    }
+
+    #[test]
+    fn grid_resize_keeps_the_cells_inside_both_sizes_and_blanks_the_rest() {
+        let mut ui = letters();
+        ui.handle(&redraw(vec![("grid_resize", vec![int(1), int(3), int(4)])]));
+        assert_eq!(rows(&ui), ["abc", "efg", "ijk", "   "]);
+        ui.handle(&redraw(vec![("grid_resize", vec![int(1), int(5), int(2)])]));
+        assert_eq!(rows(&ui), ["abc  ", "efg  "]);
+    }
+
+    #[test]
+    fn grid_line_writes_nothing_outside_the_grid() {
+        let mut ui = letters();
+        let x = Value::Array(vec![str("x"), int(0), int(5)]);
+        ui.handle(&redraw(vec![
+            grid_line(1, 2, vec![x.clone()]),
+            grid_line(3, 0, vec![x.clone()]),
+            grid_line(0, 6, vec![x]),
+        ]));
+        assert_eq!(rows(&ui), ["abcd", "efxx", "ijkl"]);
+    }
+
+    #[test]
+    fn grid_scroll_moves_only_the_part_of_its_range_inside_the_grid() {
+        let scroll = |rows: i64| {
+            let args = [1, 0, 10, 1, 10, rows, 0].map(int).to_vec();
+            redraw(vec![("grid_scroll", args)])
+        };
+        let mut ui = letters();
+        ui.handle(&scroll(1));
+        assert_eq!(rows(&ui), ["afgh", "ejkl", "ijkl"]);
+        let mut ui = letters();
+        ui.handle(&scroll(-1));
+        assert_eq!(rows(&ui), ["abcd", "ebcd", "ifgh"]);
+    }
+
+    #[test]
+    fn the_cursor_is_a_block_without_attr_id_when_nvim_leaves_the_style_to_the_gui() {
+        let vertical = Value::Map(vec![
+            (str("cursor_shape"), str("vertical")),
+            (str("cell_percentage"), int(25)),
+            (str("attr_id"), int(3)),
+        ]);
+        let mode_info_set = |enabled: bool| {
+            let args = vec![Value::Bool(enabled), Value::Array(vec![vertical.clone()])];
+            ("mode_info_set", args)
+        };
+        let mut ui = Ui::new();
+        ui.handle(&redraw(vec![
+            mode_info_set(true),
+            ("mode_change", vec![str("insert"), int(0)]),
+        ]));
+        assert_eq!(ui.cursor_shape(), CursorShape::Vertical(25));
+        assert!(ui.cursor_hl().is_some());
+        ui.handle(&redraw(vec![mode_info_set(false)]));
+        assert_eq!(ui.cursor_shape(), CursorShape::Block);
+        assert_eq!(ui.cursor_hl(), None);
     }
 }
