@@ -342,6 +342,23 @@ fn quote(arg: &OsStr) -> OsString {
     OsString::from_vec(quoted)
 }
 
+/// Starts nvim for a test with `--clean -n -i NONE` and then `extra`, and returns it with the
+/// channel that receives its output.
+#[cfg(test)]
+pub fn spawn_clean(extra: &[&str], from: &Path) -> (Nvim, mpsc::Receiver<Output>) {
+    let (tx, output) = mpsc::channel();
+    let args: Vec<OsString> = ["--clean", "-n", "-i", "NONE"]
+        .iter()
+        .chain(extra)
+        .map(OsString::from)
+        .collect();
+    let nvim = spawn(&args, from, move |out| {
+        let _ = tx.send(out);
+    })
+    .expect("spawn nvim through $SHELL -lc");
+    (nvim, output)
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -354,12 +371,7 @@ mod tests {
 
     /// The directory that nvim reports from `getcwd()` when the GUI starts in `from`.
     fn nvim_dir(from: &Path) -> PathBuf {
-        let (tx, output) = mpsc::channel();
-        let args = ["--clean", "-n", "-i", "NONE"].map(OsString::from);
-        let mut nvim = spawn(&args, from, move |out| {
-            let _ = tx.send(out);
-        })
-        .expect("spawn nvim through $SHELL -lc");
+        let (mut nvim, output) = spawn_clean(&[], from);
         nvim.send(&Request::Command(
             "call rpcnotify(0, 'cwd', getcwd())".to_owned(),
         ));
@@ -396,12 +408,7 @@ mod tests {
 
     #[test]
     fn bytes_from_before_nvim_exits_come_before_exited_and_nothing_follows() {
-        let (tx, output) = mpsc::channel();
-        let args = ["--clean", "-n", "-i", "NONE"].map(OsString::from);
-        let mut nvim = spawn(&args, Path::new(env!("CARGO_MANIFEST_DIR")), move |out| {
-            let _ = tx.send(out);
-        })
-        .expect("spawn nvim through $SHELL -lc");
+        let (mut nvim, output) = spawn_clean(&[], Path::new(env!("CARGO_MANIFEST_DIR")));
         nvim.send(&Request::Command(
             "call rpcnotify(0, 'bye') | qa!".to_owned(),
         ));
@@ -427,12 +434,7 @@ mod tests {
 
     #[test]
     fn exited_carries_the_exit_status() {
-        let (tx, output) = mpsc::channel();
-        let args = ["--clean", "-n", "-i", "NONE", "--badflag"].map(OsString::from);
-        let _nvim = spawn(&args, Path::new(env!("CARGO_MANIFEST_DIR")), move |out| {
-            let _ = tx.send(out);
-        })
-        .expect("spawn nvim through $SHELL -lc");
+        let (_nvim, output) = spawn_clean(&["--badflag"], Path::new(env!("CARGO_MANIFEST_DIR")));
         match output.recv_timeout(Duration::from_secs(10)) {
             Ok(Output::Exited(status)) => {
                 assert_eq!(status.expect("the exit status").code(), Some(1));
