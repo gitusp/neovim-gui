@@ -4,7 +4,7 @@
     python3 tools/measure.py first-flush   # D3: from nvim_ui_attach to the first flush
     python3 tools/measure.py mode-change   # D6: from nvim_input to its mode_change
     python3 tools/measure.py macism        # D6: starting macism, next to starting /usr/bin/true
-    python3 tools/measure.py terminal      # D9: :terminal seq 1 3000000 at three scrollback values
+    python3 tools/measure.py terminal      # D9: :terminal /usr/bin/seq 1 3000000 at three scrollback values
 
 Every nvim runs as `nvim --embed --clean -n -i NONE` through golden.py's Nvim, attaches an
 80x24 UI with ext_linegrid and rgb, and quits at the end of its run. Each run waits until the
@@ -157,7 +157,7 @@ local start = vim.uv.hrtime()
 vim.api.nvim_create_autocmd('TermClose', { once = true, callback = function()
   vim.rpcnotify(chan, 'measure_term_close', (vim.uv.hrtime() - start) / 1e9, vim.v.event.status)
 end })
-vim.cmd('terminal seq 1 3000000')
+vim.cmd('terminal /usr/bin/seq 1 3000000')
 """
 
 AFTER = """
@@ -176,12 +176,13 @@ def nvim_cpu_seconds(pid):
     return int(minutes) * 60 + float(seconds)
 
 
-# D9. Each run starts nvim, sets scrollback, and runs `:terminal seq 1 3000000`. The time runs
-# from writing the nvim_exec_lua request to the TermClose notification. The run then checks that
-# seq exited with 0 and that the buffer ends with seq's last line. macOS's /usr/bin/seq prints
-# 30666660 bytes in %g format, so its last line is 3e+06.
+# D9. Each run starts nvim, sets scrollback, and runs `:terminal /usr/bin/seq 1 3000000`. The time
+# runs from writing the nvim_exec_lua request to the TermClose notification. The run then checks
+# that seq exited with 0 and that the buffer ends with seq's last line. macOS's /usr/bin/seq prints
+# 30666660 bytes in %g format, so its last line is 3e+06. Both seq calls name /usr/bin/seq, because
+# GNU seq earlier on PATH prints 22888896 bytes, and the check would pass on its last line too.
 def terminal(rounds, scrollbacks):
-    tail = subprocess.run(["sh", "-c", "seq 1 3000000 | tail -n 1"], capture_output=True, text=True,
+    tail = subprocess.run(["sh", "-c", "/usr/bin/seq 1 3000000 | tail -n 1"], capture_output=True, text=True,
                           check=True).stdout.strip()
     results = {sb: [] for sb in scrollbacks}
     for r in range(rounds):
