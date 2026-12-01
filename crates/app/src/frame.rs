@@ -519,6 +519,69 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "fails until the frame mixes a dim foreground with the background (D25)"]
+    fn dim_mixes_the_foreground_half_and_half_with_the_background() {
+        let dim = ("dim", Value::Bool(true));
+        let underline = ("underline", Value::Bool(true));
+        let ui = ui(
+            DEFAULTS,
+            vec![
+                (1, map(&[dim.clone()])),
+                (
+                    2,
+                    map(&[
+                        dim.clone(),
+                        ("foreground", int(0xff0000)),
+                        ("background", int(0x0000ff)),
+                    ]),
+                ),
+                (
+                    3,
+                    map(&[
+                        dim.clone(),
+                        ("reverse", Value::Bool(true)),
+                        underline.clone(),
+                    ]),
+                ),
+                (4, map(&[dim, ("special", int(0x00ff00)), underline])),
+            ],
+            vec![cell("a", 1), cell("b", 2), cell("c", 3), cell("d", 4)],
+        );
+        let frame = build(&ui, &METRICS, &mut glyphs());
+
+        let glyphs: Vec<_> = of_kind(&frame, Kind::Mask)
+            .iter()
+            .map(|i| (i.rect[0], i.color))
+            .collect();
+        assert_eq!(
+            glyphs,
+            [
+                // 0xe0 and 0x20 average to 0x80.
+                (2.0, rgba(0x808080)),
+                // 0xff and 0x00 average to 127.5, which rounds up.
+                (12.0, rgba(0x800080)),
+                // Reverse comes first, so 0x202020 mixes with 0xe0e0e0.
+                (22.0, rgba(0x808080)),
+                (32.0, rgba(0x808080)),
+            ]
+        );
+        // The backgrounds stay, the underline takes the glyph's color, and special stays.
+        let solids: Vec<_> = of_kind(&frame, Kind::Solid)
+            .iter()
+            .map(|i| (i.rect, i.color))
+            .collect();
+        assert_eq!(
+            solids,
+            [
+                ([10.0, 0.0, 10.0, 20.0], rgba(0x0000ff)),
+                ([20.0, 0.0, 10.0, 20.0], rgba(0xe0e0e0)),
+                ([20.0, 17.0, 10.0, 1.0], rgba(0x808080)),
+                ([30.0, 17.0, 10.0, 1.0], rgba(0x00ff00)),
+            ]
+        );
+    }
+
+    #[test]
     fn a_wide_cell_centers_its_glyph_on_two_cells() {
         let ui = ui(
             DEFAULTS,
