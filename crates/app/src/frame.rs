@@ -79,7 +79,15 @@ pub fn build(ui: &Ui, metrics: &Metrics, glyphs: &mut impl Glyphs) -> Vec<Instan
             if colors.bg != bg {
                 backgrounds.push(Instance::solid(cell.rect(false), colors.bg));
             }
-            texts.extend(text(ui, metrics, glyphs, (row, col), colors.fg));
+            text(
+                metrics,
+                glyphs,
+                ui.cell(row, col),
+                (hl.bold, hl.italic),
+                cell.rect(wide(ui, (row, col))),
+                colors.fg,
+                &mut texts,
+            );
             let line = |top: i32| {
                 let y = cell.y0 + top as f32;
                 [cell.x0, y, cell.x1 - cell.x0, metrics.thickness as f32]
@@ -114,7 +122,8 @@ fn cursor(ui: &Ui, metrics: &Metrics, glyphs: &mut impl Glyphs) -> Vec<Instance>
         return Vec::new();
     }
     let (fg, bg, _) = ui.default_colors();
-    let under = Colors::of(ui.hl(row, col), (fg, bg));
+    let hl = ui.hl(row, col);
+    let under = Colors::of(hl, (fg, bg));
     let (cursor_fg, cursor_bg) = match ui.cursor_hl() {
         None => (under.bg, under.fg),
         Some(hl) => {
@@ -124,10 +133,18 @@ fn cursor(ui: &Ui, metrics: &Metrics, glyphs: &mut impl Glyphs) -> Vec<Instance>
     };
     let cell = Cell::at(metrics, row, col);
     let shape = ui.cursor_shape();
-    let rect = cursor_rect(shape, &cell, wide(ui, (row, col)));
-    let mut instances = vec![Instance::solid(rect, cursor_bg)];
+    let wide = wide(ui, (row, col));
+    let mut instances = vec![Instance::solid(cursor_rect(shape, &cell, wide), cursor_bg)];
     if shape == CursorShape::Block {
-        instances.extend(text(ui, metrics, glyphs, (row, col), cursor_fg));
+        text(
+            metrics,
+            glyphs,
+            ui.cell(row, col),
+            (hl.bold, hl.italic),
+            cell.rect(wide),
+            cursor_fg,
+            &mut instances,
+        );
     }
     instances
 }
@@ -202,31 +219,31 @@ fn wide(ui: &Ui, (row, col): (u16, u16)) -> bool {
     col + 1 < ui.size().0 && ui.cell(row, col + 1).is_empty()
 }
 
-/// The cell's text, centered on the one or two cells it spans (spec.md 「セルの位置」). A space
+/// One cell's text in `color` over `span`, the rect of the one or two cells it takes. The grid,
+/// the preedit, and the Block cursor over either draw text here, so they follow one rule. A space
 /// draws nothing and never reaches the atlas (spec.md 「描画」).
-fn text(
-    ui: &Ui,
+pub fn text(
     metrics: &Metrics,
     glyphs: &mut impl Glyphs,
-    (row, col): (u16, u16),
+    text: &str,
+    (bold, italic): (bool, bool),
+    span: [f32; 4],
     color: u32,
-) -> Option<Instance> {
-    let text = ui.cell(row, col);
+    out: &mut Vec<Instance>,
+) {
     if text.is_empty() || text == " " {
-        return None;
+        return;
     }
-    let hl = ui.hl(row, col);
-    let glyph = glyphs.glyph(text, hl.bold, hl.italic)?;
-    let cell = Cell::at(metrics, row, col);
-    Some(place(&glyph, metrics, &cell, wide(ui, (row, col)), color))
+    if let Some(glyph) = glyphs.glyph(text, bold, italic) {
+        out.push(place(&glyph, metrics, span, color));
+    }
 }
 
-/// The glyph with its advance centered on the one or two cells it spans.
-pub fn place(glyph: &Glyph, metrics: &Metrics, cell: &Cell, wide: bool, color: u32) -> Instance {
-    let span = cell.rect(wide)[2];
-    let pen = cell.x0 + ((f64::from(span) - glyph.advance) / 2.0).round() as f32;
+/// The glyph with its advance centered on `span` (spec.md 「セルの位置」).
+fn place(glyph: &Glyph, metrics: &Metrics, [x, y, width, _]: [f32; 4], color: u32) -> Instance {
+    let pen = x + ((f64::from(width) - glyph.advance) / 2.0).round() as f32;
     let x = pen + glyph.offset.0 as f32;
-    let y = cell.y0 + (metrics.baseline + glyph.offset.1) as f32;
+    let y = y + (metrics.baseline + glyph.offset.1) as f32;
     Instance::image([x, y, glyph.atlas[2], glyph.atlas[3]], glyph, color)
 }
 
