@@ -537,6 +537,7 @@ def startup(nv, cols, rows):
     answers always arrive in the same order.
     """
     first = len(nv.msgs)
+    nv.wait_quiet(nv.request("nvim_set_client_info", "neovim-gui", {}, "msgpack-rpc", {}, {}), first)
     nv.wait_quiet(nv.request("nvim_ui_attach", cols, rows, {"ext_linegrid": True, "rgb": True}), first)
     index = nv.wait_response(nv.request("nvim_get_api_info"), first)
     channel = nv.msgs[index][0][3][0]

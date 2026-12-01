@@ -88,10 +88,10 @@ bold = true
 ```
 
 - nvim は `nvim --embed --clean -n -i NONE --cmd "set shell=/bin/sh shortmess+=I"` と `args` で起動する。
-- 手順 0 は GUI の起動と同じ要求を送る。`size` の大きさで `nvim_ui_attach` を送り、`nvim_get_api_info` でチャンネル番号を得て、`crates/core/src/cmdtype_hook.lua` を `nvim_exec_lua` で入れる。フックの Lua はこのファイルだけに置き、Rust と `golden.py` の両方がこのファイルを読む。
+- 手順 0 は GUI の起動と同じ要求を送る。`nvim_set_client_info` でチャンネルの種類を `msgpack-rpc` にし、`size` の大きさで `nvim_ui_attach` を送り、`nvim_get_api_info` でチャンネル番号を得て、`crates/core/src/cmdtype_hook.lua` を `nvim_exec_lua` で入れる。フックの Lua はこのファイルだけに置き、Rust と `golden.py` の両方がこのファイルを読む。
 - 手順の種類は `input` (`nvim_input`)、`command` (`nvim_command`)、`lua` (`nvim_exec_lua`)、`resize` (`nvim_ui_try_resize`) のどれか 1 つである。手順の番号は、起動が 0、最初の `[[step]]` が 1 である。
 - nvim は、作業ディレクトリを `/`、`LANG` と `LC_ALL` を `en_US.UTF-8`、XDG のディレクトリと `NVIM_LOG_FILE` を一時ディレクトリにして動かす。
-- 手順は、要求への返事が届き、その後 nvim が 200 ms 何も書かなくなったら終わる。手順 0 は、3 つの要求のそれぞれでこれを待つ。全シナリオを 5 回記録したとき、要求から最初の出力までは最大 30.3 ms、手順の中の出力の間隔は最大 18.6 ms だった。200 ms はその 6 倍以上である。
+- 手順は、要求への返事が届き、その後 nvim が 200 ms 何も書かなくなったら終わる。手順 0 は、`nvim_get_api_info` のほかの 3 つの要求のそれぞれでこれを待つ。`nvim_get_api_info` では返事だけを待つ。全シナリオを 5 回記録したとき、要求から最初の出力までは最大 30.3 ms、手順の中の出力の間隔は最大 18.6 ms だった。200 ms はその 6 倍以上である。
 - `probe` は、その手順の後の状態について、期待値を要件から手で書いたものである。書いた項目だけを比べる。
 	- `foreground`、`background`、`special` は色の整数か、色が指定されていないことを表す `"none"` を書く。`bold` などの属性は真偽値を書く。これらは `Ui::hl(row, col)` と比べるので、`row` と `col` が必要である。
 	- `default_colors = [fg, bg, sp]` は `Ui::default_colors` と比べる。
@@ -126,12 +126,12 @@ linespace 0
 
 ### NN.sent.msgpack
 
-`NN.sent.msgpack` は、手順 NN のために `golden.py` が nvim の stdin に書いたバイト列そのものである。期待値を問い合わせる要求は含まない。手順 0 は 3 つの要求を、ほかの手順は 1 つの要求を含む。
+`NN.sent.msgpack` は、手順 NN のために `golden.py` が nvim の stdin に書いたバイト列そのものである。期待値を問い合わせる要求は含まない。手順 0 は 4 つの要求を、ほかの手順は 1 つの要求を含む。
 
 テストの `requests` は、GUI が同じ場面で作る要求が、このバイト列と一致することを確かめる (R2.1)。期待値は `golden.py` の packer が作り、nvim が受け付けたバイト列なので、テスト対象のコードからは作っていない。
 
 - テストは `NN.sent.msgpack` を `rpc::Decoder` で読み、各要求の msgid を取り出す。`golden.py` は期待値の問い合わせにも msgid を使うので、msgid は手順の番号からは決まらない。
-- 手順 0 では、`UiAttach`、`GetApiInfo`、`InstallCmdtypeHook` を `rpc::encode` で作り、つなげたものと比べる。`UiAttach` の大きさは `scenario.toml` の `size` である。チャンネル番号は、`00.msgpack` の中の `GetApiInfo` への返事から取る。GUI の起動と同じ手順で取るので、返事の扱いも確かめられる。
+- 手順 0 では、`SetClientInfo`、`UiAttach`、`GetApiInfo`、`InstallCmdtypeHook` を `rpc::encode` で作り、つなげたものと比べる。`UiAttach` の大きさは `scenario.toml` の `size` である。チャンネル番号は、`00.msgpack` の中の `GetApiInfo` への返事から取る。GUI の起動と同じ手順で取るので、返事の扱いも確かめられる。
 - `input`、`command`、`resize` の手順では、`Input`、`Command`、`TryResize` を作って比べる。
 - `lua` の手順は比べない。GUI は任意の Lua を送らないからである。
 
@@ -319,6 +319,8 @@ cargo test -p neovim-gui
 - 起動引数に `--badflag` を足すと、nvim は stdout に何も書かずに終わる。`Output::Exited` は shell の終了コード 1 を伝える。その後には何も届かない。
 - `crates/app/tests/cannot_start.rs` は、GUI を `run_inactive` で子プロセスとして起動する。`run_inactive` は main スレッドで動くので、子プロセスはテスト自身の実行ファイルである。`SHELL=/bin/zsh` とし、`HOME` と `ZDOTDIR` を一時ディレクトリにする。`.zprofile` は `echo` で 1 行を書き、`PATH` を `/usr/bin:/bin` にする。その行が nvim の stdout に届いても、GUI は 10 秒以内に終了コード 1 で終わり、`exit status: 127` を標準エラーに書く ([起動できないとき](spec.md#起動できないとき-r19))。
 - `SHELL` の値の検査は、設定されていない、空、`/bin/csh`、`/bin/tcsh`、`tcsh` を失敗とし、`/bin/zsh` を通す。
+- 別のテストは、プラグインが GUI に要求を送った後も、nvim が入力を処理することを確かめる。`ihello<Esc>` の後に、`:silent! call rpcrequest(nvim_list_uis()[0].chan, 'gui_query')<CR>Abye<Esc>` を 1 回の `Input` で送る。`<CR>` の後のキーは、`rpcrequest` が戻るまで処理されない。GUI がエラーで返事をすると、行 0 が `hellobye` になる (issue #16)。
+- 別のテストは、nvim が GUI に送った要求が 2 つ重なっても、nvim が入力を処理することを確かめる。`call rpcrequest(nvim_list_uis()[0].chan, 'first')` を `Command` で送り、続けて `'second'` を送る同じ形の `Command` を送る。nvim は `first` への返事を待つ間に 2 つ目の `Command` を処理するので、`second` の要求は `first` の中に重なる。テストは 2 つの要求が届くまで扱わずに待ち、まとめて `Session` に渡す。GUI は届いた順に返事をする。その後に `ihello<Esc>` を送ると、行 0 が `hello` になる。`SetClientInfo` を送らない GUI では、nvim は `first` への返事でチャンネルを閉じて終了する。
 - テストが失敗しても nvim は残らない。`Nvim` は drop されるときに、動いている nvim を kill する。
 - 同じコマンドで、`guifont` の照合、文字のラスタライズ、atlas の棚の詰め方、atlas が一杯になったと扱う条件、フレームのインスタンスの列、preedit の並べ方、preedit で atlas が一杯になったときの作り直し、`NSEvent` から `KeyEvent` への変換、引数の引用、`--instance` の解釈の単体テストも動く。
 

@@ -30,8 +30,9 @@ pub struct Session {
 }
 
 impl Session {
-    /// Sends `UiAttach` and `GetApiInfo` (spec.md 「起動の順序」 step 2).
+    /// Sends `SetClientInfo`, `UiAttach` and `GetApiInfo` (spec.md 「起動の順序」 step 2).
     pub fn start(mut nvim: Nvim, (cols, rows): (u16, u16)) -> Session {
+        nvim.send(&Request::SetClientInfo);
         let resize = Some(nvim.send(&Request::UiAttach { cols, rows }));
         let api_info = Some(nvim.send(&Request::GetApiInfo));
         Session {
@@ -133,6 +134,7 @@ impl Session {
                 }
             }
             Message::Response { id, .. } if Some(id) == self.resize => self.resize = None,
+            Message::Request { id, .. } => self.nvim.refuse(id),
             msg => {
                 let flushed = self.ui.handle(&msg);
                 if matches!(&msg, Message::Notification { method, .. } if method == "redraw") {
@@ -232,28 +234,36 @@ mod tests {
             while self.next_flush(what, deadline).size() != size || !self.session.drawable() {}
         }
 
-        /// Reads nvim's output without handling it until the response to the last size request
-        /// and a flush after it have arrived, the way main takes every byte that came while it
-        /// was busy (spec.md 「スレッド」).
-        fn push_through_response(&mut self, what: &str) {
-            let id = self
-                .session
-                .resize
-                .expect("a size request waits for its response");
+        /// Reads nvim's output without handling it until `done` holds for a message, the way main
+        /// takes every byte that came while it was busy (spec.md 「スレッド」).
+        fn push_until(&mut self, what: &str, mut done: impl FnMut(&Message) -> bool) {
             let deadline = Instant::now() + WAIT;
             let mut decoder = Decoder::new();
-            let (mut answered, mut flushed) = (false, false);
-            while !flushed {
+            let mut over = false;
+            while !over {
                 let Output::Bytes(bytes) = self.recv(what, deadline) else {
                     panic!("nvim exited while waiting for {what}");
                 };
                 decoder.push(&bytes);
                 self.session.push(&bytes);
                 for msg in decoder.by_ref() {
-                    answered |= matches!(msg, Message::Response { id: got, .. } if got == id);
-                    flushed |= answered && flushes(&msg);
+                    over |= done(&msg);
                 }
             }
+        }
+
+        /// Pushes nvim's output until the response to the last size request and a flush after
+        /// it have arrived.
+        fn push_through_response(&mut self, what: &str) {
+            let id = self
+                .session
+                .resize
+                .expect("a size request waits for its response");
+            let mut answered = false;
+            self.push_until(what, |msg| {
+                answered |= matches!(msg, Message::Response { id: got, .. } if *got == id);
+                answered && flushes(msg)
+            });
         }
 
         fn recv(&self, what: &str, deadline: Instant) -> Output {
@@ -384,5 +394,55 @@ mod tests {
             );
             h.flush_until("the window's size again", |ui| ui.size() == (40, 8));
         }
+    }
+
+    #[test]
+    fn nvim_takes_input_after_a_plugin_sends_the_gui_a_request() {
+        let mut h = Harness::start((40, 8));
+        h.next_flush("the first flush", Instant::now() + WAIT);
+        h.send(Request::Input("ihello<Esc>".to_owned()));
+        h.flush_until("hello", |ui| row(ui, 0).starts_with("hello"));
+
+        // The keys after <CR> wait in the typeahead until rpcrequest returns.
+        let request = ":silent! call rpcrequest(nvim_list_uis()[0].chan, 'gui_query')<CR>";
+        h.send(Request::Input(format!("{request}Abye<Esc>")));
+        h.flush_until("hellobye after rpcrequest", |ui| {
+            row(ui, 0).starts_with("hellobye")
+        });
+
+        h.send(Request::Command("qa!".to_owned()));
+        let deadline = Instant::now() + WAIT;
+        while !matches!(h.recv("Exited after qa!", deadline), Output::Exited(_)) {}
+    }
+
+    #[test]
+    fn nvim_takes_input_after_two_nested_requests_to_the_gui() {
+        let mut h = Harness::start((40, 8));
+        h.next_flush("the first flush", Instant::now() + WAIT);
+
+        // nvim runs the second command while it waits for the answer to the first request, so
+        // the second request nests in the first (spec.md 「メッセージの形」).
+        let call = |name: &str| {
+            Request::Command(format!(
+                "call rpcrequest(nvim_list_uis()[0].chan, '{name}')"
+            ))
+        };
+        h.send(call("first"));
+        h.send(call("second"));
+        let mut requests = 0;
+        h.push_until("two requests from nvim", |msg| {
+            requests += usize::from(matches!(msg, Message::Request { .. }));
+            requests == 2
+        });
+
+        // Session answers both requests in the order they came.
+        h.send(Request::Input("ihello<Esc>".to_owned()));
+        h.flush_until("hello after both answers", |ui| {
+            row(ui, 0).starts_with("hello")
+        });
+
+        h.send(Request::Command("qa!".to_owned()));
+        let deadline = Instant::now() + WAIT;
+        while !matches!(h.recv("Exited after qa!", deadline), Output::Exited(_)) {}
     }
 }

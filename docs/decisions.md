@@ -946,10 +946,10 @@ GitHub issue #15 で、nvim が深く入れ子になった値を送ると、GUI 
 
 nvim が送れる深さは、送り手で違う。
 
-- nvim 自身が送り、GUI が読むメッセージは浅い。golden の記録の 11 シナリオ、58 ファイル、187 個のメッセージを数えた。最も深いのは `GetApiInfo` の返事の 7 段で、redraw の通知は 6 段までだった。
+- nvim 自身が送り、GUI が読むメッセージは浅い。golden の記録の 11 シナリオ、58 ファイル、198 個のメッセージを数えた。最も深いのは `GetApiInfo` の返事の 7 段で、redraw の通知は 6 段までだった。
 - Lua の `vim.rpcnotify` は、3,995 段の表まで送れた。3,996 段の表は E1502 で止まった。3 回とも同じだった。
 - Vimscript のリストは、上の 100,000 回包んだものも送れた。
-- 深い値を送れるのはプラグインだけである。GUI は、redraw と `neovim_gui_cmdtype` の通知と、自分が送った要求の返事しか読まない。
+- 深い値を送れるのはプラグインだけである。GUI は、redraw と `neovim_gui_cmdtype` の通知と、自分が送った要求の返事と、nvim から届いた要求しか読まない。nvim から届く要求は、プラグインが `rpcrequest` で送ったものである。
 
 `rpc::Decoder` は、配列と map を 64 段まで読み、65 段目の配列と map を `Nil` にする。
 
@@ -960,6 +960,69 @@ nvim が送れる深さは、送り手で違う。
 - 値の終わりを探す scan は、もともと再帰しない。
 
 修正後、同じ probe は、debug ビルドでも release ビルドでも、100,000 回包んだリストを受けて終了コード 0 で終わった。各ビルドで 3 回とも同じだった。8 MiB のスレッドは、通知の中で 10,000,000 回包んだリストも読んだ。こちらは各ビルドで 1 回である。
+
+## D33 GUI のチャンネルの種類は msgpack-rpc にする
+
+GitHub issue #16 で、プラグインが `rpcrequest` を GUI のチャンネルに送ると、nvim がキーを受け付けなくなると報告があった。GUI は、nvim から届いた要求に、どれにもエラーで返事をする ([メッセージの形](spec.md#メッセージの形-r23))。返事をするだけでは足りない。要求が重なると、返事の順によっては nvim が終了する。
+
+nvim は、要求への返事を待つ間も、GUI から届いた要求を処理する。その処理の中でプラグインがまた `rpcrequest` を送ると、要求が重なる。nvim は、返事を待つ要求ごとに frame を call stack に積む。内側の frame は、待ちのループを抜けた後に call stack から外れる ([channel.c の 160–162 行目](https://github.com/neovim/neovim/blob/v0.12.6/src/nvim/msgpack_rpc/channel.c#L160-L162))。
+
+返事を frame と照合するのは、nvim 0.12.6 の [`src/nvim/msgpack_rpc/channel.c` の 260–262 行目](https://github.com/neovim/neovim/blob/v0.12.6/src/nvim/msgpack_rpc/channel.c#L260-L262) である。
+
+```c
+ChannelCallFrame *frame = channel->rpc.client_type == kClientTypeMsgpackRpc
+                          ? find_call_frame(&channel->rpc, p->request_id)
+                          : kv_last(channel->rpc.call_stack);
+```
+
+- チャンネルの種類が `msgpack-rpc` なら、`find_call_frame` が call stack のすべての frame から msgid で探す。
+- ほかの種類なら、call stack の最後の frame だけと比べる。
+- msgid が合わなければ、nvim は `chan_close_on_err` でチャンネルを閉じる。下の probe では、nvim は終了コード 1 で終わった。
+- 1 回の読み取りに 2 つの返事があると、nvim は内側の返事の直後に外側の返事を照合する。このとき、内側の frame はまだ call stack の最後にある。
+- チャンネルの種類は、`nvim_set_client_info` の `type` で決まる ([658–674 行目](https://github.com/neovim/neovim/blob/v0.12.6/src/nvim/msgpack_rpc/channel.c#L658-L674))。
+- C のソースで、チャンネルの種類によって動きが変わるのは、この照合だけである。種類は、`nvim_get_chan_info` の `client` にも出る。
+
+2026-12-01 に、重なった 2 つの要求に返事をして、nvim が生きているかを probe で確かめた。条件は次のとおりである。
+
+- Apple M2 Pro (Mac14,12)、macOS 27.0.1、nvim 0.12.6 で試した。
+- probe は Python のスクリプトである。`nvim --embed --clean -n -i NONE` を起動し、40x8 で UI として attach する。probe はコミットしていない。
+- probe は、`nvim_command` で `call rpcrequest(chan, 'a')` を送り、続けて `'b'` を送る同じ形の要求を送る。nvim は `a` への返事を待つ間に 2 つ目を処理するので、`b` は `a` の中に重なる。
+- 返事を書いた後に、`nvim_eval('1+1')` を送る。3 秒以内に 2 が返れば、生きていたとする。生きていなかった回は、どれも nvim が終了コード 1 で終わっていた。
+- 同じ表を 2 回取った。各行 5 回である。1 回目は load average を記録していない。2 回目の load average は 1.4 から 1.6 だった。
+
+| チャンネルの種類 | 返事 | 生きていた回数 (1 回目) | 生きていた回数 (2 回目) |
+|---|---|---|---|
+| 既定 | 届いた順に、1 回の書き込みで | 0 / 5 | 0 / 5 |
+| 既定 | 届いた順に、2 回の書き込みで | 0 / 5 | 0 / 5 |
+| 既定 | 後に届いた要求から、1 回の書き込みで | 0 / 5 | 0 / 5 |
+| 既定 | 後に届いた要求から、続けて 2 回の書き込みで | 1 / 5 | 0 / 5 |
+| 既定 | 後に届いた要求から、200 ms 空けて 2 回の書き込みで | 5 / 5 | 5 / 5 |
+| 既定 | `b` を読む前に `a` へ | 0 / 5 | 0 / 5 |
+| `msgpack-rpc` | 届いた順に、1 回の書き込みで | 5 / 5 | 5 / 5 |
+| `msgpack-rpc` | 届いた順に、2 回の書き込みで | 5 / 5 | 5 / 5 |
+| `msgpack-rpc` | `b` を読む前に `a` へ | 5 / 5 | 5 / 5 |
+
+- `msgpack-rpc` の行では、probe は attach の後に `nvim_set_client_info("probe", {}, "msgpack-rpc", {}, {})` を送った。
+- 「`b` を読む前に `a` へ」の行では、probe は `a` を読んだ後に 2 つ目の要求を書き、300 ms 読まずに待つ。それから `a` に返事をする。nvim はその間に `b` を送っている。GUI は、返事を書く時点で、nvim が内側の要求を送ったかどうかを知りようがない。
+- 「後に届いた要求から、続けて 2 回の書き込みで」は、もう 20 回続けて試した。生きていたのは 1 回だった。load average は 1.4 から 1.5 だった。nvim が 2 つの返事を別々の読み取りで読むかどうかで決まると見ている (推測)。
+
+GUI の `nvim_takes_input_after_two_nested_requests_to_the_gui` は、同じ重なりを `Session` で作る ([接続テスト](testing.md#cratesapp-の接続テスト))。
+
+- b72ed27 の GUI は、種類を変えずに届いた順に返事をする。4 回とも、nvim が終了して失敗した。
+- 後に届いた要求から返事をする使い捨ての版では、20 回中 1 回だけ通った。
+- 9251642 の GUI では、20 回とも通った。load average は 1.3 だった。
+- b72ed27 の 4 回と使い捨ての版の 20 回は、load average を記録していない。
+
+GUI は、起動時の最初の要求で `nvim_set_client_info("neovim-gui", {}, "msgpack-rpc", {}, {})` を送る。要求には、届いた順に返事をする。
+
+次の案は採らなかった。
+
+- 種類を変えずに、届いた順に返事をする。表の 1 行目と 2 行目のとおり、nvim は毎回終了した。
+- 後に届いた要求から返事をする。nvim 0.12.6 の `nvim_set_client_info` の説明は、`remote` の種類のクライアントに、返事を要求の逆の順で返すよう求めている。それでも、nvim が 2 つの返事を 1 回の読み取りで読めば、終了する。GUI は、nvim の読み取りの区切りを決められない。
+- 後に届いた要求から、間を空けて返事をする。200 ms 空けると、5 回とも生きていた。ただし、空ける長さは nvim の速さに頼る。GUI が `b` を読む前に `a` へ返事をすると、間を空けても内側の frame が最後にある。
+- 種類を `ui` にする。`ui` は GUI を表す種類である。ただし、返事の照合は既定と同じで、最後の frame だけと比べる。ソースで確かめただけで、probe では試していない。
+
+`nvim_get_chan_info` の `client.type` は `msgpack-rpc` になり、`ui` ではない。プラグインは、GUI のチャンネルを `nvim_list_uis()` の `chan` で知ることができる。
 
 ## 出典
 
@@ -974,6 +1037,7 @@ nvim が送れる深さは、送り手で違う。
 - [WezTerm wezterm-gui/src/termwindow/webgpu.rs](https://github.com/wezterm/wezterm/blob/main/wezterm-gui/src/termwindow/webgpu.rs)
 - [winit winit-appkit/src/view.rs](https://github.com/rust-windowing/winit/blob/master/winit-appkit/src/view.rs)
 - [Neovim src/nvim/msgpack_rpc/channel.c](https://github.com/neovim/neovim/blob/master/src/nvim/msgpack_rpc/channel.c)
+- [Neovim src/nvim/msgpack_rpc/channel.c (v0.12.6)](https://github.com/neovim/neovim/blob/v0.12.6/src/nvim/msgpack_rpc/channel.c)
 - [Neovim runtime/doc/api-ui-events.txt](https://github.com/neovim/neovim/blob/master/runtime/doc/api-ui-events.txt)
 - [Ghostty src/config/Config.zig](https://github.com/ghostty-org/ghostty/blob/main/src/config/Config.zig)
 - [kitty kitty/options/definition.py](https://github.com/kovidgoyal/kitty/blob/master/kitty/options/definition.py)

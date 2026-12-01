@@ -497,12 +497,13 @@ fn requests() {
         let [cols, rows] = scenario.size;
         cases.push(case(format!("{name} 00"), dump(&sent), move || {
             let ids = request_ids(&sent);
-            let [attach, api_info, hook] = ids[..] else {
-                panic!("step 0 sent {} requests, not 3", ids.len());
+            let [client_info, attach, api_info, hook] = ids[..] else {
+                panic!("step 0 sent {} requests, not 4", ids.len());
             };
             let channel = channel(&replies, api_info);
             dump(
                 &[
+                    rpc::encode(client_info, &Request::SetClientInfo),
                     rpc::encode(attach, &Request::UiAttach { cols, rows }),
                     rpc::encode(api_info, &Request::GetApiInfo),
                     rpc::encode(hook, &Request::InstallCmdtypeHook { channel }),
