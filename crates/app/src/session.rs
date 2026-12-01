@@ -385,4 +385,24 @@ mod tests {
             h.flush_until("the window's size again", |ui| ui.size() == (40, 8));
         }
     }
+
+    #[test]
+    #[ignore = "fails until Session answers requests from nvim (issue #16)"]
+    fn nvim_takes_input_after_a_plugin_sends_the_gui_a_request() {
+        let mut h = Harness::start((40, 8));
+        h.next_flush("the first flush", Instant::now() + WAIT);
+        h.send(Request::Input("ihello<Esc>".to_owned()));
+        h.flush_until("hello", |ui| row(ui, 0).starts_with("hello"));
+
+        // The keys after <CR> wait in the typeahead until rpcrequest returns.
+        let request = ":silent! call rpcrequest(nvim_list_uis()[0].chan, 'gui_query')<CR>";
+        h.send(Request::Input(format!("{request}Abye<Esc>")));
+        h.flush_until("hellobye after rpcrequest", |ui| {
+            row(ui, 0).starts_with("hellobye")
+        });
+
+        h.send(Request::Command("qa!".to_owned()));
+        let deadline = Instant::now() + WAIT;
+        while !matches!(h.recv("Exited after qa!", deadline), Output::Exited(_)) {}
+    }
 }
