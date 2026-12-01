@@ -47,9 +47,7 @@ const NVIM_ARGS: &[&str] = &[
     "-c",
     "call setline(1, ['10', 'x', '██'])",
     "-c",
-    "hi Faint gui=dim guifg=#fe0000 guibg=#0000fe",
-    "-c",
-    "hi Plain guifg=#fe0000 guibg=#0000fe",
+    "hi Faint gui=dim guifg=#fe0000 guibg=#0000fe | hi Plain guifg=#fe0000 guibg=#0000fe",
     "-c",
     "call matchadd('Faint', '^█') | call matchadd('Plain', '█$')",
     "-c",
@@ -64,6 +62,8 @@ const NVIM_ARGS: &[&str] = &[
     "au FocusLost * set title titlestring=lost",
     "-c",
     "au FocusGained * set title titlestring=gained",
+    "-c",
+    "nnoremap <D-g> <Cmd>set columns=300 lines=100 title titlestring=resized<CR>",
 ];
 
 /// Set once every check has passed, so that the GUI exiting any earlier fails the test.
@@ -295,6 +295,13 @@ fn checks() {
         0x00fe00,
         pressed,
         Duration::from_secs(4),
+    );
+
+    let window = main_thread(|_| with_ui(|ui| ui.size()));
+    assert!(press(CMD_G), "performKeyEquivalent: takes Cmd+g");
+    wait(
+        "the grid goes back to the window's size after set columns and lines",
+        |ui| ui.title() == "resized" && ui.size() == window,
     );
 
     // Quitting asks nvim first, and the GUI ends only when nvim does.
@@ -559,6 +566,12 @@ const CMD_J: Key = Key {
     code: 0x26,
     chars: "j",
     chars_ignoring_mods: "j",
+    flags: NSEventModifierFlags::Command,
+};
+const CMD_G: Key = Key {
+    code: 0x05,
+    chars: "g",
+    chars_ignoring_mods: "g",
     flags: NSEventModifierFlags::Command,
 };
 const CMD_E: Key = Key {
