@@ -670,7 +670,10 @@ end)
 
 
 def check_key(nv, key):
-    got, rest = nv.call("nvim_exec_lua", KEY_ORACLE, [key])
+    try:
+        got, rest = nv.call("nvim_exec_lua", KEY_ORACLE, [key])
+    except Fail as e:
+        return f"{key!r}: {e}"
     if got is None:
         return f"{key!r}: nvim_input produced no key"
     if got != key or rest:
@@ -685,7 +688,10 @@ def check_text(expect, original):
         first = len(nv.msgs)
         for keys in ("i", expect, "<F35>"):
             nv.request("nvim_input", keys)
-        line = nv.wait_notification("golden_text", first)[0]
+        try:
+            line = nv.wait_notification("golden_text", first)[0]
+        except Fail as e:
+            return f"{expect!r}: {e}"
     if line != original:
         return f"{expect!r}: insert mode gives {line!r}, want {original!r}"
     return None
