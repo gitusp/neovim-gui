@@ -26,6 +26,10 @@ pub const PADDING: f64 = 6.0;
 
 const DEFAULT_HEIGHT: f64 = 12.0;
 
+/// A linespace that leaves the cell shorter than this many points counts as 0 (spec.md
+/// 「linespace」).
+const MIN_CELL_HEIGHT: f64 = 1.0;
+
 /// A synthesized bold strokes the outline with a line this share of the font size wide.
 const SYNTHETIC_BOLD: f64 = 1.0 / 24.0;
 
@@ -78,11 +82,14 @@ impl Font {
             .unwrap_or_else(|| advance_of_zero(&ct));
         // SAFETY: `ct` is a valid font.
         let (ascent, descent, leading) = unsafe { (ct.ascent(), ct.descent(), ct.leading()) };
-        let linespace = linespace as f64;
+        let natural = ascent + descent + leading;
+        let linespace = Some(linespace as f64)
+            .filter(|linespace| natural + linespace >= MIN_CELL_HEIGHT)
+            .unwrap_or(0.0);
         Font {
             faces: [(false, false), (true, false), (false, true), (true, true)]
                 .map(|(bold, italic)| Face::find(&ct, bold, italic)),
-            cell: (width, ascent + descent + leading + linespace),
+            cell: (width, natural + linespace),
             linespace,
         }
     }
@@ -506,7 +513,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "Font::load keeps a linespace that leaves the cell under 1 point"]
     fn a_linespace_that_leaves_the_cell_under_one_point_counts_as_zero() {
         let plain = Font::load("Menlo:h12", 0);
         let barely = Font::load("Menlo:h12", -12);
