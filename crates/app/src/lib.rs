@@ -364,10 +364,10 @@ fn turn_off_press_and_hold() {
 }
 
 /// Creates the hidden window with a GridView inside, and restores the frame saved under
-/// `instance` (spec.md 「ウィンドウとアプリ」).
+/// `frame_name` (spec.md 「ウィンドウとアプリ」).
 fn create_window(
     mtm: MainThreadMarker,
-    instance: &str,
+    frame_name: &str,
     cell: (f64, f64),
 ) -> (Retained<NSWindow>, Retained<GridView>) {
     let style = NSWindowStyleMask::Titled
@@ -406,7 +406,7 @@ fn create_window(
             button.setHidden(true);
         }
     }
-    let name = NSString::from_str(instance);
+    let name = NSString::from_str(frame_name);
     if !window.setFrameUsingName(&name) {
         window.center();
     }
@@ -426,22 +426,14 @@ fn grid_inside(content: (f64, f64), cell: (f64, f64)) -> (u16, u16) {
 }
 
 /// R1.3, D40.
-fn parse_instance(mut args: impl Iterator<Item = OsString>) -> Result<String, String> {
-    let mut instance = "main".to_owned();
-    while let Some(arg) = args.next() {
-        if arg != "--instance" {
-            return Err(format!(
-                "neovim-gui takes no arguments but --instance NAME, so it does not pass {} to \
-                 nvim. Open files from nvim.",
-                arg.to_string_lossy()
-            ));
-        }
-        let name = args.next().ok_or("--instance needs a name")?;
-        instance = name
-            .into_string()
-            .map_err(|_| "--instance needs a UTF-8 name")?;
+fn refuse_args(mut args: impl Iterator<Item = OsString>) -> Result<(), String> {
+    match args.next() {
+        None => Ok(()),
+        Some(arg) => Err(format!(
+            "neovim-gui takes no arguments, so it does not pass {} to nvim. Open files from nvim.",
+            arg.to_string_lossy()
+        )),
     }
-    Ok(instance)
 }
 
 /// Tells the person why the GUI cannot run nvim, then ends with 1 (spec.md 「起動できないとき」).
@@ -462,11 +454,11 @@ fn fail(message: &str, activate: bool) -> ! {
     process::exit(1);
 }
 
-/// Runs the GUI with the arguments that follow the program name. Returns only if NSApplication
+/// Runs the GUI, unless the program got arguments after its name. Returns only if NSApplication
 /// stops its run loop, since the GUI ends by terminating the process when nvim exits (R1.4).
 pub fn run(args: impl Iterator<Item = OsString>) {
-    let instance = parse_instance(args).unwrap_or_else(|err| fail(&err, true));
-    start(&instance, &[], true);
+    refuse_args(args).unwrap_or_else(|err| fail(&err, true));
+    start("main", &[], true);
 }
 
 /// Runs the GUI as `run` does, but as an app that macOS never activates (D17), with no saved frame,
@@ -476,7 +468,7 @@ pub fn run_inactive(nvim_args: impl Iterator<Item = OsString>) {
     start("", &nvim_args.collect::<Vec<_>>(), false);
 }
 
-fn start(instance: &str, nvim_args: &[OsString], activate: bool) {
+fn start(frame_name: &str, nvim_args: &[OsString], activate: bool) {
     // A working directory that no longer exists counts as / (spec.md 「起動の順序」 step 1).
     let from = env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
     // R1.2: nvim starts first, and the window is built while it boots.
@@ -497,7 +489,7 @@ fn start(instance: &str, nvim_args: &[OsString], activate: bool) {
     });
 
     let font = Font::load(STARTUP_GUIFONT, 0);
-    let (window, view) = create_window(mtm, instance, font.cell);
+    let (window, view) = create_window(mtm, frame_name, font.cell);
     APP.set(Some(App {
         session: Session::start(nvim, fit_grid(&view, font.cell)),
         font,
@@ -528,8 +520,8 @@ mod tests {
         OsString::from_vec(bytes.to_vec())
     }
 
-    fn parse(args: &[&[u8]]) -> Result<String, String> {
-        parse_instance(args.iter().map(|arg| os(arg)))
+    fn refuse(args: &[&[u8]]) -> Result<(), String> {
+        refuse_args(args.iter().map(|arg| os(arg)))
     }
 
     #[test]
@@ -542,14 +534,10 @@ mod tests {
     }
 
     #[test]
-    fn instance_is_the_only_argument_that_the_gui_takes() {
-        assert_eq!(parse(&[]), Ok("main".to_owned()));
-        assert_eq!(parse(&[b"--instance", b"notes"]), Ok("notes".to_owned()));
-        assert_eq!(parse(&[b"--instance", b""]), Ok(String::new()));
-        assert!(parse(&[b"a.txt"]).is_err());
-        assert!(parse(&[b"\xff.txt"]).is_err());
-        assert!(parse(&[b"--instance", b"notes", b"-c", b"set ts=4"]).is_err());
-        assert!(parse(&[b"--instance"]).is_err());
-        assert!(parse(&[b"--instance", b"\xff"]).is_err());
+    fn the_gui_takes_no_arguments() {
+        assert_eq!(refuse(&[]), Ok(()));
+        assert!(refuse(&[b"a.txt"]).is_err());
+        assert!(refuse(&[b"\xff.txt"]).is_err());
+        assert!(refuse(&[b"--instance", b"notes"]).is_err());
     }
 }

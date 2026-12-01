@@ -3,8 +3,8 @@
 //!
 //! The app never becomes active, because the active app takes the keys meant for the app that
 //! the person at the keyboard is using (D17). The test starts the GUI with `run_inactive`, and
-//! every wait fails if the app is active. The empty instance name keeps AppKit from saving the
-//! window's frame, so the test leaves nothing in the defaults.
+//! every wait fails if the app is active. `run_inactive` leaves the frame name empty, which keeps
+//! AppKit from saving the window's frame, so the test leaves nothing in the defaults.
 
 use std::ffi::{OsString, c_int, c_void};
 use std::ops::Range;
