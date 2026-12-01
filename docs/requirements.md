@@ -19,6 +19,7 @@
 | R1.5 | GUI は bundle ID を持つ `.app` として起動する。macSKK はアプリ別の設定を bundle ID で見分ける。 | M |
 | R1.6 | GUI は起動時に、アプリの既定値として `ApplePressAndHoldEnabled = NO` を登録する。 | M |
 | R1.7 | `.app` のアイコンは Neovim のロゴから作る。ロゴの作者とライセンス (CC BY 3.0) を、リポジトリと `.app` の両方に示す。 | M |
+| R1.8 | Dock から起動したとき、nvim の作業ディレクトリは `HOME` になる。ターミナルから `/` 以外で起動したときは、その作業ディレクトリのままである。 | M |
 
 ## R2 nvim との接続
 

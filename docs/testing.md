@@ -310,6 +310,7 @@ cargo test -p neovim-gui
 	6. `TryResize` で 1x1 を送ると、返事の後に `flush` が届き、その `flush` で大きさが 12x3 になる ([D15](decisions.md#d15-nvim-が決めた大きさでも描く))。
 	7. `qa!` を送ると、reader が `Output::Exited` を届ける。
 - preedit がないので、どの手順でも `Input` は効果を返さない。
+- `nvim::spawn` に GUI の作業ディレクトリとして `/` を渡すと、nvim の `getcwd()` は `HOME` になる。`crates/app/src` を渡すと、`getcwd()` はそのディレクトリになる。
 - テストが失敗しても nvim は残らない。`Nvim` は drop されるときに、動いている nvim を kill する。
 - 同じコマンドで、`guifont` の照合、文字のラスタライズ、atlas の棚の詰め方、フレームのインスタンスの列、preedit の並べ方、`NSEvent` から `KeyEvent` への変換、引数の引用、`--instance` の解釈の単体テストも動く。
 
@@ -371,6 +372,7 @@ cargo test -p neovim-gui --test appkit
 | insert のかなモードで `<Esc>`、`i`、`a` | 「あ」が入力される | R3.11 |
 | `:terminal` の terminal モードで日本語を入力 | shell に日本語が入る | R3.1 |
 | Dock から起動して `:!which macism node clangd` | 3 つのパスが表示される | R1.1 |
+| Dock から起動して `:pwd` | `HOME` のディレクトリが表示される | R1.8 |
 
 ## 速さの測定
 
