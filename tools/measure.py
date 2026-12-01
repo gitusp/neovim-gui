@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Measures the nvim timings that docs/decisions.md records in D3, D6, and D9.
+"""Measures the nvim timings that docs/decisions.md records in D3, D6, D9, and D36.
 
     python3 tools/measure.py first-flush   # D3: from nvim_ui_attach to the first flush
     python3 tools/measure.py mode-change   # D6: from nvim_input to its mode_change
     python3 tools/measure.py macism        # D6: starting macism, next to starting /usr/bin/true
     python3 tools/measure.py terminal      # D9: :terminal /usr/bin/seq 1 3000000 at three scrollback values
+    python3 tools/measure.py discard-flush # D36: from the message that turns the route raw to the next flush
 
 Every nvim runs as `nvim --embed --clean -n -i NONE` through golden.py's Nvim, attaches an
 80x24 UI with ext_linegrid and rgb, and quits at the end of its run. Each run waits until the
@@ -206,6 +207,51 @@ def terminal(rounds, scrollbacks):
         summary(f"scrollback {sb}", values, "s")
 
 
+def cmdtype_to(cmdtype):
+    return lambda obj: obj[0] == 2 and obj[1] == "neovim_gui_cmdtype" and obj[2] == [cmdtype]
+
+
+DISCARDS = [
+    ("insert, <C-c>", "iabc", mode_change_to("normal"), "<C-c>"),
+    ("insert, <C-r>=", "iabc", cmdtype_to("="), "<C-r>="),
+    ("/, <C-c>", "/abc", cmdtype_to(""), "<C-c>"),
+    ("?, <C-c>", "?abc", cmdtype_to(""), "<C-c>"),
+    ("input(), <C-c>", ":let x = input('> ')<CR>abc", cmdtype_to(""), "<C-c>"),
+    ("/, <C-j>", "/abc", cmdtype_to(""), "<C-j>"),
+    ("input() then :sleep 500m, <C-j>", ":let x = input('> ') | sleep 500m<CR>abc", cmdtype_to(""), "<C-j>"),
+    ("input() then vim.uv.sleep(500), <C-j>", ":let x = input('> ') | lua vim.uv.sleep(500)<CR>abc",
+     cmdtype_to(""), "<C-j>"),
+    ("input() then vim.uv.sleep(500), <C-c>", ":let x = input('> ') | lua vim.uv.sleep(500)<CR>abc",
+     cmdtype_to(""), "<C-c>"),
+]
+
+
+# D36. Each case types keys that put nvim where the GUI sends keys through the input method, then
+# sends a key that takes nvim to where the GUI sends raw keys. The time runs from the read that
+# brings the message that turns the route raw to the read that brings the next flush, so it is 0
+# when one read brings both. Every nvim starts as the GUI's does, with the cmdline type hook.
+def discard_flush(runs):
+    for name, keys, turns_raw, leave in DISCARDS:
+        gaps, loads, same_message, same_read = [], [], 0, 0
+        for _ in range(runs):
+            loads.append(wait_for_load())
+            with golden.Nvim([]) as nv:
+                golden.startup(nv, 80, 24)
+                first = len(nv.msgs)
+                nv.wait_quiet(nv.request("nvim_input", keys), first)
+                first = len(nv.msgs)
+                nv.request("nvim_input", leave)
+                found = nv.wait_for(turns_raw, first, "message that turns the route raw", golden.TIMEOUT)
+                brought = nv.last_read
+                flushed = nv.wait_for(has_flush, found, "flush", golden.TIMEOUT)
+                gaps.append((nv.last_read - brought) * 1000)
+                same_message += flushed == found
+                same_read += nv.last_read == brought
+        summary(name, gaps, "ms")
+        print(f"  flush in the same message {same_message}, in the same read {same_read}, "
+              f"load {min(loads):.2f}-{max(loads):.2f}", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -221,6 +267,8 @@ def main():
     p = sub.add_parser("terminal")
     p.add_argument("--rounds", type=int, default=5)
     p.add_argument("--scrollback", type=int, nargs="+", default=[1, 10000, 100000])
+    p = sub.add_parser("discard-flush")
+    p.add_argument("--runs", type=int, default=10)
     args = parser.parse_args()
 
     version = golden.nvim_version()
@@ -231,6 +279,8 @@ def main():
         mode_change(args.starts, args.steady)
     elif args.command == "macism":
         macism(args.runs, args.warmup)
+    elif args.command == "discard-flush":
+        discard_flush(args.runs)
     else:
         terminal(args.rounds, args.scrollback)
     return 0

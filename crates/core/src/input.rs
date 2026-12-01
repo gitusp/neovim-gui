@@ -88,7 +88,9 @@ impl Input {
         let after = route(&self.mode, &self.cmdtype, &NO_MODS);
         if before == Route::Ime && after == Route::Raw && self.preedit {
             self.preedit = false;
-            return vec![Effect::DiscardMarkedText, Effect::ClearPreedit];
+            // nvim flushes after it changes the mode or the cmdline type, so the preedit stays on
+            // screen until then (D36).
+            return vec![Effect::DiscardMarkedText, Effect::ClearPreeditAtFlush];
         }
         Vec::new()
     }

@@ -473,7 +473,7 @@ expect = [{ preedit = "k", cursor = 1 }]
 
 [[case.step]]
 mode = "normal"
-expect = [{ discard_marked_text = true }, { clear_preedit = true }]
+expect = [{ discard_marked_text = true }, { clear_preedit_at_flush = true }]
 
 [[case.step]]
 key = { keycode = 0x26, chars = "j", chars_ignoring_mods = "j" }
@@ -523,7 +523,7 @@ expect = []
 
 [[case.step]]
 mode = "normal"
-expect = [{ discard_marked_text = true }, { clear_preedit = true }]
+expect = [{ discard_marked_text = true }, { clear_preedit_at_flush = true }]
 
 [[case]]
 name = "insert で <C-o> を押すと、normal の間のキーは生で届き、insert に戻ると IME を通す"
@@ -825,7 +825,7 @@ expect = [{ preedit = "k", cursor = 1 }]
 
 [[case.step]]
 cmdtype = ""
-expect = [{ discard_marked_text = true }, { clear_preedit = true }]
+expect = [{ discard_marked_text = true }, { clear_preedit_at_flush = true }]
 
 [[case.step]]
 mode = "normal"
@@ -851,7 +851,7 @@ expect = [{ preedit = "k", cursor = 1 }]
 
 [[case.step]]
 cmdtype = "="
-expect = [{ discard_marked_text = true }, { clear_preedit = true }]
+expect = [{ discard_marked_text = true }, { clear_preedit_at_flush = true }]
 
 [[case.step]]
 key = { keycode = 0x12, chars = "1", chars_ignoring_mods = "1" }

@@ -566,7 +566,7 @@ mod tests {
 
     #[test]
     fn the_thin_box_line_is_the_bar_width_rounded_to_pixels() {
-        // Menlo's │ is 0.9375 points wide at 12 points, and 0.3125 at 4 points (D36).
+        // Menlo's │ is 0.9375 points wide at 12 points, and 0.3125 at 4 points (D38).
         let font = Font::load("Menlo:h12", 0);
         let lines = [1.0, 2.0, 4.0].map(|scale| font.metrics(scale).box_line);
         assert_eq!(lines, [1, 2, 4]);

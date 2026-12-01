@@ -677,7 +677,7 @@ GUI は、Ghostty の既定と同じく、dim の文字を不透明度 0.5 で�
 - 割合は Ghostty の既定値の 0.5 にした。kitty の 0.4 とは見比べていない。
 - github_light の前景色 `#24292f` の dim は、`#929497` になる。
 
-同じ日に、macOS 27.0.1 の AppKit テストの手順 14 で、ウィンドウに出た色を確かめた。前景色が `#fe0000`、背景色が `#0000fe` の dim の `█` で、セルの中央の色を撮った。修正前は、`crates/core` が `dim` を読み、フレームが `dim` を使わない状態である。
+同じ日に、macOS 27.0.1 の AppKit テストの手順 15 で、ウィンドウに出た色を確かめた。前景色が `#fe0000`、背景色が `#0000fe` の dim の `█` で、セルの中央の色を撮った。修正前は、`crates/core` が `dim` を読み、フレームが `dim` を使わない状態である。
 
 | 描き方 | 回数 | セルの中央の色 |
 |---|---|---|
@@ -773,7 +773,7 @@ GUI は、手元にあるメッセージのうち、最後の `flush` だけを�
 - 描かない `flush` も、状態には適用する。画面に出ないのは、次のフレームより前に置き換わる状態だけである。
 - `flush` の途中の状態は描かない (R2.2)。main は、手元の最後の `flush` までのメッセージを扱ってから描き、残りのメッセージはその後で扱う。
 - `flush` を含むかどうかは、`Ui::handle` と同じ規則で `ui::flushes` が答える。
-- 1 つのブロックで描くのは 1 回までになる。それでも、2 つのブロックが run loop の 1 回の中で動くことはある。そのため、`present` のたびに `CATransaction.flush` を呼ぶ規則 ([D19](#d19-present-のたびに-core-animation-の-transaction-を-commit-する)) は残す。
+- 1 つのブロックで描くのは 1 回までになる。経路の変化で破棄した preedit も、ブロックの中では描き直さない ([D36](#d36-経路の変化で破棄した-preedit-は次の-flush-まで描く))。それでも、2 つのブロックが run loop の 1 回の中で動くことはある。そのため、`present` のたびに `CATransaction.flush` を呼ぶ規則 ([D19](#d19-present-のたびに-core-animation-の-transaction-を-commit-する)) は残す。
 
 ほかに 2 つの方法を考えた。
 
@@ -790,7 +790,7 @@ GUI は、手元にあるメッセージのうち、最後の `flush` だけを�
 | `.app` を `open -n` で。Dock と同じく制御端末がない | 5 秒 | 0.022 秒、0.007 秒 | 測っていない |
 
 - terminal の 1 回目の遅れは、計測の手順で -0.001 秒と出た。ソケットから色を確かめ終える前に、ウィンドウはその色になっていた。
-- AppKit テストの手順 15 は、修正の前に 2 回とも失敗した。11.0 秒と 12.0 秒たっても、ウィンドウは前の背景色のままだった。修正の後は 3 回とも通った。
+- AppKit テストの手順 16 は、修正の前に 2 回とも失敗した。11.0 秒と 12.0 秒たっても、ウィンドウは前の背景色のままだった。修正の後は 3 回とも通った。
 
 ## D28 GUI は nvim のプロセスが終わったら終わる
 
@@ -1228,9 +1228,92 @@ WezTerm は、`custom_block_glyphs` が既定で true である。このとき W
 | 修正前 | 4326 | 78 |
 | 修正後 | 0 | 0 |
 
-罫線 (U+2500 から U+257F) にも同じ問題がある。`w7` と `linespace` 2 では、`│` も行の境目ごとに 2 から 3 ピクセル途切れた。nvim 0.12.6 の縦分割線の既定の文字は `│` である (`--clean -n -i NONE` で 1 回確かめた)。罫線を矩形で描くには、線の太さ、二重線の間隔、破線の数を GUI が決める必要がある。弧と斜線は矩形では描けない。そのため、罫線はこの判断とは別に扱う ([D36](#d36-罫線はフォントの字形でなく矩形と弧で描く))。
+罫線 (U+2500 から U+257F) にも同じ問題がある。`w7` と `linespace` 2 では、`│` も行の境目ごとに 2 から 3 ピクセル途切れた。nvim 0.12.6 の縦分割線の既定の文字は `│` である (`--clean -n -i NONE` で 1 回確かめた)。罫線を矩形で描くには、線の太さ、二重線の間隔、破線の数を GUI が決める必要がある。弧と斜線は矩形では描けない。そのため、罫線はこの判断とは別に扱う ([D38](#d38-罫線はフォントの字形でなく矩形と弧で描く))。
 
-## D36 罫線はフォントの字形でなく矩形と弧で描く
+## D36 経路の変化で破棄した preedit は次の flush まで描く
+
+GitHub issue #60 の 2 つ目の点である。[D27](#d27-手元の最後の-flush-だけを描く) は、main が 1 つのブロックで描くのは 1 回までだと書いていた。経路の変化で preedit を破棄すると、2 回描くことがあった。
+
+`mode_change` か cmdline の種類の変化で経路が IME から生に変わると、`Input` は preedit を破棄する (R3.8)。修正前の `Input` は、このとき `ClearPreedit` を返した。GUI は、最後に作ったフレームを preedit なしで、すぐに `present` した。同じブロックに描く `flush` があれば、main はそのフレームも `present` した。`present` のたびに transaction を commit するので ([D19](#d19-present-のたびに-core-animation-の-transaction-を-commit-する))、画面には後のフレームが残る。表示の誤りは見つかっていない。
+
+経路を変えるメッセージは 2 種類ある。
+
+- `mode_change` は redraw のイベントである。同じ通知の最後に `flush` が来る ([D13](#d13-flush-は-redraw-の通知の最後に来る))。
+- cmdline の種類は、フックの `neovim_gui_cmdtype` の通知で届く。この通知は redraw とは別に、`flush` より先に届く ([D7](#cmdline-を出てから-mode_change-が届くまで))。
+
+経路を変えるメッセージから次の `flush` までの時間を、2026-12-01 に `tools/measure.py discard-flush` で測った。マシンは同じ Apple M2 Pro で、macOS 27.0.1、nvim 0.12.6 である。
+
+- nvim は `--embed --clean -n -i NONE` で起動し、GUI と同じ要求で 80x24 で attach して、フックを入れた。
+- 経路を IME にするキーを打ち、nvim が 0.2 秒何も書かなくなってから、表の右のキーを送った。
+- 時間は、経路を変えるメッセージを読んだ時刻から、次の `flush` を読んだ時刻までである。1 回の読み取りで両方が届けば 0 になる。
+- 各 10 回で、load average は 0.9 から 1.4 だった。
+
+| 経路を IME にした状態と、送るキー | 経路を変えるメッセージ | 次の `flush` まで | `flush` が同じ通知にあった回数 | 同じ読み取りで届いた回数 |
+|---|---|---|---|---|
+| insert で `<C-c>` | `mode_change` | 0.00 ms (0.00–0.00 ms) | 10 | 10 |
+| insert で `<C-r>=` | 種類の通知 | 0.80 ms (0.39–1.01 ms) | 0 | 0 |
+| `/` で `<C-c>` | 種類の通知 | 0.50 ms (0.23–0.95 ms) | 0 | 0 |
+| `?` で `<C-c>` | 種類の通知 | 0.51 ms (0.23–0.97 ms) | 0 | 0 |
+| `input()` で `<C-c>` | 種類の通知 | 0.39 ms (0.23–0.78 ms) | 0 | 0 |
+| `/` で `<C-j>` | 種類の通知 | 0.05 ms (0.00–0.10 ms) | 0 | 2 |
+| `input()` の後に `:sleep 500m` があり、`<C-j>` で受け付ける | 種類の通知 | 0.10 ms (0.03–0.13 ms) | 0 | 0 |
+| `input()` の後に `lua vim.uv.sleep(500)` があり、`<C-j>` で受け付ける | 種類の通知 | 501.51 ms (501.12–502.09 ms) | 0 | 0 |
+| `input()` の後に `lua vim.uv.sleep(500)` があり、`<C-c>` で出る | 種類の通知 | 0.69 ms (0.20–0.90 ms) | 0 | 0 |
+
+- 時間は中央値と範囲である。
+- 90 回のすべてで、経路を変えるメッセージの後に `flush` が来た。cmdline に入るとき (`<C-r>=`) も、出るときも同じだった。
+- `<C-c>` は、コマンドの行の残りを中断する。`input()` の後の処理は動かず、`flush` はすぐ来た。
+- `:sleep` は、眠る前に画面を `flush` する。`vim.uv.sleep` は `flush` しないので、nvim は眠り終えてから `flush` した。
+- 表の送るキーは、nvim に届いたときの nvim の動きを見るためのものである。preedit がある間、Ctrl のキーは IME に渡り、IME が使えば nvim には届かない。たとえば、macSKK は `<C-j>` を確定に使う。
+
+経路の変化で preedit を破棄したときは、描き直さない。最後のフレームの preedit が、nvim の次の `flush` のフレームまで残る。
+
+- `Input` は、`DiscardMarkedText` の後に `ClearPreedit` ではなく `ClearPreeditAtFlush` を返す。確定で使うのと同じ効果である ([D24](#d24-確定した-preedit-は次の-flush-まで描く))。
+- D24 は、nvim の次の `flush` が来るとは限らない変化だけを、すぐに描き直すと決めた。経路が変わるのは nvim のモードか cmdline の種類が変わったときで、その後には `flush` が来る。そのため、確定と同じく描き直さない側に入る。
+- `set_mode` と `set_cmdtype` は、描き直す効果を返さなくなった。main がブロックの中で描くのは、手元の最後の `flush` のときだけになる。
+- `discardMarkedText()` の中から IME が `unmarkText`、空の `setMarkedText`、`insertText` を呼んでも、`Input` の preedit はもうないので、描き直す効果は返らない。これはコードを読んで確かめた。
+- `mode_change` から来た破棄では、`flush` が同じ通知にあるので、見た目は変わらない。
+- 表の `vim.uv.sleep` と `<C-j>` の行のように、cmdline を受け付けた後で nvim が `flush` せずに動き続けると、破棄した preedit はその間ずっと画面に残る。cmdline も同じ間だけ残り、次の `flush` のフレームで両方が消える。修正前は、preedit だけがすぐに消えた。
+- 最後の `flush` が [描く flush](spec.md#描く-flush-r47) の規則で描けないときは、preedit は次に描く `flush` まで残る。確定のときと同じである。
+
+AppKit テストの手順 12 は、破棄の後に、ウィンドウから preedit が消えることを確かめる。修正の前に 3 回、修正の後に 3 回流し、すべて通った。手順 12 の破棄は `mode_change` から来るので、修正の前後で画面の違いは出ない。golden の R3.8 の 4 つのケースは、修正前の `Input` では `ClearPreedit` が返るので失敗し、修正後は通った。
+
+ほかに 2 つの方法を考えた。
+
+- 修正前のまま、D27 に例外として書く。2 回の `present` で表示の誤りは見つかっていないが、「1 回まで」の規則に例外が残る。
+- 最後の `flush` ではフレームのインスタンスだけを作り、ブロックの残りを扱った後で 1 回だけ `present` する。preedit はすぐに消える。しかし、`on_output` と描画を、作る処理と `present` する処理に分けることになる。その約束は app の制御の流れにあり、golden では確かめられない。
+
+## D37 右端に収まらない preedit は左にずらす
+
+GitHub issue #65 で、右端の列で幅 2 の文字の変換を始めると、通常のカーソルが残ると報告があった。
+
+それまでの規則では、preedit をカーソルのセルから右へ並べ、grid の右端を超える文字は描かなかった。
+
+- 右端の列から幅 2 の文字で始まる preedit は、1 文字も描かれなかった。preedit のカーソルも描かれず、フレームの通常のカーソルだけが見えた。
+- 使う人の macSKK は `showsMarkedTextMarker = NO` なので ([D20](#d20-inserttext-の制御文字は取り除かない))、preedit は幅 2 のかなから始まる。
+- `wrap` のある buffer に全角の文章を書くと、画面の行の終わりで、カーソルが右端の列に来ることがある (推測)。
+- 本当の問題は、残ったカーソルではなく、変換中の文字が確定まで見えないことである。
+
+3 つの案を比べた。
+
+- 次の行に折り返す。確定した後と同じ位置に見える。ただし、行をまたいで並べる処理が要る。grid の最後の行では折り返せない。preedit が 2 行にまたがると、候補ウィンドウが 2 行目に重なる。右端に入らない幅 2 の文字の分、セルが 1 つ空く。
+- カーソルのある window の中で折り返す。GUI は `ext_multigrid` を使わないので、window の範囲を nvim から受け取る必要がある。nvim 0.12.6 を `--clean -n -i NONE` で起動し、`ModeChanged`、`WinEnter`、`WinResized`、`VimResized`、`OptionSet` の autocmd で `getwininfo()` の範囲を `rpcnotify` で送る試作を動かした (1 回)。範囲は `mode_change` より先に届いた。ただし、core の公開 API と golden が変わる。number の列の幅が変わったときは、どの autocmd も起きない (推測)。
+- 左にずらす。1 行のままなので、上の扱いはどれも要らない。代わりに、カーソルの左にある、直前に書いた文字を隠す。確定すると、文字は nvim が置く位置に移る。
+
+2026-12-01 に、ほかの端末の main のソースを読んだ。
+
+- WezTerm は、カーソルの列から、行の複製に preedit を上書きするだけである (`wezterm-gui/src/termwindow/render/screen_line.rs` と `Line::overlay_text_with_attribute`)。ずらしも折り返しもしない。
+- Alacritty は、preedit の終わりが右端を超えないように、始まりの列を左にずらす (`alacritty/src/display/mod.rs` の `draw_ime_preview`)。端末の幅より長い preedit は、`…` を付けて縮める。
+
+GUI は左にずらす ([spec.md の preedit](spec.md#preedit-r43-r48-r49))。
+
+- preedit の右隣の 1 セルも収まるようにずらす。preedit のカーソルは選んだ範囲の終わりに置くので ([D23](#d23-preedit-のカーソルは選んだ範囲の終わりに置く))、ふつうは preedit の右隣に来る。
+- ずらしたときは、右隣のセルも既定の背景色で塗る。カーソルが preedit の末尾にないと、元のカーソルのセルが右隣に来て、フレームの通常のカーソルが見えることがあるからである。
+- grid の幅より長い preedit は縮めない。左端から並べ、右端を超える文字は描かない。SKK は 1 語ずつ変換するので、そこまで長い preedit は起きにくい (推測)。
+- このとき、右端で切った文字が幅 2 なら、最後の列が空く。そこにフレームの通常のカーソルが見えることがあるが、起きにくいので扱わない。
+- GUI は window の境目を知らない。そのため、縦に分割した左の window では、preedit は今までどおり仕切りを越えて右の window に重なる。
+
+## D38 罫線はフォントの字形でなく矩形と弧で描く
 
 GitHub issue #72 で、`linespace` が 0 より大きいと、罫線の縦線 `│` が行の境目ごとに途切れると報告があった。nvim の縦分割線の既定の文字は `│` なので、`:vsplit` の分割線が点線のように見える。原因は D35 のブロック要素と同じである。GUI は罫線をフォントの字形で描くが、字形の大きさはセルの大きさと合わない。
 
@@ -1336,3 +1419,6 @@ issue では、2026-12-01 に、macOS 27.0.1、表示倍率 2 で、D35 と同�
 - [WezTerm wezterm-font/src/lib.rs](https://github.com/wezterm/wezterm/blob/main/wezterm-font/src/lib.rs)
 - [vim-fugitive autoload/fugitive.vim (3b753cf)](https://github.com/tpope/vim-fugitive/blob/3b753cf8c6a4dcde6edee8827d464ba9b8c4a6f0/autoload/fugitive.vim)
 - [WezTerm custom_block_glyphs](https://wezterm.org/config/lua/config/custom_block_glyphs.html)
+- [WezTerm wezterm-gui/src/termwindow/render/screen_line.rs](https://github.com/wezterm/wezterm/blob/main/wezterm-gui/src/termwindow/render/screen_line.rs)
+- [WezTerm wezterm-surface/src/line/line.rs](https://github.com/wezterm/wezterm/blob/main/wezterm-surface/src/line/line.rs)
+- [Alacritty alacritty/src/display/mod.rs](https://github.com/alacritty/alacritty/blob/master/alacritty/src/display/mod.rs)

@@ -276,7 +276,7 @@ enum Disposition {
 
 `insertText` の後に `doCommandBySelector` が呼ばれたら、確定した文字列と元のキーの両方を送る。どちらを送るかは IME が決める。
 
-`mode_change` か cmdline の種類の変化で経路が IME から生に変わったとき、preedit が残っていれば、`NSTextInputContext.discardMarkedText()` を呼び、preedit を消す。
+`mode_change` か cmdline の種類の変化で経路が IME から生に変わったとき、preedit が残っていれば、`NSTextInputContext.discardMarkedText()` を呼び、preedit を消す。画面の preedit は次の flush のフレームで消す (R4.9)。
 
 ### キーイベントの受け方
 
@@ -306,7 +306,7 @@ enum Disposition {
 
 macSKK は候補ウィンドウの位置を `attributes(forCharacterIndex: 0, lineHeightRectangle:)` で問い合わせる。範囲を無視して preedit の開始位置を返せば、候補は preedit の下に出る。
 
-preedit の開始位置は、最後に描いたフレームのカーソルのセルである ([preedit](#preedit-r43-r48-r49))。まだフレームを描いていなければ、`Ui::cursor` のセルを使う。
+preedit の開始位置は、preedit の最初の文字のセルである。ふつうは最後に描いたフレームのカーソルのセルで、preedit を左にずらしたときは、ずらした後のセルである ([preedit](#preedit-r43-r48-r49))。preedit がないときと、最後に描いたフレームのカーソルが grid の外で preedit を描かないときは、そのカーソルのセルを使う。まだフレームを描いていなければ、`Ui::cursor` のセルを使う。
 
 ### 生のキーの記法 (R3.3)
 
@@ -430,7 +430,7 @@ U+2580 から U+259F のブロック要素は、フォントの字形を使わ�
 
 ### 罫線 (R4.11)
 
-U+2500 から U+257F のうち、斜線の `╱` U+2571、`╲` U+2572、`╳` U+2573 を除く 125 文字を、この文書では罫線と呼ぶ。罫線は、フォントの字形を使わず、GUI が決めた太さの線で描く。フォントの字形の大きさはセルの大きさと合わないので、行の境目で縦線が途切れるからである ([D36](decisions.md#d36-罫線はフォントの字形でなく矩形と弧で描く))。
+U+2500 から U+257F のうち、斜線の `╱` U+2571、`╲` U+2572、`╳` U+2573 を除く 125 文字を、この文書では罫線と呼ぶ。罫線は、フォントの字形を使わず、GUI が決めた太さの線で描く。フォントの字形の大きさはセルの大きさと合わないので、行の境目で縦線が途切れるからである ([D38](decisions.md#d38-罫線はフォントの字形でなく矩形と弧で描く))。
 
 - 斜線は、ほかの文字と同じくフォントの字形で描く。
 - セルの文字が罫線の 1 文字だけなら、この規則で描く。後ろに幅 0 の文字が続くセルは、ほかの文字と同じくフォントの字形で描く。
@@ -556,6 +556,10 @@ U+2500 から U+257F のうち、斜線の `╱` U+2571、`╲` U+2572、`╳` U
 ### preedit (R4.3, R4.8, R4.9)
 
 - preedit は、最後に描いたフレームのカーソルのセルから、右へ 1 文字ずつ並べる。
+- preedit と、その右隣の 1 セルが grid の右端を超えるなら、preedit 全体を左にずらす。右隣の 1 セルが grid の最後の列に来るまでずらす ([D37](decisions.md#d37-右端に収まらない-preedit-は左にずらす))。
+- 右隣の 1 セルは、preedit の末尾のカーソルを置く場所である。
+- grid の左端より左にはずらさない。左端から並べても収まらない preedit は、左端から並べる。
+- preedit を左にずらしたときは、preedit の右隣のセルも既定の背景色で塗る。カーソルが preedit の末尾にないときに、フレームの通常のカーソルが見えないようにするためである。
 - 各文字の幅は、`unicode-width` crate の `UnicodeWidthChar::width` で決める。2 なら 2 セル、1 なら 1 セルを使う。0 の文字は、直前の文字と同じセルに入れる。nvim は preedit を知らないので、grid の全角の規則は使えない。
 - 先頭の文字の幅が 0 なら、その文字は 1 セルを使う。
 - 文字の形は、grid と同じ atlas から、bold と italic なしで取る。ブロック要素と罫線は、grid と同じ規則で描く。1 つのセルに入れた文字の並びを、1 つのセルの文字として扱う。
@@ -570,6 +574,7 @@ U+2500 から U+257F のうち、斜線の `╱` U+2571、`╲` U+2572、`╳` U
 - 「今のカーソルの形」と `Ui::busy` は、最後に描いたフレームの値である。
 - preedit が変わったら、`flush` を待たずに、最後に作ったインスタンスの列に preedit を足して描き直す。
 - ただし、`insertText` の確定で preedit が消えたときは描き直さない。確定した文字列は、nvim の次の `flush` で grid に入る。描き直すと、preedit も確定した文字列もないフレームが、それまで見える ([D24](decisions.md#d24-確定した-preedit-は次の-flush-まで描く))。
+- 経路が IME から生に変わって preedit を破棄したときも、描き直さない。経路が変わるのは nvim のモードか cmdline の種類が変わったときで、その後には nvim の `flush` が来る。preedit は、その `flush` のフレームで消える ([D36](decisions.md#d36-経路の変化で破棄した-preedit-は次の-flush-まで描く))。
 
 ### atlas
 
@@ -882,4 +887,5 @@ pub mod font {
 - `Ui::busy` は、`busy_start` の後は true、`busy_stop` の後は false を返す。初めは false である。
 - `Input::key_down` は、経路が生なら `Done` に送る文字列を入れて返す。経路が IME なら `AskIme` を返す。preedit がないときの `<Esc>` は、ルート表で IME でも生として扱う (R3.14)。呼び出し側は `interpretKeyEvents` を呼び、届いた callback を `insert_text` などに渡し、最後に `finish_ime` を呼ぶ。
 - `Input::do_command` は selector を受け取らない。どの selector でも、`finish_ime` が元のキーを生のキーとして送る (R3.7)。
-- `Effect` の並びは、起きた順にする。preedit を消してから文字列を送る場合は、`ClearPreeditAtFlush` が `Send` より前に来る。`set_mode` と `set_cmdtype` で preedit を破棄する場合は、`DiscardMarkedText` が `ClearPreedit` より前に来る。経路が IME のまま変わる場合は、preedit を残す。
+- `Effect` の並びは、起きた順にする。preedit を消してから文字列を送る場合は、`ClearPreeditAtFlush` が `Send` より前に来る。`set_mode` と `set_cmdtype` で preedit を破棄する場合は、`DiscardMarkedText` が `ClearPreeditAtFlush` より前に来る。経路が IME のまま変わる場合は、preedit を残す。
+- `set_mode` と `set_cmdtype` が返す効果は、`DiscardMarkedText` と `ClearPreeditAtFlush` だけである。どちらも描き直さないので、main がブロックの中で描くのは、手元の最後の `flush` のときだけになる ([D36](decisions.md#d36-経路の変化で破棄した-preedit-は次の-flush-まで描く))。
