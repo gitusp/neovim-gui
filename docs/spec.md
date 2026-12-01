@@ -306,7 +306,7 @@ enum Disposition {
 
 macSKK は候補ウィンドウの位置を `attributes(forCharacterIndex: 0, lineHeightRectangle:)` で問い合わせる。範囲を無視して preedit の開始位置を返せば、候補は preedit の下に出る。
 
-preedit の開始位置は、最後に描いたフレームのカーソルのセルである ([preedit](#preedit-r43-r48-r49))。まだフレームを描いていなければ、`Ui::cursor` のセルを使う。
+preedit の開始位置は、preedit の最初の文字のセルである。ふつうは最後に描いたフレームのカーソルのセルで、preedit を左にずらしたときは、ずらした後のセルである ([preedit](#preedit-r43-r48-r49))。preedit がないときと、最後に描いたフレームのカーソルが grid の外で preedit を描かないときは、そのカーソルのセルを使う。まだフレームを描いていなければ、`Ui::cursor` のセルを使う。
 
 ### 生のキーの記法 (R3.3)
 
@@ -466,6 +466,10 @@ U+2580 から U+259F のブロック要素は、フォントの字形を使わ�
 ### preedit (R4.3, R4.8, R4.9)
 
 - preedit は、最後に描いたフレームのカーソルのセルから、右へ 1 文字ずつ並べる。
+- preedit と、その右隣の 1 セルが grid の右端を超えるなら、preedit 全体を左にずらす。右隣の 1 セルが grid の最後の列に来るまでずらす ([D37](decisions.md#d37-右端に収まらない-preedit-は左にずらす))。
+- 右隣の 1 セルは、preedit の末尾のカーソルを置く場所である。
+- grid の左端より左にはずらさない。左端から並べても収まらない preedit は、左端から並べる。
+- preedit を左にずらしたときは、preedit の右隣のセルも既定の背景色で塗る。カーソルが preedit の末尾にないときに、フレームの通常のカーソルが見えないようにするためである。
 - 各文字の幅は、`unicode-width` crate の `UnicodeWidthChar::width` で決める。2 なら 2 セル、1 なら 1 セルを使う。0 の文字は、直前の文字と同じセルに入れる。nvim は preedit を知らないので、grid の全角の規則は使えない。
 - 先頭の文字の幅が 0 なら、その文字は 1 セルを使う。
 - 文字の形は、grid と同じ atlas から、bold と italic なしで取る。ブロック要素は、grid と同じく矩形で描く。1 つのセルに入れた文字の並びを、1 つのセルの文字として扱う。

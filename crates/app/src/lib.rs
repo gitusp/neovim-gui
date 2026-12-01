@@ -151,7 +151,7 @@ impl App {
     /// The cell where the preedit starts, in the view's coordinates (spec.md 「NSTextInputClient」).
     fn preedit_rect(&self) -> NSRect {
         let start = match &self.drawing {
-            Drawing::Ready(renderer) => renderer.preedit_start(),
+            Drawing::Ready(renderer) => renderer.preedit_start(self.preedit.as_ref()),
             Drawing::Starting(_) => None,
         };
         let (row, col) = start.unwrap_or_else(|| self.session.ui.cursor());

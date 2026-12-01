@@ -59,7 +59,7 @@
 |---|---|---|
 | R4.1 | GUI は Metal と CAMetalLayer で描く。ブロック要素 (R4.10) を除き、文字の形は CoreText でラスタライズし、atlas に入れる。 | M |
 | R4.2 | 全角文字は、nvim が決めた 2 セル分の幅で描く。フォントの文字幅は使わない。 | G, M |
-| R4.3 | preedit はカーソル位置に重ねて描き、下線を付ける。grid の内容は変えない。 | M |
+| R4.3 | preedit はカーソル位置に重ねて描き、下線を付ける。grid の右端に収まらなければ、収まるまで左にずらす。grid の内容は変えない。 | M |
 | R4.4 | `hl_attr_define` の前景色、背景色、特殊色、bold、italic、underline、undercurl、strikethrough、reverse、dim を描き分ける。 | G, M |
 | R4.5 | カーソルの形は `mode_info_set` と `mode_change` に従う。 | M |
 | R4.6 | grid で埋まらない端の部分とウィンドウの背景は、既定の背景色で塗る。 | M |
