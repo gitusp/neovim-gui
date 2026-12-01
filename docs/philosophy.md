@@ -31,6 +31,7 @@ terminal は nvim のモードを知らない。だから WezTerm では、norma
 
 - マウス操作。設定は `mouse=""` で、使っていない。
 - メニュー、タブバー、分割、設定画面。
+- 貼り付け。Cmd+V も、ほかの Cmd 付きのキーと同じく `<D-v>` として送る。init.lua で `<D-v>` を `nvim_paste` に割り当てれば、モードごとの扱いは `vim.paste` が決める。
 - `ext_multigrid`、`ext_cmdline`、`ext_messages`、`ext_popupmenu` などの拡張 UI。cmdline とメッセージは ui2 が grid の中に描く。
 - 合字、スムーズスクロール、カーソルのアニメーション。
 - 入力ソースの切り替え。GUI は経路を決めるだけで、IME の状態は変えない。
