@@ -4,8 +4,8 @@ use neovim_gui_core::ui::{Ui, flushes};
 
 use crate::nvim::Nvim;
 
-/// How many times `follow_window` sends the window's size again until the size changes (spec.md
-/// R6.5, D30).
+/// How many times `follow_window` sends the window's size again until the size changes or the GUI
+/// sends keys (spec.md R6.5, D30).
 const RESENDS: u8 = 2;
 
 pub struct Session {
@@ -58,8 +58,11 @@ impl Session {
         }
     }
 
-    /// Sends the keys and the text that `input` gives (spec.md 「キーイベントの受け方」).
+    /// Sends the keys and the text that `input` gives (spec.md 「キーイベントの受け方」). Each send
+    /// gives `follow_window` its `RESENDS` again, so every command that the person types gets the
+    /// window's size sent again (R6.5, D30).
     pub fn send_keys(&mut self, keys: String) {
+        self.resends = RESENDS;
         self.nvim.send(&Request::Input(keys));
     }
 
@@ -71,7 +74,7 @@ impl Session {
     /// Runs at every flush, drawn or not (spec.md R6.5). nvim reports a `TryResize` size it will
     /// not take before its response (D15), so the flushes after the response see no change and
     /// send nothing. When a setting changes the size back after each response, this sends no
-    /// more after `RESENDS` until the window's size changes (D30).
+    /// more after `RESENDS` until the window's size changes or the GUI sends keys (D30).
     fn follow_window(&mut self) {
         let size = self.ui.size();
         if self.resize.is_none()
@@ -359,7 +362,6 @@ mod tests {
     /// R6.5: after the count runs out at one window size, each command that the person types gets
     /// the window's size sent again.
     #[test]
-    #[ignore = "fails until send_keys starts the count again"]
     fn sends_the_window_size_again_after_each_typed_command() {
         let mut h = Harness::start((40, 8));
         h.next_flush("the first flush", Instant::now() + WAIT);
