@@ -1,5 +1,6 @@
 //! Runs the GUI's binary with a login shell whose .zprofile starts a background job. The job
-//! inherits nvim's stdout and outlives nvim, and the GUI still ends when nvim does (D28).
+//! inherits the pipe that becomes nvim's stdout and outlives nvim, and the GUI still ends when nvim
+//! does (D28).
 
 use std::fs;
 use std::process::{self, Command};
