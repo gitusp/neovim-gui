@@ -421,6 +421,8 @@ GUI は、`present` の直後に `CATransaction.flush` を呼ぶ。
 
 ## D20 insertText の制御文字は取り除かない
 
+後の実機の確認で、この節の修正では issue #4 が直らないと分かった。macSKK が `insertText` で送る ESC は、ビューに届かない。issue #4 の修正は [D22](#d22-preedit-のない-esc-は-ime-に通さない) にある。
+
 issue #4 では、insert モードで `<Esc>` を押しても normal モードに戻らなかった。使う人の macSKK 2.18.3 はかなモードで、`cancel` を Ctrl+g だけに割り当てている。macSKK の既定の設定は、`<Esc>` と Ctrl+g を `cancel` に割り当てる。
 
 macSKK 2.18.3 のソースで、どの操作にも割り当てていない `<Esc>` の扱いを確かめた。表の文字列は、使う人の設定 `showsMarkedTextMarker = NO` のときのものである。
@@ -436,7 +438,7 @@ macSKK 2.18.3 のソースで、どの操作にも割り当てていない `<Esc
 - どの状態でも、macSKK はキーを処理したと返す。そのため AppKit は `doCommandBySelector` を呼ばない。
 - 3 行目の空文字列は、[`InputController.swift`](https://github.com/mtgto/macSKK/blob/2.18.3/macSKK/InputController.swift) の回避策が送る。この回避策は、未確定の文字列が ▽ と 1 文字だけのときに働く。
 
-WezTerm は、`insertText` の文字列をそのまま pty に書く。`window.rs` の `insert_text_replacement_range` は、1 文字の文字列を `KeyCode::Char` にする。[termwiz の `input.rs`](https://github.com/wezterm/wezterm/blob/main/termwiz/src/input.rs) は、修飾のない `Char` をその文字のまま書く。そのため WezTerm では、ESC が nvim に届き、insert モードを抜ける。
+WezTerm は、`insertText` の文字列をそのまま pty に書く。`window.rs` の `insert_text_replacement_range` は、1 文字の文字列を `KeyCode::Char` にする。[termwiz の `input.rs`](https://github.com/wezterm/wezterm/blob/main/termwiz/src/input.rs) は、修飾のない `Char` をその文字のまま書く。ただし、ESC が WezTerm に届くかどうかは確かめていない ([D22](#d22-preedit-のない-esc-は-ime-に通さない))。
 
 GUI は、`insertText` の文字列から制御文字を取り除いていた。そのため ESC は空になり、GUI は何も送らなかった。この規則に測定の根拠はなかった。
 
@@ -508,6 +510,39 @@ GitHub issue #5 で、GUI の文字が少しぼやけて見えると報告があ
 - macOS の通常の文字は、表の 4 行目である。濃さは、sRGB の値で重ねたときの方が近い。
 
 font smoothing を切った後の GUI の画面も、同じ条件で 3 回撮った。3 枚とも全画素が同じだった。11 文字の濃さは 1689.8、線の数は 775 で、表の 2 行目と一致した。`書` の線の数は 54 から 133 になった。
+
+## D22 preedit のない `<Esc>` は IME に通さない
+
+D20 の修正の後も、issue #4 は直らなかった。かなモードの macSKK で「あ」を確定した後に `<Esc>` を押しても、insert モードのままだった。
+
+2026-12-01 に、macOS 27.0.1、macSKK 2.18.3、nvim 0.12.6 で調べた。macSKK の設定は D20 と同じで、`cancel` は Ctrl+g だけである。GUI に、`keyDown:`、`performKeyEquivalent:`、`NSTextInputClient` の callback のすべてを時刻つきで記録させた。使う人が実機のキーボードで、各キーを 1 回ずつ押した。nvim は `--clean -n -i NONE` で起動した。同時に、`log stream` で macSKK のプロセスのログを取った。
+
+| キー | GUI に届いた callback | macSKK のログ |
+|---|---|---|
+| `a` | `insertText("あ")` | `Inserting text`、`-insertText:… invoked` |
+| `<Esc>` | なし | `Inserting text`、`-insertText:… invoked` |
+
+- macSKK は、D20 でソースから読んだとおり、ESC を `insertText` で確定した。
+- その ESC は、GUI のビューに届かなかった。`insertText:`、`doCommandBySelector:`、`cancelOperation:` のどれも呼ばれなかった。
+- macSKK とビューの間にある IMK か AppKit が、ESC を捨てている。どちらが捨てているかは分からない。
+- `Disposition` は `Untouched` のままなので、GUI は何も送らなかった (R3.4)。
+- D20 の確認では、偽の macSKK がビューの callback を直接呼んだ。そのため、この層を通らず、修正が効くように見えた。
+- WezTerm も同じ層を通るので、ESC は WezTerm にも届かないと考えられる。確かめていない。
+
+GUI はこの層を変えられない。そこで、preedit がないときの `<Esc>` は、IME を通す経路でも IME に通さず、生のキーとして送る。
+
+- preedit がなければ、`<Esc>` で取り消す未確定の文字列はない。
+- preedit があるときの `<Esc>` は、これまでどおり IME に通す。未確定の文字列の扱いは IME が決める。今の設定の macSKK は、ESC を未確定の文字列に足し、insert のままになる (D20)。
+- GUI は、IME の状態を preedit でしか知らない。marked text が空のまま未確定の状態にある IME では、`<Esc>` は生で届くと考えられる。確かめていない。
+
+### アプリの中で作ったキーは、前面でも macSKK に届かない
+
+実機のキーボードの前に、GUI を前面に出して `sendEvent:` でキーを送った。アプリは active で、ウィンドウは key だった。`currentInputContext` は nil ではなかった。3 回試した。1 回目はテストのバイナリのまま動かし、2 回目と 3 回目は `.app` に入れて動かした。1 回目と 2 回目は、別のプロセスから入力ソースをかなモードに切り替えた。3 回目は、起動の時点で入力ソースがかなモードで、`selectedKeyboardInputSource` も `net.mtgto.inputmethod.macSKK.hiragana` だった。
+
+- 3 回とも、`a` は `insertText("a")` で届いた。macSKK に届いたなら、`a` は「あ」になる。
+- 3 回目に押した Ctrl+j は、`doCommandBySelector` の `noop:` で届いた。macSKK に届いたなら、Ctrl+j はかなモードに切り替え、callback は呼ばれない。
+- アプリの中で作ったキーは、前面にあっても macSKK に届かない。本物の macSKK の動きは、手動確認でしか確かめられない。
+- 1 回目と 2 回目では、`error messaging the mach port for IMKCFRunLoopWakeUpReliable` が出力された。実機のキーボードの実行でも出たので、届かない原因ではない。
 
 ## 出典
 
