@@ -132,7 +132,7 @@ impl App {
         let redraw = self.at_drawable_flush();
         let scale = self.window.backingScaleFactor();
         if let Drawing::Ready(renderer) = &mut self.drawing
-            && renderer.set_scale(&self.font, scale)
+            && renderer.set_scale(scale)
             && redraw
         {
             renderer.draw(&self.session.ui, self.preedit.as_ref());

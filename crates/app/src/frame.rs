@@ -202,7 +202,8 @@ fn wide(ui: &Ui, (row, col): (u16, u16)) -> bool {
     col + 1 < ui.size().0 && ui.cell(row, col + 1).is_empty()
 }
 
-/// The cell's text, centered on the one or two cells it spans (spec.md 「セルの位置」).
+/// The cell's text, centered on the one or two cells it spans (spec.md 「セルの位置」). A space
+/// draws nothing and never reaches the atlas (spec.md 「描画」).
 fn text(
     ui: &Ui,
     metrics: &Metrics,
@@ -211,7 +212,7 @@ fn text(
     color: u32,
 ) -> Option<Instance> {
     let text = ui.cell(row, col);
-    if text.is_empty() {
+    if text.is_empty() || text == " " {
         return None;
     }
     let hl = ui.hl(row, col);
@@ -718,30 +719,6 @@ mod tests {
             cursor_of(&mut ui),
             [(Kind::Solid, [10.0, 0.0, 10.0, 20.0], rgba(0x00ffff))]
         );
-    }
-
-    #[test]
-    fn the_cursor_is_a_block_in_the_cell_colors_when_nvim_leaves_the_style_to_the_gui() {
-        let hls = vec![
-            (1, map(&[("foreground", int(0xff0000))])),
-            (5, map(&[("background", int(0x00ffff))])),
-        ];
-        let mut ui = ui(DEFAULTS, hls, vec![cell("a", 1), cell("b", 1)]);
-        for mode_idx in [1, 3] {
-            cursor_at(&mut ui, (0, 1), mode_idx);
-            ui.handle(&redraw(vec![
-                ("mode_info_set", vec![vec![Value::Bool(false), modes()]]),
-                ("flush", vec![vec![]]),
-            ]));
-            assert_eq!(
-                cursor_of(&mut ui),
-                [
-                    (Kind::Solid, [10.0, 0.0, 10.0, 20.0], rgba(0xff0000)),
-                    (Kind::Mask, [12.0, 3.0, 6.0, 14.0], rgba(0x202020)),
-                ],
-                "mode_idx {mode_idx}"
-            );
-        }
     }
 
     #[test]

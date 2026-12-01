@@ -27,9 +27,8 @@ pub struct Atlas {
     font: Font,
     scale: f64,
     pub metrics: Metrics,
-    /// Keyed by a style digit and the cell text, so a lookup reuses `key` and allocates nothing.
-    glyphs: HashMap<String, Option<Glyph>>,
-    key: String,
+    /// One map per style (bold, italic), keyed by the cell text, so a lookup allocates nothing.
+    glyphs: [HashMap<String, Option<Glyph>>; 4],
     /// None when CoreGraphics cannot make it or even an empty atlas cannot hold it (spec.md
     /// 「atlas」).
     undercurl: Option<Glyph>,
@@ -69,8 +68,7 @@ impl Atlas {
             font: font.clone(),
             scale,
             metrics: font.metrics(scale),
-            glyphs: HashMap::new(),
-            key: String::new(),
+            glyphs: Default::default(),
             undercurl: None,
             shelf: Shelf::default(),
             cleared: Shelf::default(),
@@ -92,17 +90,9 @@ impl Atlas {
         self.scale
     }
 
-    /// Starts over with another font or backing scale (R5.3, R5.6).
-    pub fn reset(&mut self, font: &Font, scale: f64) {
-        self.font = font.clone();
-        self.scale = scale;
-        self.metrics = font.metrics(scale);
-        self.clear();
-    }
-
     /// Drops every image. The GPU must be done with the frames that sampled them.
     pub fn clear(&mut self) {
-        self.glyphs.clear();
+        self.glyphs.iter_mut().for_each(HashMap::clear);
         self.shelf = Shelf::default();
         self.full = false;
         self.undercurl = undercurl(&self.metrics).and_then(|wave| self.insert(&wave));
@@ -151,11 +141,8 @@ impl Atlas {
 
 impl Glyphs for Atlas {
     fn glyph(&mut self, text: &str, bold: bool, italic: bool) -> Option<Glyph> {
-        self.key.clear();
-        self.key
-            .push(char::from(b'0' + u8::from(bold) + 2 * u8::from(italic)));
-        self.key.push_str(text);
-        if let Some(glyph) = self.glyphs.get(&self.key) {
+        let style = usize::from(bold) | usize::from(italic) << 1;
+        if let Some(glyph) = self.glyphs[style].get(text) {
             return *glyph;
         }
         let glyph = match self.font.rasterize(text, bold, italic, self.scale) {
@@ -169,11 +156,11 @@ impl Glyphs for Atlas {
                 glyph
             }
         };
-        if glyph.is_none() && self.glyphs.len() >= MAX_KEYS {
+        if glyph.is_none() && self.glyphs.iter().map(HashMap::len).sum::<usize>() >= MAX_KEYS {
             self.full = true;
             return None;
         }
-        self.glyphs.insert(self.key.clone(), glyph);
+        self.glyphs[style].insert(text.to_owned(), glyph);
         glyph
     }
 
@@ -185,17 +172,21 @@ impl Glyphs for Atlas {
 impl Shelf {
     fn place(&mut self, width: usize, height: usize) -> Option<(usize, usize)> {
         let (width, height) = (width + GAP, height + GAP);
-        if self.x + width > SIZE {
-            self.y += self.height;
-            self.x = 0;
-            self.height = 0;
+        let mut shelf = *self;
+        if shelf.x + width > SIZE {
+            shelf = Shelf {
+                x: 0,
+                y: shelf.y + shelf.height,
+                height: 0,
+            };
         }
-        if width > SIZE || self.y + height > SIZE {
+        if width > SIZE || shelf.y + height > SIZE {
             return None;
         }
-        let at = (self.x, self.y);
-        self.x += width;
-        self.height = self.height.max(height);
+        let at = (shelf.x, shelf.y);
+        shelf.x += width;
+        shelf.height = shelf.height.max(height);
+        *self = shelf;
         Some(at)
     }
 }
@@ -272,7 +263,7 @@ mod tests {
         assert_eq!(atlas.glyph(" ", false, false), None);
         assert!(atlas.full(), "a new key with no image asks for a clear");
         assert_eq!(
-            atlas.glyphs.len(),
+            atlas.glyphs.iter().map(HashMap::len).sum::<usize>(),
             MAX_KEYS + 1,
             "the space is not remembered"
         );
@@ -303,16 +294,24 @@ mod tests {
     }
 
     #[test]
+    fn an_image_that_finds_no_room_leaves_the_shelf_as_it_was() {
+        let mut shelf = Shelf::default();
+        assert_eq!(shelf.place(600, 100), Some((0, 0)));
+        assert_eq!(shelf.place(SIZE, 1), None, "wider than the atlas");
+        assert_eq!(shelf.place(1000, 1900), Some((601, 0)));
+        assert_eq!(shelf.place(1000, 1900), None, "no room below");
+        assert_eq!(shelf.place(400, 1900), Some((1602, 0)));
+    }
+
+    #[test]
     fn an_undercurl_that_cannot_be_made_leaves_the_glyphs_working() {
-        let device =
-            objc2_metal::MTLCreateSystemDefaultDevice().expect("the Mac has a Metal device");
         let menlo = Font::load("Menlo", 0);
         let wider_than_the_atlas = (1100.0, menlo.cell.1);
         let no_bitmap = (f64::NAN, f64::NAN);
         for cell in [wider_than_the_atlas, no_bitmap] {
             let mut font = menlo.clone();
             font.cell = cell;
-            let mut atlas = Atlas::new(&device, &font, 2.0);
+            let mut atlas = new_atlas(&font, 2.0);
             assert_eq!(atlas.undercurl(), None, "cell {cell:?}");
             assert!(atlas.glyph("a", false, false).is_some(), "cell {cell:?}");
         }

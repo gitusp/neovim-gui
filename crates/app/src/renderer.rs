@@ -135,20 +135,17 @@ impl Renderer {
 
     /// Rasterizes glyphs for the new font from the next frame on (R5.3).
     pub fn set_font(&mut self, font: &Font) {
-        self.wait();
-        let scale = self.atlas.scale();
-        self.atlas.reset(font, scale);
+        self.atlas = Atlas::new(&self.gpu.device, font, self.atlas.scale());
         self.frame = None;
     }
 
     /// Returns false when `scale` is the one in use already (R5.6).
-    pub fn set_scale(&mut self, font: &Font, scale: f64) -> bool {
+    pub fn set_scale(&mut self, scale: f64) -> bool {
         if scale == self.atlas.scale() {
             return false;
         }
-        self.wait();
         self.layer.setContentsScale(scale);
-        self.atlas.reset(font, scale);
+        self.atlas = Atlas::new(&self.gpu.device, self.atlas.font(), scale);
         self.frame = None;
         true
     }
@@ -253,10 +250,7 @@ impl Renderer {
         let encoder = commands
             .renderCommandEncoderWithDescriptor(&pass)
             .expect("Metal makes a render encoder");
-        let frame = self
-            .frame
-            .as_ref()
-            .map_or(&[][..], |(instances, _)| instances);
+        let (frame, _) = self.frame.as_ref().expect("show presents a built frame");
         let count = frame.len() + overlay.len();
         if count > 0 {
             let length = count * size_of::<Instance>();
@@ -433,5 +427,35 @@ mod tests {
                 .all(|k| renderer.atlas.glyph(k, false, false).is_some()),
             "the last preedit's kanji are all in the atlas"
         );
+    }
+
+    #[test]
+    fn a_new_font_or_scale_draws_the_next_frame_from_a_new_atlas() {
+        // The layer has no size, so nothing reaches the screen.
+        let (small, large) = (Font::load("Menlo:h12", 0), Font::load("Menlo:h24", 0));
+        let ui = ui(&["a".to_owned()]);
+        let device = MTLCreateSystemDefaultDevice().expect("the Mac has a Metal device");
+        let from_a_new_atlas = |font: &Font, scale: f64| {
+            let mut atlas = Atlas::new(&device, font, scale);
+            let metrics = atlas.metrics;
+            frame::build(&ui, &metrics, &mut atlas)
+        };
+        let drawn = |renderer: &Renderer| renderer.frame.as_ref().map(|(frame, _)| frame.clone());
+
+        let mut renderer = Renderer::new(Gpu::new(), CAMetalLayer::new(), &small, 1.0);
+        renderer.draw(&ui, None);
+        assert_eq!(drawn(&renderer), Some(from_a_new_atlas(&small, 1.0)));
+
+        renderer.set_font(&large);
+        assert_eq!(drawn(&renderer), None, "the last frame went with its atlas");
+        renderer.draw(&ui, None);
+        assert_eq!(drawn(&renderer), Some(from_a_new_atlas(&large, 1.0)));
+
+        assert!(!renderer.set_scale(1.0), "the scale in use already");
+        assert!(drawn(&renderer).is_some(), "the last frame stays");
+        assert!(renderer.set_scale(2.0));
+        assert_eq!(drawn(&renderer), None, "the last frame went with its atlas");
+        renderer.draw(&ui, None);
+        assert_eq!(drawn(&renderer), Some(from_a_new_atlas(&large, 2.0)));
     }
 }
