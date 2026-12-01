@@ -3,7 +3,7 @@ use std::io::{self, ErrorKind, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::{env, ptr, thread};
@@ -12,13 +12,16 @@ use neovim_gui_core::rpc::{self, Request};
 
 pub enum Output {
     Bytes(Vec<u8>),
-    Exited,
+    /// The exit status of nvim's process, or why it cannot be read.
+    Exited(io::Result<ExitStatus>),
 }
 
 pub struct Nvim {
     child: Arc<Mutex<Child>>,
     writer: Sender<Vec<u8>>,
     last_id: u32,
+    /// The command that started nvim, quoted so that it runs the same when pasted in a terminal.
+    pub command: String,
 }
 
 /// Starts `nvim --embed` through `$SHELL -lc`, so nvim sees the PATH from the login shell (R1.1).
@@ -31,21 +34,20 @@ pub fn spawn(
     from: &Path,
     mut on_output: impl FnMut(Output) + Send + 'static,
 ) -> io::Result<Nvim> {
-    let shell = env::var_os("SHELL")
-        .filter(|shell| !shell.is_empty())
-        .ok_or_else(|| {
-            io::Error::new(
-                ErrorKind::NotFound,
-                "SHELL is not set, and neovim-gui starts nvim only through the login shell",
-            )
-        })?;
+    let shell = login_shell(env::var_os("SHELL"))?;
     let dir = match env::var_os("HOME") {
         Some(home) if !home.is_empty() && from == Path::new("/") => PathBuf::from(home),
         _ => from.to_owned(),
     };
+    let script = script("exec nvim --embed", args);
+    let command = format!(
+        "{} -lc {}",
+        quote(&shell).to_string_lossy(),
+        quote(&script).to_string_lossy()
+    );
     let mut child = Command::new(shell)
         .arg("-lc")
-        .arg(script("exec nvim --embed", args))
+        .arg(script)
         .current_dir(dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -69,15 +71,37 @@ pub fn spawn(
         if let Err(err) = read_until_exit(&mut stdout, pid, &mut on_output) {
             eprintln!("neovim-gui: cannot read nvim's stdout: {err}");
         }
-        let _ = reaped.lock().unwrap().wait();
-        on_output(Output::Exited);
+        let status = reaped.lock().unwrap().wait();
+        on_output(Output::Exited(status));
     });
 
     Ok(Nvim {
         child,
         writer,
         last_id: 0,
+        command,
     })
+}
+
+/// The value of `SHELL` if it can start nvim, or the reason it cannot (spec.md 「起動の順序」
+/// step 1).
+fn login_shell(shell: Option<OsString>) -> io::Result<OsString> {
+    let shell = shell.filter(|shell| !shell.is_empty()).ok_or_else(|| {
+        io::Error::new(
+            ErrorKind::NotFound,
+            "SHELL is not set, and neovim-gui starts nvim only through the login shell",
+        )
+    })?;
+    let name = Path::new(&shell).file_name();
+    if name == Some(OsStr::new("csh")) || name == Some(OsStr::new("tcsh")) {
+        let message = format!(
+            "SHELL is {}, and neovim-gui does not support csh or tcsh, which cannot combine -l \
+             with -c. Set SHELL to a POSIX shell such as /bin/zsh.",
+            Path::new(&shell).display()
+        );
+        return Err(io::Error::new(ErrorKind::Unsupported, message));
+    }
+    Ok(shell)
 }
 
 impl Nvim {
@@ -294,7 +318,7 @@ mod tests {
         loop {
             match output.recv_timeout(Duration::from_secs(10)) {
                 Ok(Output::Bytes(bytes)) => decoder.push(&bytes),
-                Ok(Output::Exited) => panic!("nvim exited before it sent getcwd()"),
+                Ok(Output::Exited(_)) => panic!("nvim exited before it sent getcwd()"),
                 Err(_) => panic!("no getcwd() from nvim within 10 s"),
             }
             for msg in decoder.by_ref() {
@@ -336,7 +360,7 @@ mod tests {
         loop {
             match output.recv_timeout(Duration::from_secs(10)) {
                 Ok(Output::Bytes(bytes)) => decoder.push(&bytes),
-                Ok(Output::Exited) => break,
+                Ok(Output::Exited(_)) => break,
                 Err(_) => panic!("no Exited within 10 s of qa!"),
             }
         }
@@ -350,6 +374,40 @@ mod tests {
             Some(RecvTimeoutError::Disconnected),
             "nothing follows Exited"
         );
+    }
+
+    #[test]
+    fn exited_carries_the_exit_status() {
+        let (tx, output) = mpsc::channel();
+        let args = ["--clean", "-n", "-i", "NONE", "--badflag"].map(OsString::from);
+        let _nvim = spawn(&args, Path::new(env!("CARGO_MANIFEST_DIR")), move |out| {
+            let _ = tx.send(out);
+        })
+        .expect("spawn nvim through $SHELL -lc");
+        match output.recv_timeout(Duration::from_secs(10)) {
+            Ok(Output::Exited(status)) => {
+                assert_eq!(status.expect("the exit status").code(), Some(1));
+            }
+            Ok(Output::Bytes(bytes)) => panic!("nvim wrote {} bytes", bytes.len()),
+            Err(_) => panic!("no Exited within 10 s"),
+        }
+        assert_eq!(
+            output.recv_timeout(Duration::from_secs(1)).err(),
+            Some(RecvTimeoutError::Disconnected),
+            "nothing follows Exited"
+        );
+    }
+
+    #[test]
+    fn the_login_shell_is_set_and_neither_csh_nor_tcsh() {
+        let kind =
+            |shell: Option<&str>| login_shell(shell.map(OsString::from)).map_err(|err| err.kind());
+        assert_eq!(kind(None), Err(ErrorKind::NotFound));
+        assert_eq!(kind(Some("")), Err(ErrorKind::NotFound));
+        assert_eq!(kind(Some("/bin/csh")), Err(ErrorKind::Unsupported));
+        assert_eq!(kind(Some("/bin/tcsh")), Err(ErrorKind::Unsupported));
+        assert_eq!(kind(Some("tcsh")), Err(ErrorKind::Unsupported));
+        assert_eq!(kind(Some("/bin/zsh")), Ok(OsString::from("/bin/zsh")));
     }
 
     #[test]

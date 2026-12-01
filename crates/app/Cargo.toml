@@ -13,6 +13,7 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
 	"std",
 	"objc2-core-foundation",
 	"objc2-quartz-core",
+	"NSAlert",
 	"NSApplication",
 	"NSButton",
 	"NSControl",
@@ -103,4 +104,8 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
 
 [[test]]
 name = "appkit"
+harness = false
+
+[[test]]
+name = "cannot_start"
 harness = false
