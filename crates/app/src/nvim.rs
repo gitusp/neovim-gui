@@ -310,8 +310,6 @@ impl Kqueue {
     }
 }
 
-/// `command` followed by each of `args` quoted for a POSIX shell, so the command receives each
-/// argument's bytes unchanged, UTF-8 or not (R1.3).
 fn script(command: &str, args: &[OsString]) -> OsString {
     let mut script = OsString::from(command);
     for arg in args {
@@ -321,11 +319,15 @@ fn script(command: &str, args: &[OsString]) -> OsString {
     script
 }
 
+/// A POSIX shell and fish both pass the command `arg`'s bytes unchanged, UTF-8 or not (R1.3). No
+/// `'` or `\` stays inside the single quotes, because fish reads `\'` and `\\` there as escapes
+/// (D38).
 fn quote(arg: &OsStr) -> OsString {
     let mut quoted = vec![b'\''];
     for &byte in arg.as_bytes() {
         match byte {
             b'\'' => quoted.extend_from_slice(br"'\''"),
+            b'\\' => quoted.extend_from_slice(br"'\\'"),
             _ => quoted.push(byte),
         }
     }
@@ -452,6 +454,25 @@ mod tests {
         assert_eq!(kind(Some("/bin/zsh")), Ok(OsString::from("/bin/zsh")));
     }
 
+    fn shells() -> Vec<PathBuf> {
+        let posix =
+            ["/bin/sh", "/bin/bash", "/bin/zsh", "/bin/dash", "/bin/ksh"].map(PathBuf::from);
+        let fish = env::var_os("PATH").and_then(|path| {
+            env::split_paths(&path)
+                .map(|dir| dir.join("fish"))
+                .find(|fish| fish.is_file())
+        });
+        let mut shells: Vec<PathBuf> = env::var_os("SHELL")
+            .map(PathBuf::from)
+            .into_iter()
+            .chain(posix.into_iter().filter(|shell| shell.is_file()))
+            .chain(fish)
+            .collect();
+        shells.sort();
+        shells.dedup();
+        shells
+    }
+
     #[test]
     fn quote_survives_the_login_shell() {
         let args = [
@@ -462,18 +483,41 @@ mod tests {
             b"$HOME `x` \\ \"q\"",
             b"\xff.txt",
             b"it'\xfe\x80",
+            b"a\\\\b",
+            b"ends\\",
+            b"x\\'y",
+            b"\\'(touch ran)\\'",
         ]
         .map(|arg| OsString::from_vec(arg.to_vec()));
-        let shell = env::var_os("SHELL").expect("SHELL is set");
-        let out = Command::new(shell)
-            .arg("-lc")
-            .arg(script("printf '%s\\n'", &args))
-            .output()
-            .unwrap();
         let expected: Vec<u8> = args
             .iter()
             .flat_map(|arg| [arg.as_bytes(), b"\n"].concat())
             .collect();
-        assert_eq!(OsStr::from_bytes(&out.stdout), OsStr::from_bytes(&expected));
+        let home = env::temp_dir().join(format!("neovim-gui-quote-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        fs::create_dir_all(&home).unwrap();
+        for shell in shells() {
+            let out = Command::new(&shell)
+                .arg("-lc")
+                .arg(script("printf '%s\\n'", &args))
+                .current_dir(&home)
+                .env("HOME", &home)
+                .env_remove("ZDOTDIR")
+                .env_remove("XDG_CONFIG_HOME")
+                .env_remove("XDG_DATA_HOME")
+                .output()
+                .unwrap();
+            let shell = shell.display();
+            assert!(
+                !home.join("ran").exists(),
+                "an argument ran as code in {shell}"
+            );
+            assert_eq!(
+                OsStr::from_bytes(&out.stdout),
+                OsStr::from_bytes(&expected),
+                "{shell}"
+            );
+        }
+        fs::remove_dir_all(&home).unwrap();
     }
 }
