@@ -321,7 +321,7 @@ cargo test -p neovim-gui
 - `SHELL` の値の検査は、設定されていない、空、`/bin/csh`、`/bin/tcsh`、`tcsh` を失敗とし、`/bin/zsh` を通す。
 - alert に出すコマンドを `zsh -f` と `bash --noprofile --norc` で `printf` に渡すと、GUI が起動した shell のパス、`-lc`、スクリプトの 3 語に、バイト単位で同じに戻る。起動引数には、`0xff` などの UTF-8 でないバイトを含める。
 - テストが失敗しても nvim は残らない。`Nvim` は drop されるときに、動いている nvim を kill する。
-- 同じコマンドで、`guifont` の照合、文字のラスタライズ、atlas の棚の詰め方、atlas が一杯になったと扱う形、フレームのインスタンスの列、preedit の並べ方、`NSEvent` から `KeyEvent` への変換、引数の引用、`--instance` の解釈の単体テストも動く。
+- 同じコマンドで、`guifont` の照合、文字のラスタライズ、atlas の棚の詰め方、atlas が一杯になったと扱う条件、フレームのインスタンスの列、preedit の並べ方、`NSEvent` から `KeyEvent` への変換、引数の引用、`--instance` の解釈の単体テストも動く。
 
 ## crates/app の AppKit テスト
 

@@ -237,6 +237,27 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "fails until the atlas caps its keys at 65536 (issue #20)"]
+    fn a_new_key_past_65536_asks_for_a_clear() {
+        let mut atlas = new_atlas(&Font::load("Menlo:h12", 0), 1.0);
+        // A space and two of the 256 variation selectors draw nothing, so these 65536 keys take no
+        // room in the atlas.
+        let selectors = || ('\u{FE00}'..='\u{FE0F}').chain('\u{E0100}'..='\u{E01EF}');
+        for a in selectors() {
+            for b in selectors() {
+                assert_eq!(atlas.glyph(&format!(" {a}{b}"), false, false), None);
+            }
+        }
+        assert!(!atlas.full());
+        assert_eq!(atlas.glyph(" \u{FE00}\u{FE00}", false, false), None);
+        assert!(!atlas.full(), "a key the atlas has asks for no clear");
+        assert_eq!(atlas.glyph("a", false, false), None);
+        assert!(atlas.full(), "a new key past 65536 asks for a clear");
+        atlas.clear();
+        assert!(atlas.glyph("a", false, false).is_some());
+    }
+
+    #[test]
     fn shelves_fill_left_to_right_then_top_to_bottom_until_full() {
         let mut shelf = Shelf::default();
         assert_eq!(shelf.place(1000, 10), Some((0, 0)));
