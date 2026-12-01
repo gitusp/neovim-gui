@@ -136,7 +136,7 @@ redraw のほかに、GUI はフックが送る通知 `[2, "neovim_gui_cmdtype",
 struct Ui {
 	grid: Grid,
 	hl: Vec<HlAttr>,
-	default_colors: Colors,
+	default_colors: (u32, u32, u32),
 	cursor: (u16, u16),
 	busy: bool,
 	mode: String,
