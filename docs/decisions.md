@@ -773,7 +773,7 @@ GUI は、手元にあるメッセージのうち、最後の `flush` だけを�
 - 描かない `flush` も、状態には適用する。画面に出ないのは、次のフレームより前に置き換わる状態だけである。
 - `flush` の途中の状態は描かない (R2.2)。main は、手元の最後の `flush` までのメッセージを扱ってから描き、残りのメッセージはその後で扱う。
 - `flush` を含むかどうかは、`Ui::handle` と同じ規則で `ui::flushes` が答える。
-- 1 つのブロックで描くのは 1 回までになる。それでも、2 つのブロックが run loop の 1 回の中で動くことはある。そのため、`present` のたびに `CATransaction.flush` を呼ぶ規則 ([D19](#d19-present-のたびに-core-animation-の-transaction-を-commit-する)) は残す。
+- 1 つのブロックで描くのは 1 回までになる。経路の変化で破棄した preedit も、ブロックの中では描き直さない ([D36](#d36-経路の変化で破棄した-preedit-は次の-flush-まで描く))。それでも、2 つのブロックが run loop の 1 回の中で動くことはある。そのため、`present` のたびに `CATransaction.flush` を呼ぶ規則 ([D19](#d19-present-のたびに-core-animation-の-transaction-を-commit-する)) は残す。
 
 ほかに 2 つの方法を考えた。
 
@@ -1229,6 +1229,58 @@ WezTerm は、`custom_block_glyphs` が既定で true である。このとき W
 | 修正後 | 0 | 0 |
 
 罫線 (U+2500 から U+257F) にも同じ問題がある。`w7` と `linespace` 2 では、`│` も行の境目ごとに 2 から 3 ピクセル途切れた。nvim 0.12.6 の縦分割線の既定の文字は `│` である (`--clean -n -i NONE` で 1 回確かめた)。罫線を矩形で描くには、線の太さ、二重線の間隔、破線の数を GUI が決める必要がある。弧と斜線は矩形では描けない。そのため、罫線はこの判断とは別に扱う。
+## D36 経路の変化で破棄した preedit は次の flush まで描く
+
+GitHub issue #60 の 2 つ目の点である。[D27](#d27-手元の最後の-flush-だけを描く) は、main が 1 つのブロックで描くのは 1 回までだと書いていた。経路の変化で preedit を破棄すると、2 回描くことがあった。
+
+`mode_change` か cmdline の種類の変化で経路が IME から生に変わると、`Input` は preedit を破棄する (R3.8)。修正前の `Input` は、このとき `ClearPreedit` を返した。GUI は、最後に作ったフレームを preedit なしで、すぐに `present` した。同じブロックに描く `flush` があれば、main はそのフレームも `present` した。`present` のたびに transaction を commit するので ([D19](#d19-present-のたびに-core-animation-の-transaction-を-commit-する))、画面には後のフレームが残る。表示の誤りは見つかっていない。
+
+経路を変えるメッセージは 2 種類ある。
+
+- `mode_change` は redraw のイベントである。同じ通知の最後に `flush` が来る ([D13](#d13-flush-は-redraw-の通知の最後に来る))。
+- cmdline の種類は、フックの `neovim_gui_cmdtype` の通知で届く。この通知は redraw とは別に、`flush` より先に届く ([D7](#cmdline-を出てから-mode_change-が届くまで))。
+
+経路を変えるメッセージから次の `flush` までの時間を、2026-12-01 に `tools/measure.py discard-flush` で測った。マシンは同じ Apple M2 Pro で、macOS 27.0.1、nvim 0.12.6 である。
+
+- nvim は `--embed --clean -n -i NONE` で起動し、GUI と同じ要求で 80x24 で attach して、フックを入れた。
+- 経路を IME にするキーを打ち、nvim が 0.2 秒何も書かなくなってから、表の右のキーを送った。
+- 時間は、経路を変えるメッセージを読んだ時刻から、次の `flush` を読んだ時刻までである。1 回の読み取りで両方が届けば 0 になる。
+- 各 10 回で、load average は 0.9 から 1.4 だった。
+
+| 経路を IME にした状態と、送るキー | 経路を変えるメッセージ | 次の `flush` まで | `flush` が同じ通知にあった回数 | 同じ読み取りで届いた回数 |
+|---|---|---|---|---|
+| insert で `<C-c>` | `mode_change` | 0.00 ms (0.00–0.00 ms) | 10 | 10 |
+| insert で `<C-r>=` | 種類の通知 | 0.80 ms (0.39–1.01 ms) | 0 | 0 |
+| `/` で `<C-c>` | 種類の通知 | 0.50 ms (0.23–0.95 ms) | 0 | 0 |
+| `?` で `<C-c>` | 種類の通知 | 0.51 ms (0.23–0.97 ms) | 0 | 0 |
+| `input()` で `<C-c>` | 種類の通知 | 0.39 ms (0.23–0.78 ms) | 0 | 0 |
+| `/` で `<C-j>` | 種類の通知 | 0.05 ms (0.00–0.10 ms) | 0 | 2 |
+| `input()` の後に `:sleep 500m` があり、`<C-j>` で受け付ける | 種類の通知 | 0.10 ms (0.03–0.13 ms) | 0 | 0 |
+| `input()` の後に `lua vim.uv.sleep(500)` があり、`<C-j>` で受け付ける | 種類の通知 | 501.51 ms (501.12–502.09 ms) | 0 | 0 |
+| `input()` の後に `lua vim.uv.sleep(500)` があり、`<C-c>` で出る | 種類の通知 | 0.69 ms (0.20–0.90 ms) | 0 | 0 |
+
+- 時間は中央値と範囲である。
+- 90 回のすべてで、経路を変えるメッセージの後に `flush` が来た。cmdline に入るとき (`<C-r>=`) も、出るときも同じだった。
+- `<C-c>` は、コマンドの行の残りを中断する。`input()` の後の処理は動かず、`flush` はすぐ来た。
+- `:sleep` は、眠る前に画面を `flush` する。`vim.uv.sleep` は `flush` しないので、nvim は眠り終えてから `flush` した。
+- 表の送るキーは、nvim に届いたときの nvim の動きを見るためのものである。preedit がある間、Ctrl のキーは IME に渡り、IME が使えば nvim には届かない。たとえば、macSKK は `<C-j>` を確定に使う。
+
+経路の変化で preedit を破棄したときは、描き直さない。最後のフレームの preedit が、nvim の次の `flush` のフレームまで残る。
+
+- `Input` は、`DiscardMarkedText` の後に `ClearPreedit` ではなく `ClearPreeditAtFlush` を返す。確定で使うのと同じ効果である ([D24](#d24-確定した-preedit-は次の-flush-まで描く))。
+- D24 は、nvim の次の `flush` が来るとは限らない変化だけを、すぐに描き直すと決めた。経路が変わるのは nvim のモードか cmdline の種類が変わったときで、その後には `flush` が来る。そのため、確定と同じく描き直さない側に入る。
+- `set_mode` と `set_cmdtype` は、描き直す効果を返さなくなった。main がブロックの中で描くのは、手元の最後の `flush` のときだけになる。
+- `discardMarkedText()` の中から IME が `unmarkText`、空の `setMarkedText`、`insertText` を呼んでも、`Input` の preedit はもうないので、描き直す効果は返らない。これはコードを読んで確かめた。
+- `mode_change` から来た破棄では、`flush` が同じ通知にあるので、見た目は変わらない。
+- 表の `vim.uv.sleep` と `<C-j>` の行のように、cmdline を受け付けた後で nvim が `flush` せずに動き続けると、破棄した preedit はその間ずっと画面に残る。cmdline も同じ間だけ残り、次の `flush` のフレームで両方が消える。修正前は、preedit だけがすぐに消えた。
+- 最後の `flush` が [描く flush](spec.md#描く-flush-r47) の規則で描けないときは、preedit は次に描く `flush` まで残る。確定のときと同じである。
+
+AppKit テストの手順 12 は、破棄の後に、ウィンドウから preedit が消えることを確かめる。修正の前に 3 回、修正の後に 3 回流し、すべて通った。手順 12 の破棄は `mode_change` から来るので、修正の前後で画面の違いは出ない。golden の R3.8 の 4 つのケースは、修正前の `Input` では `ClearPreedit` が返るので失敗し、修正後は通った。
+
+ほかに 2 つの方法を考えた。
+
+- 修正前のまま、D27 に例外として書く。2 回の `present` で表示の誤りは見つかっていないが、「1 回まで」の規則に例外が残る。
+- 最後の `flush` ではフレームのインスタンスだけを作り、ブロックの残りを扱った後で 1 回だけ `present` する。preedit はすぐに消える。しかし、`on_output` と描画を、作る処理と `present` する処理に分けることになる。その約束は app の制御の流れにあり、golden では確かめられない。
 
 ## 出典
 

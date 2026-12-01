@@ -7,6 +7,7 @@
 //! window's frame, so the test leaves nothing in the defaults.
 
 use std::ffi::{OsString, c_int, c_void};
+use std::ops::Range;
 use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -174,43 +175,24 @@ fn checks() {
         NSRange::new(0, 2),
         "setMarkedText makes a preedit"
     );
-    let (rect, window) = main_thread(|mtm| {
-        let view = grid_view(mtm);
-        // SAFETY: the arguments match firstRectForCharacterRange:actualRange:.
-        let rect: NSRect = unsafe {
-            msg_send![&view, firstRectForCharacterRange: NSRange::new(0, 0), actualRange: std::ptr::null_mut::<NSRange>()]
-        };
-        (
-            rect,
-            view.window().expect("the view is in a window").frame(),
-        )
-    });
     // The content view fills the window, so the cell at row 2, column 0 starts 6 points of
     // padding and two cell heights below the window's top edge on screen. Cell edges round to
     // pixels, so the two heights may differ from twice this one by a pixel.
-    let below_top = window.origin.y + window.size.height - (rect.origin.y + rect.size.height);
+    let start = main_thread(preedit_cell);
     assert!(
-        (rect.origin.x - window.origin.x - 6.0).abs() < 0.01
-            && (below_top - 6.0 - 2.0 * rect.size.height).abs() < 1.0,
-        "firstRectForCharacterRange gives the cell at row 2, column 0: {rect:?} in {window:?}"
+        (start.left - 6.0).abs() < 0.01 && (start.top - 6.0 - 2.0 * start.size.1).abs() < 1.0,
+        "firstRectForCharacterRange gives the cell at row 2, column 0: {start:?}"
     );
     println!("ok: firstRectForCharacterRange gives the preedit's first cell on screen");
     // While this block holds the main thread, nvim's flush cannot draw 漢字, so the image shows
     // the window right after the commit. か covers columns 1 and 2 of row 2. Column 0 holds
-    // nvim's cursor, and column 10 shows the row's background (R4.9).
-    let cell = (rect.size.width, rect.size.height);
+    // nvim's cursor (R4.9).
     let changed = main_thread(|mtm| {
         let window = grid_window(mtm);
         insert_text_on(mtm, "漢字");
         thread::sleep(Duration::from_millis(200));
         let image = window_image(window.windowNumber(), window.frame().size.width);
-        let background = image.color((6.0 + 10.5 * cell.0, below_top + cell.1 / 2.0));
-        let px = |points: f64| (points * image.scale) as usize;
-        let xs = px(6.0 + cell.0) + 1..px(6.0 + 3.0 * cell.0) - 1;
-        let ys = px(below_top) + 1..px(below_top + cell.1) - 1;
-        ys.flat_map(|y| xs.clone().map(move |x| (x, y)))
-            .filter(|&(x, y)| image.pixel(x, y) != background)
-            .count()
+        start.off_background(&image, 1.0..3.0)
     });
     assert!(
         changed > 0,
@@ -222,14 +204,24 @@ fn checks() {
         |ui| row(ui, 2).trim_end() == "漢字",
     );
     assert!(!has_marked_text(), "insertText clears the preedit");
+    // ▽あ covers columns 4 to 6 of row 2, after 漢字, and its cursor stands in column 7. The
+    // cells are counted from where the preedit starts, because a column's edge rounds on its own
+    // and a cell width times 4 can miss it by a pixel or two.
     set_marked_text("▽あ", 2);
     assert!(has_marked_text());
+    let after = main_thread(preedit_cell);
+    wait_for_image("the preedit ▽あ shows after 漢字", |image| {
+        after.off_background(image, 0.0..4.0) > 0
+    });
     press(CMD_E);
     wait("a raw <D-e> leaves insert mode", |ui| ui.mode() == "normal");
     assert!(
         !has_marked_text(),
         "the route change to raw discards the preedit"
     );
+    wait_for_image("the window drops the discarded preedit (R3.8)", |image| {
+        after.off_background(image, 0.0..4.0) == 0
+    });
     wait(
         "the discarded preedit never reached nvim, and 11 stayed 11",
         |ui| row(ui, 2).trim_end() == "漢字" && row(ui, 0).trim_end() == "11",
@@ -262,6 +254,7 @@ fn checks() {
         })
     });
     // The grid sits inside 6 points of padding (spec.md 「レイアウト」).
+    let cell = start.size;
     let top = 6.0 + f64::from(r) * cell.1;
     let center = |col: f64| (6.0 + (col + 0.5) * cell.0, top + cell.1 / 2.0);
     wait_for_window("the plain █ shows its foreground", center(1.0), 0xfe0000);
@@ -405,6 +398,61 @@ fn wait_for_window_within(
         thread::sleep(Duration::from_millis(20));
     }
     println!("ok: {what}");
+}
+
+fn wait_for_image(what: &str, done: impl Fn(&WindowImage) -> bool) {
+    let start = Instant::now();
+    loop {
+        let (number, width) = main_thread(|mtm| {
+            assert!(!NSApplication::sharedApplication(mtm).isActive());
+            let window = grid_window(mtm);
+            (window.windowNumber(), window.frame().size.width)
+        });
+        if done(&window_image(number, width)) {
+            break;
+        }
+        assert!(start.elapsed() <= WAIT, "no {what} within {WAIT:?}");
+        thread::sleep(Duration::from_millis(20));
+    }
+    println!("ok: {what}");
+}
+
+/// A grid cell in the window, in points from the window's top left corner.
+#[derive(Clone, Copy, Debug)]
+struct Cell {
+    left: f64,
+    top: f64,
+    size: (f64, f64),
+}
+
+fn preedit_cell(mtm: MainThreadMarker) -> Cell {
+    let view = grid_view(mtm);
+    // SAFETY: the arguments match firstRectForCharacterRange:actualRange:.
+    let rect: NSRect = unsafe {
+        msg_send![&view, firstRectForCharacterRange: NSRange::new(0, 0), actualRange: std::ptr::null_mut::<NSRange>()]
+    };
+    let window = view.window().expect("the view is in a window").frame();
+    Cell {
+        left: rect.origin.x - window.origin.x,
+        top: window.origin.y + window.size.height - (rect.origin.y + rect.size.height),
+        size: (rect.size.width, rect.size.height),
+    }
+}
+
+impl Cell {
+    /// How many pixels inside the cells of `cols`, counted from this one, differ from the row's
+    /// background, which the cell 10 to the right shows. One pixel along each edge is left out,
+    /// because cell edges round to pixels.
+    fn off_background(self, image: &WindowImage, cols: Range<f64>) -> usize {
+        let (width, height) = self.size;
+        let background = image.color((self.left + 10.5 * width, self.top + height / 2.0));
+        let px = |points: f64| (points * image.scale) as usize;
+        let xs = px(self.left + cols.start * width) + 1..px(self.left + cols.end * width) - 1;
+        let ys = px(self.top) + 1..px(self.top + height) - 1;
+        ys.flat_map(|y| xs.clone().map(move |x| (x, y)))
+            .filter(|&(x, y)| image.pixel(x, y) != background)
+            .count()
+    }
 }
 
 /// What the window server shows in a window, as BGRA rows.
