@@ -27,9 +27,8 @@ pub struct Atlas {
     font: Font,
     scale: f64,
     pub metrics: Metrics,
-    /// Keyed by a style digit and the cell text, so a lookup reuses `key` and allocates nothing.
-    glyphs: HashMap<String, Option<Glyph>>,
-    key: String,
+    /// One map per style (bold, italic), keyed by the cell text, so a lookup allocates nothing.
+    glyphs: [HashMap<String, Option<Glyph>>; 4],
     /// None when CoreGraphics cannot make it or even an empty atlas cannot hold it (spec.md
     /// 「atlas」).
     undercurl: Option<Glyph>,
@@ -69,8 +68,7 @@ impl Atlas {
             font: font.clone(),
             scale,
             metrics: font.metrics(scale),
-            glyphs: HashMap::new(),
-            key: String::new(),
+            glyphs: Default::default(),
             undercurl: None,
             shelf: Shelf::default(),
             cleared: Shelf::default(),
@@ -94,7 +92,7 @@ impl Atlas {
 
     /// Drops every image. The GPU must be done with the frames that sampled them.
     pub fn clear(&mut self) {
-        self.glyphs.clear();
+        self.glyphs.iter_mut().for_each(HashMap::clear);
         self.shelf = Shelf::default();
         self.full = false;
         self.undercurl = undercurl(&self.metrics).and_then(|wave| self.insert(&wave));
@@ -143,11 +141,8 @@ impl Atlas {
 
 impl Glyphs for Atlas {
     fn glyph(&mut self, text: &str, bold: bool, italic: bool) -> Option<Glyph> {
-        self.key.clear();
-        self.key
-            .push(char::from(b'0' + u8::from(bold) + 2 * u8::from(italic)));
-        self.key.push_str(text);
-        if let Some(glyph) = self.glyphs.get(&self.key) {
+        let style = usize::from(bold) | usize::from(italic) << 1;
+        if let Some(glyph) = self.glyphs[style].get(text) {
             return *glyph;
         }
         let glyph = match self.font.rasterize(text, bold, italic, self.scale) {
@@ -161,11 +156,11 @@ impl Glyphs for Atlas {
                 glyph
             }
         };
-        if glyph.is_none() && self.glyphs.len() >= MAX_KEYS {
+        if glyph.is_none() && self.glyphs.iter().map(HashMap::len).sum::<usize>() >= MAX_KEYS {
             self.full = true;
             return None;
         }
-        self.glyphs.insert(self.key.clone(), glyph);
+        self.glyphs[style].insert(text.to_owned(), glyph);
         glyph
     }
 
@@ -268,7 +263,7 @@ mod tests {
         assert_eq!(atlas.glyph(" ", false, false), None);
         assert!(atlas.full(), "a new key with no image asks for a clear");
         assert_eq!(
-            atlas.glyphs.len(),
+            atlas.glyphs.iter().map(HashMap::len).sum::<usize>(),
             MAX_KEYS + 1,
             "the space is not remembered"
         );
