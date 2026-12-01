@@ -7,6 +7,7 @@ use objc2_app_kit::{
     NSEvent, NSEventModifierFlags, NSResponder, NSTextInputClient, NSView,
     NSViewLayerContentsPlacement, NSViewLayerContentsRedrawPolicy,
 };
+use objc2_core_graphics::{CGColorSpace, kCGColorSpaceSRGB};
 use objc2_foundation::{
     NSArray, NSAttributedString, NSAttributedStringKey, NSNotFound, NSPoint, NSRange,
     NSRangePointer, NSRect, NSString, NSUInteger,
@@ -34,7 +35,9 @@ define_class!(
             let layer = CAMetalLayer::new();
             layer.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
             layer.setPresentsWithTransaction(true);
-            layer.setColorspace(srgb().as_deref());
+            // SAFETY: kCGColorSpaceSRGB is a valid color space name.
+            let srgb = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }));
+            layer.setColorspace(srgb.as_deref());
             Retained::into_super(layer)
         }
 
@@ -245,13 +248,6 @@ fn text_of(string: &AnyObject) -> String {
     } else {
         String::new()
     }
-}
-
-fn srgb() -> Option<objc2_core_foundation::CFRetained<objc2_core_graphics::CGColorSpace>> {
-    // SAFETY: kCGColorSpaceSRGB is a valid color space name.
-    objc2_core_graphics::CGColorSpace::with_name(Some(unsafe {
-        objc2_core_graphics::kCGColorSpaceSRGB
-    }))
 }
 
 #[cfg(test)]
