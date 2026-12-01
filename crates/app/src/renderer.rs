@@ -153,7 +153,8 @@ impl Renderer {
         true
     }
 
-    /// Builds a frame from the flushed `ui` and shows it with `preedit` on top.
+    /// Builds a frame from the flushed `ui` and shows it with `preedit` on top. If the grid fills
+    /// the atlas, the grid is built again on a cleared one before the preedit (spec.md 「atlas」).
     pub fn draw(&mut self, ui: &Ui, preedit: Option<&Preedit>) {
         let background = ui.default_colors().1;
         if background != self.background || self.last.is_none() {
@@ -170,7 +171,7 @@ impl Renderer {
             instances = frame::build(ui, &metrics, &mut self.atlas);
         }
         self.frame = Some((instances, Anchor::of(ui)));
-        self.show(preedit);
+        self.show(preedit, Some(ui));
     }
 
     /// The cursor's cell in the last frame, where the preedit starts.
@@ -178,17 +179,41 @@ impl Renderer {
         self.frame.as_ref().map(|(_, anchor)| anchor.cursor)
     }
 
-    /// Shows the last frame again with `preedit` on top. A preedit change comes this way, so it
-    /// never rebuilds the frame from a Ui in the middle of a batch (R2.2).
-    pub fn show(&mut self, preedit: Option<&Preedit>) {
+    /// Shows the last frame again with `preedit` on top. If the preedit fills the atlas, the frame
+    /// is built from `ui` on a new atlas, which takes over only if it holds every glyph. The
+    /// caller passes None for a Ui that may be in the middle of a batch (R2.2). Otherwise the
+    /// preedit goes without the glyphs that found no room, and the grid keeps its own (spec.md
+    /// 「atlas」).
+    pub fn show(&mut self, preedit: Option<&Preedit>, ui: Option<&Ui>) {
         let Some(&(_, anchor)) = self.frame.as_ref() else {
             return;
         };
         let metrics = self.atlas.metrics;
+        let was_full = self.atlas.full();
         let overlay = preedit.map_or_else(Vec::new, |preedit| {
             preedit::overlay(preedit, &anchor, &metrics, &mut self.atlas)
         });
-        self.present(&overlay);
+        if !was_full
+            && self.atlas.full()
+            && let (Some(ui), Some(preedit)) = (ui, preedit)
+            && let Some(atlas) = self.atlas_for(ui, preedit)
+        {
+            // The new atlas holds every glyph, so draw finds them all and shows the frame.
+            self.atlas = atlas;
+            self.draw(ui, Some(preedit));
+        } else {
+            self.present(&overlay);
+        }
+    }
+
+    /// A new atlas that holds every glyph of the frame built from `ui` with `preedit` on top, or
+    /// None if the frame fills it too. The last frame's atlas stays as it is.
+    fn atlas_for(&self, ui: &Ui, preedit: &Preedit) -> Option<Atlas> {
+        let mut atlas = Atlas::new(&self.gpu.device, self.atlas.font(), self.atlas.scale());
+        let metrics = atlas.metrics;
+        frame::build(ui, &metrics, &mut atlas);
+        preedit::overlay(preedit, &Anchor::of(ui), &metrics, &mut atlas);
+        (!atlas.full()).then_some(atlas)
     }
 
     fn present(&mut self, overlay: &[Instance]) {
@@ -284,5 +309,129 @@ impl Renderer {
         if let Some(commands) = &self.last {
             commands.waitUntilCompleted();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use neovim_gui_core::rpc::{Message, Value};
+
+    use super::*;
+    use crate::frame::{Glyphs, Kind};
+
+    /// A flushed grid 100 columns wide and 3 rows high, with `texts` one per cell from the top
+    /// left, and the cursor there.
+    fn ui(texts: &[String]) -> Ui {
+        let int = |n: usize| Value::Int(n as i64);
+        let event = |name: &str, args: Vec<Value>| {
+            Value::Array(vec![Value::Str(name.to_owned()), Value::Array(args)])
+        };
+        let mut params = vec![event("grid_resize", vec![int(1), int(100), int(3)])];
+        for (row, texts) in texts.chunks(100).enumerate() {
+            let cells = texts
+                .iter()
+                .map(|text| Value::Array(vec![Value::Str(text.clone())]))
+                .collect();
+            params.push(event(
+                "grid_line",
+                vec![int(1), int(row), int(0), Value::Array(cells)],
+            ));
+        }
+        params.push(event("grid_cursor_goto", vec![int(1), int(0), int(0)]));
+        params.push(event("flush", vec![]));
+        let mut ui = Ui::new();
+        ui.handle(&Message::Notification {
+            method: "redraw".to_owned(),
+            params,
+        });
+        ui
+    }
+
+    /// The glyphs that the last frame built from a flush draws.
+    fn grid_glyphs(renderer: &Renderer) -> usize {
+        let (instances, _) = renderer.frame.as_ref().expect("a frame was drawn");
+        instances.iter().filter(|i| i.kind != Kind::Solid).count()
+    }
+
+    #[test]
+    fn a_preedit_that_fills_the_atlas_costs_the_grid_none_of_its_glyphs() {
+        // At 100 points and scale 2, these glyphs fill the atlas. Drawn from the shortest up, the
+        // grid fills it up to the glyph the preedit shows, and redrawn in code point order, the
+        // grid keeps them all. A cleared atlas holds fewer of them in that order, where tall and
+        // short glyphs share shelves. The layer has no size, so nothing reaches the screen.
+        let font = Font::load("Menlo:h100", 0);
+        let device = MTLCreateSystemDefaultDevice().expect("the Mac has a Metal device");
+        let mut texts: Vec<String> = ('!'..='~')
+            .chain('\u{A1}'..='\u{17F}')
+            .map(String::from)
+            .collect();
+        texts.sort_by_key(|text| font.rasterize(text, false, false, 2.0).map(|b| b.height));
+        let mut atlas = Atlas::new(&device, &font, 2.0);
+        let fit = texts
+            .iter()
+            .position(|text| {
+                atlas.glyph(text, false, false);
+                atlas.full()
+            })
+            .expect("the glyphs fill the atlas");
+        let shortest_first = ui(&texts[..fit]);
+        let mut grid = texts[..fit].to_vec();
+        grid.sort();
+        let ui = ui(&grid);
+        let mut cleared = Atlas::new(&device, &font, 2.0);
+        let metrics = cleared.metrics;
+        frame::build(&ui, &metrics, &mut cleared);
+        assert!(
+            cleared.full(),
+            "a cleared atlas holds fewer of the grid's glyphs"
+        );
+
+        let preedit = Preedit {
+            text: texts[fit].clone(),
+            cursor_utf16: 0,
+        };
+        // A new preedit shows over the last frame, and a flush draws the grid with it.
+        for flush in [false, true] {
+            let mut renderer = Renderer::new(Gpu::new(), CAMetalLayer::new(), &font, 2.0);
+            renderer.draw(&shortest_first, None);
+            renderer.draw(&ui, None);
+            assert!(!renderer.atlas.full());
+            let drawn = grid_glyphs(&renderer);
+            if flush {
+                renderer.draw(&ui, Some(&preedit));
+            } else {
+                renderer.show(Some(&preedit), Some(&ui));
+            }
+            assert_eq!(
+                grid_glyphs(&renderer),
+                drawn,
+                "the preedit costs the grid none of its glyphs, flush {flush}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_preedit_that_fills_the_atlas_is_drawn_whole() {
+        // At 200 points and scale 1, the atlas holds 123 kanji, so the fourth of these preedits of
+        // 40 new kanji fills it. The layer has no size, so nothing reaches the screen.
+        let font = Font::load("Menlo:h200", 0);
+        let mut renderer = Renderer::new(Gpu::new(), CAMetalLayer::new(), &font, 1.0);
+        let ui = ui(&[]);
+        renderer.draw(&ui, None);
+        let kanji: Vec<String> = ('\u{4E00}'..).take(240).map(String::from).collect();
+        for text in kanji.chunks(40) {
+            let preedit = Preedit {
+                text: text.concat(),
+                cursor_utf16: 0,
+            };
+            renderer.show(Some(&preedit), Some(&ui));
+        }
+        assert!(!renderer.atlas.full());
+        let last = &kanji[200..];
+        assert!(
+            last.iter()
+                .all(|k| renderer.atlas.glyph(k, false, false).is_some()),
+            "the last preedit's kanji are all in the atlas"
+        );
     }
 }

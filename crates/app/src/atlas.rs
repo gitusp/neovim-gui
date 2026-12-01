@@ -84,6 +84,10 @@ impl Atlas {
         &self.texture
     }
 
+    pub fn font(&self) -> &Font {
+        &self.font
+    }
+
     pub fn scale(&self) -> f64 {
         self.scale
     }
