@@ -4,8 +4,8 @@ use neovim_gui_core::ui::{Ui, flushes};
 
 use crate::nvim::Nvim;
 
-/// How many times `follow_window` sends the window's size again until the size changes or the GUI
-/// sends keys (spec.md R6.5, D30).
+/// How many times `follow_window` sends the window's size again until the size changes, the GUI
+/// sends keys or the window gains focus (spec.md R6.5, D30).
 const RESENDS: u8 = 2;
 
 pub struct Session {
@@ -67,6 +67,16 @@ impl Session {
         self.nvim.send(&Request::Input(keys));
     }
 
+    /// Sends `SetFocus` when the window becomes key or stops being key (R6.2). Gaining focus gives
+    /// `follow_window` its `RESENDS` again, so a file that nvim reads again on focus gets the
+    /// window's size sent again however often the person comes back (R6.5, D30).
+    pub fn set_focus(&mut self, gained: bool) {
+        if gained {
+            self.resends = RESENDS;
+        }
+        self.nvim.send(&Request::SetFocus(gained));
+    }
+
     fn send_window(&mut self) {
         let (cols, rows) = self.window;
         self.resize = Some(self.nvim.send(&Request::TryResize { cols, rows }));
@@ -75,7 +85,8 @@ impl Session {
     /// Runs at every flush, drawn or not (spec.md R6.5). nvim reports a `TryResize` size it will
     /// not take before its response (D15), so the flushes after the response see no change and
     /// send nothing. When a setting changes the size back after each response, this sends no
-    /// more after `RESENDS` until the window's size changes or the GUI sends keys (D30).
+    /// more after `RESENDS` until the window's size changes, the GUI sends keys or the window gains
+    /// focus (D30).
     fn follow_window(&mut self) {
         let size = self.ui.size();
         if self.resize.is_none()
@@ -391,6 +402,38 @@ mod tests {
             assert!(
                 !h.session.drawable(),
                 "follow_window sends 40x8 again after the keys"
+            );
+            h.flush_until("the window's size again", |ui| ui.size() == (40, 8));
+        }
+    }
+
+    /// R6.5: after the count runs out at one window size, each time the window gains focus gets
+    /// the window's size sent again. nvim may read a file again on focus gain, and the file's
+    /// modeline may change the size (issue #47).
+    #[test]
+    fn sends_the_window_size_again_after_each_focus_gain() {
+        let mut h = Harness::start((40, 8));
+        h.next_flush("the first flush", Instant::now() + WAIT);
+
+        for _ in 0..2 {
+            h.send(Request::Command("set columns=30".to_owned()));
+            h.flush_until("set columns=30", |ui| ui.size() == (30, 8));
+            assert!(!h.session.drawable(), "follow_window sends 40x8 again");
+            h.flush_until("the window's size again", |ui| ui.size() == (40, 8));
+        }
+        h.send(Request::Command("set columns=30".to_owned()));
+        h.settle_at("a third 30x8 that the GUI leaves", (30, 8));
+
+        // Each round uses one resend, so a count that only the first focus gain started again
+        // would run out in the third round.
+        for round in 1..=3 {
+            h.session.set_focus(false);
+            h.session.set_focus(true);
+            h.send(Request::Command("set columns=20".to_owned()));
+            h.flush_until("set columns=20 after focus", |ui| ui.size() == (20, 8));
+            assert!(
+                !h.session.drawable(),
+                "follow_window sends 40x8 again after focus {round}"
             );
             h.flush_until("the window's size again", |ui| ui.size() == (40, 8));
         }

@@ -315,13 +315,13 @@ define_class!(
         // SAFETY: the signature matches windowDidBecomeKey:.
         #[unsafe(method(windowDidBecomeKey:))]
         fn window_did_become_key(&self, _notification: &NSNotification) {
-            with_app(|app| app.session.nvim.send(&Request::SetFocus(true)));
+            with_app(|app| app.session.set_focus(true));
         }
 
         // SAFETY: the signature matches windowDidResignKey:.
         #[unsafe(method(windowDidResignKey:))]
         fn window_did_resign_key(&self, _notification: &NSNotification) {
-            with_app(|app| app.session.nvim.send(&Request::SetFocus(false)));
+            with_app(|app| app.session.set_focus(false));
         }
     }
 );
