@@ -117,6 +117,39 @@ insert で `<C-o>` を押すと、nvim の `ModeChanged` は `i:niI` と `niI:i`
 
 以前は、cmdline 全体を IME に通し、macism の autocmd で ascii に戻す案だった。その案では、`:` を押してから macism が切り替えを終えるまでの 20 ms 以上の間に打った文字が、かなの変換に入るおそれがあった。今の案は入力ソースを切り替えないので、この遅れがない。
 
+### cmdline を出てから mode_change が届くまで
+
+cmdline のモードで IME を通すのは、種類が `/`、`?`、`@` のときだけにする。空文字列を含むほかの種類は、すべて生のキーで送る。
+
+以前のルート表は、cmdline のモードで種類が空文字列なら IME を通していた。nvim は、コマンドを実行する前に `CmdlineLeave` を起こす。フックはそこで種類を空文字列にして知らせる。`mode_change normal` は、nvim が次に `flush` するまで届かない。その間、GUI が知っているモードは cmdline のままで、種類は空文字列である。そのため、`:` のコマンドを実行している間に打ったキーが IME に渡った。かなモードの macSKK では、先に打った `j` が preedit になり、後から届く `mode_change` がそれを破棄する。この順で `crates/core` の `Input` を動かして確かめた。フックの通知が届く前は、種類が `:` なので経路は生だった。経路を IME に変えていたのは、フックの通知である。
+
+2026-12-01 に、種類が空になってから `mode_change normal` が届くまでの時間を測った。マシンは同じ Apple M2 Pro で、macOS 27.0.1、nvim 0.12.6 である。計測には、`tools/golden/golden.py` の `Nvim` を使う一時的なスクリプトを書いた。スクリプトはコミットしていない。
+
+- nvim は `--embed --clean -n -i NONE` で起動し、80x24 で attach して、`crates/core/src/cmdtype_hook.lua` を入れた。
+- nvim を 10 回起動した。各起動で、次の表の 2 つのコマンドを `nvim_input` で 1 回ずつ打った。コマンドの文字を送り、nvim が 0.3 秒何も書かなくなってから `<CR>` を送った。
+- `:w` は、1 行のファイルを開き、その行を書き換えてから打った。ファイルの中身が変わったことを、毎回確かめた。
+- 時間は、種類が空の通知を読み終えてから、`mode_change normal` を含む redraw の通知を読み終えるまでである。
+- load average は 2.7 から 3.2 だった。
+
+| コマンド | 中央値 | 範囲 |
+|---|---|---|
+| `:lua vim.uv.sleep(1500)` | 1502.36 ms | 1501.80–1503.28 ms |
+| `:w` | 0.49 ms | 0.18–1.52 ms |
+
+- 20 回のすべてで、種類が空の通知が先に届いた。`mode_change normal` は、別の読み取りで後から届いた。
+- 種類が空の通知は、`<CR>` を書いてから 0.12 から 0.56 ms で届いた。
+- `:lua vim.uv.sleep(1500)` の時間は、コマンドが動いている 1500 ms とほぼ同じである。`mode_change normal` は、コマンドが終わった後に届いた。
+- [D6](#d6-モードの遅れを待ち合わせで隠さない) の約 2 ms の遅れと違い、この時間はコマンドが長く動くほど長くなる。
+
+[philosophy.md](philosophy.md#gui-を作る理由は-1-つ) は、IME を通すのを insert、検索や `input()` の cmdline、terminal の間だけと決めている。種類が空文字列の cmdline は、そのどれでもない。
+
+この規則で、正しくなくなる場面が 2 つある。
+
+- フックが入る前に入った cmdline は、検索でも生のキーで送る。以前は IME を通していた。
+- insert から `<C-o>:` や `<C-r>=` で入った cmdline を出ると、`mode_change insert` が届くまでのキーは生で届く。以前は IME を通していた。
+
+cmdline に入る前のモードの経路を `Input` が覚えれば、2 つ目の場面も正しくなる。その状態は足さない。経路を間違えたキーは、ascii の文字として nvim に届く。preedit になって破棄されることはない。
+
 ## D8 見た目は init.lua の guifont と linespace で決める
 
 `guifont` と `linespace` は、変わると `option_set` で GUI に届く。nvim のドキュメントは、`guifont` の `hN` を高さ、`wN` を幅と定めている。

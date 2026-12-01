@@ -191,8 +191,8 @@ enum CursorShape {
 | モード名 | cmdline の種類 | 修飾キーが Shift と Ctrl だけ | Option か Cmd を含む |
 |---|---|---|---|
 | `insert`, `showmatch` | 問わない | IME | 生 |
-| `cmdline_normal`, `cmdline_insert`, `cmdline_replace` | `:`, `=`, `>`, `-` | 生 | 生 |
-| `cmdline_normal`, `cmdline_insert`, `cmdline_replace` | 上記以外。空文字列も含む | IME | 生 |
+| `cmdline_normal`, `cmdline_insert`, `cmdline_replace` | `/`, `?`, `@` | IME | 生 |
+| `cmdline_normal`, `cmdline_insert`, `cmdline_replace` | 上記以外。空文字列も含む | 生 | 生 |
 | `terminal` | 問わない | IME | 生 |
 | 上記以外 | 問わない | 生 | 生 |
 
@@ -200,6 +200,7 @@ enum CursorShape {
 - insert で `<C-o>` を押すと、モードは `normal` になり、1 つのコマンドの後で `insert` に戻る。その間のキーは生で送る。IME の状態は変わらない。
 - `:` のコマンドラインは生のキーで打つので、IME がかなモードのままでも `:w` が打てる。`/`、`?`、`input()` は IME を通すので、日本語を入力できる。
 - `confirm qa` の問い合わせも生のキーで受けるので、IME がかなモードのままでも `y`、`n`、`c` で答えられる。
+- cmdline を出てから `mode_change` が届くまでの間は、モード名が cmdline のままで、種類が空文字列になる。その間のキーは生で送るので、`:` のコマンドを実行している間に打ったキーは IME に渡らない ([D7](decisions.md#cmdline-を出てから-mode_change-が届くまで))。
 - 表で IME になるキーでも、preedit がないときの `<Esc>` (keyCode 0x35) は生で送る。修飾キーは問わない。macSKK が `insertText` で確定する ESC は、ビューに届かないからである ([D22](decisions.md#d22-preedit-のない-esc-は-ime-に通さない))。preedit があるときの `<Esc>` は IME に通し、未確定の文字列の扱いを IME に任せる。
 
 ### cmdline の種類
@@ -228,7 +229,8 @@ vim.api.nvim_create_autocmd("CmdlineLeave", {
 
 - 通知は、同じ操作の `mode_change` より前に届く。`:`、`/`、`?`、`<C-o>:`、`input()` で確認した。
 - `<C-r>=` のように cmdline の中で別の cmdline に入ると、通知は内側の種類を送り、出ると外側の種類に戻す。
-- フックが入る前に cmdline に入った場合、種類は空文字列なので、IME を通す。
+- nvim は、コマンドを実行する前に `CmdlineLeave` を起こす。フックはそこで種類を空文字列にして知らせる。`mode_change` は、nvim が次に `flush` するまで届かない。その間、モード名は cmdline のままで、種類は空文字列である ([D7](decisions.md#cmdline-を出てから-mode_change-が届くまで))。
+- フックが入る前に cmdline に入った場合も、種類は空文字列である。どちらの場合も、生のキーで送る。
 
 | 種類 | 意味 | 経路 |
 |---|---|---|
@@ -238,6 +240,7 @@ vim.api.nvim_create_autocmd("CmdlineLeave", {
 | `/`, `?` | 検索 | IME |
 | `@` | `input()` | IME |
 | `-` | `:insert` と `:append`。`confirm qa` などの `:confirm` と `confirm()` の問い合わせ | 生 |
+| 空文字列 | cmdline を出てから `mode_change` が届くまでの間。フックが入る前の cmdline | 生 |
 
 - nvim 0.12.6 では、`confirm qa` の問い合わせも種類が `-` になる。AppKit テストと、redraw のゴールデンの `confirm` シナリオで確かめる。
 - `confirm()` の問い合わせも、種類が `-` になる。nvim 0.12.6 で 1 回確かめた。
