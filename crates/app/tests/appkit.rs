@@ -91,8 +91,7 @@ fn main() {
             process::exit(1);
         }
     });
-    let args = ["--instance", ""].iter().chain(NVIM_ARGS);
-    neovim_gui::run_inactive(args.map(OsString::from));
+    neovim_gui::run_inactive(NVIM_ARGS.iter().map(OsString::from));
     eprintln!("appkit: the run loop stopped");
     process::exit(1);
 }

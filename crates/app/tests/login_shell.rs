@@ -68,7 +68,7 @@ fn run_gui(name: &str, zprofile: &str, nvim_args: &[&str]) -> (Option<ExitStatus
         .env("SHELL", "/bin/zsh")
         .env("HOME", &dir)
         .env("ZDOTDIR", &dir)
-        .args(["--instance", "", "--clean", "-n", "-i", "NONE"])
+        .args(["--clean", "-n", "-i", "NONE"])
         .args(nvim_args)
         .stderr(File::create(&stderr).unwrap())
         .spawn()

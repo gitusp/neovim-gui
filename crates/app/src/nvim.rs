@@ -319,8 +319,7 @@ fn script(command: &str, args: &[OsString]) -> OsString {
     script
 }
 
-/// A POSIX shell and fish both pass the command `arg`'s bytes unchanged, UTF-8 or not (R1.3). No
-/// `'` or `\` stays inside the single quotes, because fish reads `\'` and `\\` there as escapes
+/// No `'` or `\` stays inside the single quotes, because fish reads `\'` and `\\` there as escapes
 /// (D37).
 fn quote(arg: &OsStr) -> OsString {
     let mut quoted = vec![b'\''];

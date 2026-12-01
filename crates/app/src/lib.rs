@@ -425,21 +425,23 @@ fn grid_inside(content: (f64, f64), cell: (f64, f64)) -> (u16, u16) {
     grid_size((content.0 - 2.0 * PADDING, content.1 - 2.0 * PADDING), cell)
 }
 
-/// Splits off `--instance NAME` and keeps every other argument, in order, for nvim (R1.3).
-fn parse_args(mut args: impl Iterator<Item = OsString>) -> Result<(String, Vec<OsString>), String> {
+/// R1.3, D38.
+fn parse_instance(mut args: impl Iterator<Item = OsString>) -> Result<String, String> {
     let mut instance = "main".to_owned();
-    let mut nvim_args = Vec::new();
     while let Some(arg) = args.next() {
-        if arg == "--instance" {
-            let name = args.next().ok_or("--instance needs a name")?;
-            instance = name
-                .into_string()
-                .map_err(|_| "--instance needs a UTF-8 name")?;
-        } else {
-            nvim_args.push(arg);
+        if arg != "--instance" {
+            return Err(format!(
+                "neovim-gui takes no arguments but --instance NAME, so it does not pass {} to \
+                 nvim. Open files from nvim.",
+                arg.to_string_lossy()
+            ));
         }
+        let name = args.next().ok_or("--instance needs a name")?;
+        instance = name
+            .into_string()
+            .map_err(|_| "--instance needs a UTF-8 name")?;
     }
-    Ok((instance, nvim_args))
+    Ok(instance)
 }
 
 /// Tells the person why the GUI cannot run nvim, then ends with 1 (spec.md 「起動できないとき」).
@@ -463,24 +465,23 @@ fn fail(message: &str, activate: bool) -> ! {
 /// Runs the GUI with the arguments that follow the program name. Returns only if NSApplication
 /// stops its run loop, since the GUI ends by terminating the process when nvim exits (R1.4).
 pub fn run(args: impl Iterator<Item = OsString>) {
-    start(args, true);
+    let instance = parse_instance(args).unwrap_or_else(|err| fail(&err, true));
+    start(&instance, &[], true);
 }
 
-/// Runs the GUI as `run` does, but as an app that macOS never activates. The active app takes the
-/// keys that the person at the keyboard types, so the AppKit test runs the GUI this way (D17).
-/// Skipping `activate` is not enough: macOS also activated a GUI started from the terminal in
-/// front when it showed its first window.
-pub fn run_inactive(args: impl Iterator<Item = OsString>) {
-    start(args, false);
+/// Runs the GUI as `run` does, but as an app that macOS never activates (D17), with no saved frame,
+/// and with `nvim_args` for nvim. Skipping `activate` is not enough: macOS also activated a GUI
+/// started from the terminal in front when it showed its first window.
+pub fn run_inactive(nvim_args: impl Iterator<Item = OsString>) {
+    start("", &nvim_args.collect::<Vec<_>>(), false);
 }
 
-fn start(args: impl Iterator<Item = OsString>, activate: bool) {
-    let (instance, nvim_args) = parse_args(args).unwrap_or_else(|err| fail(&err, activate));
+fn start(instance: &str, nvim_args: &[OsString], activate: bool) {
     // A working directory that no longer exists counts as / (spec.md 「起動の順序」 step 1).
     let from = env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
     // R1.2: nvim starts first, and the window is built while it boots.
     let inbox = Arc::new(Inbox::default());
-    let nvim = nvim::spawn(&nvim_args, &from, move |output| forward(&inbox, output))
+    let nvim = nvim::spawn(nvim_args, &from, move |output| forward(&inbox, output))
         .unwrap_or_else(|err| fail(&format!("cannot start nvim: {err}"), activate));
     // R7.1: the Metal objects are made off the main thread, which AppKit keeps busy until run.
     let (gpu_sender, gpu) = mpsc::sync_channel(1);
@@ -496,7 +497,7 @@ fn start(args: impl Iterator<Item = OsString>, activate: bool) {
     });
 
     let font = Font::load(STARTUP_GUIFONT, 0);
-    let (window, view) = create_window(mtm, &instance, font.cell);
+    let (window, view) = create_window(mtm, instance, font.cell);
     APP.set(Some(App {
         session: Session::start(nvim, fit_grid(&view, font.cell)),
         font,
@@ -527,8 +528,8 @@ mod tests {
         OsString::from_vec(bytes.to_vec())
     }
 
-    fn parse(args: &[&[u8]]) -> Result<(String, Vec<OsString>), String> {
-        parse_args(args.iter().map(|arg| os(arg)))
+    fn parse(args: &[&[u8]]) -> Result<String, String> {
+        parse_instance(args.iter().map(|arg| os(arg)))
     }
 
     #[test]
@@ -541,16 +542,13 @@ mod tests {
     }
 
     #[test]
-    fn instance_is_the_only_argument_kept_from_nvim() {
-        let nvim = |args: &[&[u8]]| args.iter().map(|arg| os(arg)).collect::<Vec<_>>();
-        assert_eq!(
-            parse(&[b"a.txt"]),
-            Ok(("main".to_owned(), nvim(&[b"a.txt"])))
-        );
-        assert_eq!(
-            parse(&[b"-c", b"set ts=4", b"--instance", b"notes", b"\xff.txt"]),
-            Ok(("notes".to_owned(), nvim(&[b"-c", b"set ts=4", b"\xff.txt"])))
-        );
+    fn instance_is_the_only_argument_that_the_gui_takes() {
+        assert_eq!(parse(&[]), Ok("main".to_owned()));
+        assert_eq!(parse(&[b"--instance", b"notes"]), Ok("notes".to_owned()));
+        assert_eq!(parse(&[b"--instance", b""]), Ok(String::new()));
+        assert!(parse(&[b"a.txt"]).is_err());
+        assert!(parse(&[b"\xff.txt"]).is_err());
+        assert!(parse(&[b"--instance", b"notes", b"-c", b"set ts=4"]).is_err());
         assert!(parse(&[b"--instance"]).is_err());
         assert!(parse(&[b"--instance", b"\xff"]).is_err());
     }

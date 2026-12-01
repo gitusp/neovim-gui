@@ -14,7 +14,7 @@
 |---|---|---|
 | R1.1 | GUI は起動直後に、login shell 経由で `nvim --embed` を起動する。Dock から起動しても、shell で設定した `PATH` が nvim に渡る。 | M |
 | R1.2 | GUI は nvim の起動を先に始め、window と GPU の準備をその間に行う。 | P |
-| R1.3 | GUI は、自分の起動引数のうち GUI 用でないものを、そのまま nvim に渡す。 | M |
+| R1.3 | GUI は、`--instance` とその名前のほかに起動引数を受け付けない。GUI の起動引数は nvim に渡さない。 | M |
 | R1.4 | nvim が終了したら、GUI も終了する。 | M |
 | R1.5 | GUI は bundle ID を持つ `.app` として起動する。macSKK はアプリ別の設定を bundle ID で見分ける。 | M |
 | R1.6 | GUI は起動時に、アプリの既定値として `ApplePressAndHoldEnabled = NO` を登録する。 | M |
