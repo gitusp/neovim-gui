@@ -689,9 +689,7 @@ impl EffectSpec {
                 discard_marked_text: Some(true),
                 ..
             } => Effect::DiscardMarkedText,
-            _ => panic!(
-                "preedit needs cursor, and the other effects must be true"
-            ),
+            _ => panic!("preedit needs cursor, and the other effects must be true"),
         }
     }
 }
