@@ -38,23 +38,25 @@ def main() -> int:
     result = subprocess.run(build, cwd=ROOT, stdout=subprocess.PIPE, text=True)
     if result.returncode != 0:
         return 1
-    [executable] = [
+    # cargo builds one executable for each entry of build.target.
+    executables = [
         Path(m["executable"])
         for m in map(json.loads, result.stdout.splitlines())
         if m["reason"] == "compiler-artifact" and m["target"]["kind"] == ["bin"]
     ]
-    app = executable.parent / "neovim-gui.app"
-    # Start from an empty bundle, so no file from an older build stays in it.
-    shutil.rmtree(app, ignore_errors=True)
-    macos = app / "Contents" / "MacOS"
-    macos.mkdir(parents=True)
-    shutil.copy2(executable, macos / "neovim-gui")
-    resources = app / "Contents" / "Resources"
-    resources.mkdir()
-    shutil.copy2(ICON, resources / "AppIcon.icns")
-    with open(app / "Contents" / "Info.plist", "wb") as f:
-        plistlib.dump(INFO, f)
-    print(app)
+    for executable in executables:
+        app = executable.parent / "neovim-gui.app"
+        # Start from an empty bundle, so no file from an older build stays in it.
+        shutil.rmtree(app, ignore_errors=True)
+        macos = app / "Contents" / "MacOS"
+        macos.mkdir(parents=True)
+        shutil.copy2(executable, macos / "neovim-gui")
+        resources = app / "Contents" / "Resources"
+        resources.mkdir()
+        shutil.copy2(ICON, resources / "AppIcon.icns")
+        with open(app / "Contents" / "Info.plist", "wb") as f:
+            plistlib.dump(INFO, f)
+        print(app)
     return 0
 
 
