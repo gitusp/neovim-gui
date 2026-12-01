@@ -16,6 +16,9 @@ pub struct Session {
     /// The msgid of the last `UiAttach` or `TryResize` until its response arrives (spec.md
     /// 「描く flush」).
     resize: Option<u32>,
+    /// The size in the last `UiAttach` or `TryResize`, which the window and the font give.
+    window: (u16, u16),
+    flushed_size: Option<(u16, u16)>,
     /// Whether the last redraw notification ended with flush, so `ui` holds no half batch.
     at_flush: bool,
 }
@@ -33,12 +36,26 @@ impl Session {
             input: Input::new(),
             api_info,
             resize,
+            window: (cols, rows),
+            flushed_size: None,
             at_flush: false,
         }
     }
 
     pub fn resize(&mut self, (cols, rows): (u16, u16)) {
+        self.window = (cols, rows);
         self.resize = Some(self.nvim.send(&Request::TryResize { cols, rows }));
+    }
+
+    /// Runs at every flush, drawn or not (spec.md R6.5). nvim reports a `TryResize` size it will
+    /// not take before its response (D15), so the flushes after the response see no change and
+    /// send nothing.
+    fn follow_window(&mut self) {
+        let size = self.ui.size();
+        if self.resize.is_none() && Some(size) != self.flushed_size && size != self.window {
+            self.resize(self.window);
+        }
+        self.flushed_size = Some(size);
     }
 
     /// True until nvim answers the last `UiAttach` or `TryResize`.
@@ -94,6 +111,10 @@ impl Session {
                 // spec.md 「スレッド」 step 4.
                 effects.extend(self.input.set_mode(self.ui.mode()));
                 effects.extend(self.input.set_cmdtype(self.ui.cmdtype()));
+                // spec.md 「スレッド」 step 5.
+                if flushed {
+                    self.follow_window();
+                }
             }
         }
     }
@@ -172,6 +193,27 @@ mod tests {
             while !done(self.next_flush(what, deadline)) {}
         }
 
+        /// Reads nvim's output without handling it until the response to the last size request
+        /// and a flush after it have arrived, the way main takes every byte that came while it
+        /// was busy (spec.md 「スレッド」).
+        fn push_through_response(&mut self, what: &str) {
+            let id = self.session.resize.expect("a size request waits for its response");
+            let deadline = Instant::now() + WAIT;
+            let mut decoder = Decoder::new();
+            let (mut answered, mut flushed) = (false, false);
+            while !flushed {
+                let Output::Bytes(bytes) = self.recv(what, deadline) else {
+                    panic!("nvim exited while waiting for {what}");
+                };
+                decoder.push(&bytes);
+                self.session.push(&bytes);
+                for msg in decoder.by_ref() {
+                    answered |= matches!(msg, Message::Response { id: got, .. } if got == id);
+                    flushed |= answered && flushes(&msg);
+                }
+            }
+        }
+
         fn recv(&self, what: &str, deadline: Instant) -> Output {
             let left = deadline.saturating_duration_since(Instant::now());
             self.output
@@ -211,13 +253,17 @@ mod tests {
         assert_eq!(h.j(), KeyDown::AskIme);
         h.send(Request::Input("<Esc>".to_owned()));
 
-        // D15: nvim clamps 1x1 to 12x3, and a flush after its answer shows that size.
+        h.send(Request::Input(":set columns=30<CR>".to_owned()));
+        h.flush_until("set columns=30", |ui| ui.size() == (30, 8));
+        assert!(h.session.resizing(), "follow_window sends 40x8 again");
+        h.flush_until("the window's size again", |ui| ui.size() == (40, 8));
+
+        // D15: nvim clamps 1x1 to 12x3 in a flush before its response, and flushes again after
+        // it. Main may take all of them at once, and none of the flushes sends 1x1 again.
         h.session.resize((1, 1));
-        assert!(h.session.resizing());
-        let deadline = Instant::now() + WAIT;
-        while h.session.resizing() {
-            h.next_flush("a flush after the TryResize response", deadline);
-        }
+        h.push_through_response("12x3 and a flush after the TryResize response");
+        assert!(h.session.until_last_flush(&mut Vec::new()));
+        assert!(!h.session.resizing(), "follow_window sends nothing after nvim clamps 1x1");
         assert!(h.session.at_flush());
         assert_eq!(h.session.ui.size(), (12, 3));
 

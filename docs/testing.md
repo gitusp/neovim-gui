@@ -307,8 +307,9 @@ cargo test -p neovim-gui
 	3. `hello<Esc>` を送ると、行 0 が `hello` で始まり、モードが `normal` になる。`Input` は `j` を生で送る。
 	4. `:` を送ると、`Ui::cmdtype` が `:` になる。フックが正しいチャンネル番号で入ったことが、これで分かる。`Input` は `j` を生で送る。
 	5. `<Esc>/` を送ると、`Ui::cmdtype` が `/` になり、`Input` は `j` を IME に通す。その後に `<Esc>` を送る。
-	6. `TryResize` で 1x1 を送ると、返事の後に `flush` が届き、その `flush` で大きさが 12x3 になる ([D15](decisions.md#d15-nvim-が決めた大きさでも描く))。
-	7. `qa!` を送ると、reader が `Output::Exited` を届ける。その後には何も届かない。
+	6. `:set columns=30` を送ると、大きさが 30x8 になる。その `flush` で `Session::follow_window` が 40x8 の `TryResize` を送り、大きさは 40x8 に戻る (R6.5)。
+	7. `TryResize` で 1x1 を送る。nvim は、12x3 にした `flush`、返事、もう 1 つの `flush` を送る ([D15](decisions.md#d15-nvim-が決めた大きさでも描く))。テストは、これらが届くまで扱わずに待ち、まとめて `Session` に渡す。main も、描いている間に届いたバイト列をまとめて受け取る。大きさは 12x3 になり、`Session::follow_window` はどの `flush` でも何も送らない。
+	8. `qa!` を送ると、reader が `Output::Exited` を届ける。その後には何も届かない。
 - preedit がないので、どの手順でも `Input` は効果を返さない。
 - `nvim::spawn` に GUI の作業ディレクトリとして `/` を渡すと、nvim の `getcwd()` は `HOME` になる。`crates/app/src` を渡すと、`getcwd()` はそのディレクトリになる。
 - `call rpcnotify(0, 'bye') | qa!` を送ると、`bye` の通知が `Output::Exited` より先に届く。nvim が終わる前に書いたバイト列は、終了の知らせより先に main に届く。
