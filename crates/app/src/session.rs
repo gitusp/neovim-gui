@@ -183,6 +183,8 @@ mod tests {
             }
         }
 
+        /// Sends `request` around `Session`, so even an Input sent this way leaves the count of
+        /// R6.5 as it is. `Session::send_keys` sends keys the way the GUI does.
         fn send(&mut self, request: Request) {
             self.session.nvim.send(&request);
         }
@@ -317,37 +319,68 @@ mod tests {
         );
     }
 
-    /// R6.5: the GUI sends the window's size again at most twice until the window's size changes.
+    /// R6.5: from one Input or window size to the next, the GUI sends the window's size again at
+    /// most twice.
     #[test]
     fn sends_the_window_size_again_at_most_twice_per_window_size() {
         let mut h = Harness::start((40, 8));
         h.next_flush("the first flush", Instant::now() + WAIT);
 
-        // D30: the autocmd sets columns back to 200 after each size that the GUI sends again.
+        // D30: the autocmd sets columns back to 200 after each size that the GUI sends again. The
+        // person types the command that starts it.
         h.send(Request::Command(
             "au VimResized * lua vim.schedule(function() \
              if vim.o.columns < 200 then vim.o.columns = 200 end end)"
                 .to_owned(),
         ));
-        h.send(Request::Input(":set columns=300<CR>".to_owned()));
+        h.session.send_keys(":set columns=300<CR>".to_owned());
         h.settle_at("200x8 after the GUI sends 40x8 twice", (200, 8));
 
+        // nvim_command is not Input. It changes the size the way a timer in nvim does.
         h.send(Request::Command("au! VimResized".to_owned()));
-        h.send(Request::Input(":set columns=30<CR>".to_owned()));
+        h.send(Request::Command("set columns=30".to_owned()));
         h.settle_at("30x8 that the GUI does not send 40x8 against", (30, 8));
 
         // A new window's size starts the count again.
         h.session.fit((50, 8));
         h.flush_until("the new window's 50x8", |ui| ui.size() == (50, 8));
         for _ in 0..2 {
-            h.send(Request::Input(":set columns=30<CR>".to_owned()));
+            h.send(Request::Command("set columns=30".to_owned()));
             h.flush_until("set columns=30 in the new window", |ui| {
                 ui.size() == (30, 8)
             });
             assert!(!h.session.drawable(), "follow_window sends 50x8 again");
             h.flush_until("the new window's size again", |ui| ui.size() == (50, 8));
         }
-        h.send(Request::Input(":set columns=30<CR>".to_owned()));
+        h.send(Request::Command("set columns=30".to_owned()));
         h.settle_at("a third 30x8 that the GUI leaves", (30, 8));
+    }
+
+    /// R6.5: after the count runs out at one window size, each command that the person types gets
+    /// the window's size sent again.
+    #[test]
+    #[ignore = "fails until send_keys starts the count again"]
+    fn sends_the_window_size_again_after_each_typed_command() {
+        let mut h = Harness::start((40, 8));
+        h.next_flush("the first flush", Instant::now() + WAIT);
+
+        for _ in 0..2 {
+            h.send(Request::Command("set columns=30".to_owned()));
+            h.flush_until("set columns=30", |ui| ui.size() == (30, 8));
+            assert!(!h.session.drawable(), "follow_window sends 40x8 again");
+            h.flush_until("the window's size again", |ui| ui.size() == (40, 8));
+        }
+        h.send(Request::Command("set columns=30".to_owned()));
+        h.settle_at("a third 30x8 that the GUI leaves", (30, 8));
+
+        for _ in 0..3 {
+            h.session.send_keys(":set columns=20<CR>".to_owned());
+            h.flush_until("a typed set columns=20", |ui| ui.size() == (20, 8));
+            assert!(
+                !h.session.drawable(),
+                "follow_window sends 40x8 again after the keys"
+            );
+            h.flush_until("the window's size again", |ui| ui.size() == (40, 8));
+        }
     }
 }
