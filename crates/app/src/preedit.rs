@@ -6,7 +6,6 @@ use unicode_width::UnicodeWidthChar;
 
 use crate::frame::{Cell, Glyphs, Instance, Metrics, cursor_rect, text};
 
-/// The preedit draws its text with neither bold nor italic.
 const REGULAR: (bool, bool) = (false, false);
 
 /// The marked text that the input method has not committed yet.
@@ -321,7 +320,6 @@ mod tests {
             draw("▐", 0, &at),
             [
                 (Kind::Solid, [0.0, 0.0, 10.0, 20.0], rgba(BG)),
-                // ▐ is [4, 0, 8, 8].
                 (Kind::Solid, [5.0, 0.0, 5.0, 20.0], rgba(FG)),
                 (Kind::Solid, [0.0, 17.0, 10.0, 1.0], rgba(FG)),
                 (Kind::Solid, [0.0, 0.0, 10.0, 20.0], rgba(FG)),

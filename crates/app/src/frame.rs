@@ -220,10 +220,9 @@ fn wide(ui: &Ui, (row, col): (u16, u16)) -> bool {
     col + 1 < ui.size().0 && ui.cell(row, col + 1).is_empty()
 }
 
-/// One cell's text in `color` over `span`, the rect of the one or two cells it takes. The grid,
-/// the preedit, and the Block cursor over either draw text here, so they follow one rule. A space
-/// draws nothing (spec.md 「描画」). A block element draws as rects that fill `span` (spec.md
-/// 「ブロック要素」). Neither reaches the atlas.
+/// One cell's text in `color` over `span`, the rect of the one or two cells it takes. A space
+/// draws nothing (spec.md 「描画」), and a block element draws as rects that fill `span` (spec.md
+/// 「ブロック要素」).
 pub fn text(
     metrics: &Metrics,
     glyphs: &mut impl Glyphs,
@@ -238,7 +237,6 @@ pub fn text(
     }
     if let Some((rects, quarters)) = block_element(text) {
         let [x, y, width, height] = span;
-        // Rects that share an edge compute it the same way, so they meet with no gap.
         let edge = |start: f32, length: f32, n: u8| start + (length * f32::from(n) / 8.0).round();
         let opacity = f32::from(quarters) / 4.0;
         for &[left, top, right, bottom] in rects {
@@ -826,7 +824,6 @@ mod tests {
 
     #[test]
     fn a_block_element_fills_eighths_of_its_cell_in_the_foreground() {
-        // 13 and 33 are odd, so the edges at 4 eighths round 6.5 and 16.5 up.
         let metrics = Metrics {
             cell: (13.0, 33.0),
             ..METRICS
@@ -845,12 +842,9 @@ mod tests {
         assert_eq!(
             kinds_rects_colors(&build(&ui, &metrics, &mut glyphs())),
             [
-                // ▙ is [0, 0, 4, 8] and [4, 4, 8, 8]. Bold and italic change neither.
                 (Kind::Solid, [0.0, 0.0, 7.0, 33.0], red),
                 (Kind::Solid, [7.0, 17.0, 6.0, 16.0], red),
-                // ▕ is [7, 0, 8, 8], and 13 × 7 / 8 = 11.375 rounds to 11.
                 (Kind::Solid, [24.0, 0.0, 2.0, 33.0], red),
-                // ▌ is [0, 0, 4, 8] of both cells of a wide character.
                 (Kind::Solid, [26.0, 0.0, 13.0, 33.0], red),
             ]
         );
@@ -858,7 +852,6 @@ mod tests {
 
     #[test]
     fn block_elements_in_neighboring_cells_meet_with_no_gap_or_overlap() {
-        // Columns are 8 and 7 pixels wide, and rows 17 and 16 pixels high.
         let metrics = Metrics {
             cell: (7.5, 16.5),
             ..METRICS
@@ -881,10 +874,8 @@ mod tests {
         assert_eq!(
             rects,
             [
-                // ▐ ends where ▌ starts, on the column edge at 8.
                 [4.0, 0.0, 4.0, 17.0],
                 [8.0, 0.0, 4.0, 17.0],
-                // ▄ ends where ▀ starts, on the row edge at 17.
                 [15.0, 9.0, 8.0, 8.0],
                 [15.0, 17.0, 8.0, 8.0],
             ]
@@ -899,7 +890,6 @@ mod tests {
             vec![(1, white)],
             vec![cell("░", 1), cell("▒", 1), cell("▓", 1)],
         );
-        // The colors are premultiplied, as the shader's blend expects.
         assert_eq!(
             kinds_rects_colors(&build(&ui, &METRICS, &mut glyphs())),
             [
@@ -919,7 +909,6 @@ mod tests {
             cursor_of(&mut ui),
             [
                 (Kind::Solid, [10.0, 0.0, 10.0, 20.0], rgba(0xff0000)),
-                // ▞ is [4, 0, 8, 4] and [0, 4, 4, 8].
                 (Kind::Solid, [15.0, 0.0, 5.0, 10.0], rgba(0x202020)),
                 (Kind::Solid, [10.0, 10.0, 5.0, 10.0], rgba(0x202020)),
             ]
