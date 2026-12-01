@@ -49,7 +49,6 @@ struct App {
     window: Retained<NSWindow>,
     view: Retained<GridView>,
     drawing: Drawing,
-    shown: bool,
     /// The input method's marked text, drawn over the last frame (R4.3).
     preedit: Option<Preedit>,
     /// Set when nvim's process ends. From then on the GUI may quit (R1.4).
@@ -102,12 +101,11 @@ impl App {
         if self.window.title().to_string() != title {
             self.window.setTitle(&NSString::from_str(title));
         }
-        let frame = self.session.drawable();
-        if frame {
-            self.draw();
+        if !self.session.drawable() {
+            return false;
         }
-        let first = frame && !self.shown;
-        self.shown |= frame;
+        let first = matches!(self.drawing, Drawing::Starting(_));
+        self.draw();
         first
     }
 
@@ -529,7 +527,6 @@ fn start(args: impl Iterator<Item = OsString>, activate: bool) {
         window: window.clone(),
         view,
         drawing: Drawing::Starting(gpu),
-        shown: false,
         preedit: None,
         nvim_exited: false,
         activate,
