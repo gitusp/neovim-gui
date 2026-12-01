@@ -3,8 +3,9 @@
 
     python3 tools/check_links.py
 
-A relative link must name a file that exists. Its #anchor must match a heading of that file,
-turned into an id the way GitHub does it. Links with a scheme, such as https:, are not checked.
+A relative link must name a file that exists. A link that starts with / names a path from the
+repository root, as on GitHub. Its #anchor must match a heading of that file, turned into an id
+the way GitHub does it. Links with a scheme, such as https:, are not checked.
 Prints every broken link and exits 1 if there is one. Standard library only.
 """
 
@@ -68,7 +69,8 @@ def main():
                 checked += 1
                 where = f"{path.relative_to(ROOT)}:{number}"
                 file_part, _, anchor = target.partition("#")
-                dest = (path.parent / file_part).resolve() if file_part else path
+                base = ROOT if file_part.startswith("/") else path.parent
+                dest = (base / file_part.lstrip("/")).resolve() if file_part else path
                 if not dest.exists():
                     broken.append(f"{where}: {target}: no file {dest.relative_to(ROOT)}")
                     continue
