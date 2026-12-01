@@ -185,17 +185,21 @@ impl Glyphs for Atlas {
 impl Shelf {
     fn place(&mut self, width: usize, height: usize) -> Option<(usize, usize)> {
         let (width, height) = (width + GAP, height + GAP);
-        if self.x + width > SIZE {
-            self.y += self.height;
-            self.x = 0;
-            self.height = 0;
+        let mut shelf = *self;
+        if shelf.x + width > SIZE {
+            shelf = Shelf {
+                x: 0,
+                y: shelf.y + shelf.height,
+                height: 0,
+            };
         }
-        if width > SIZE || self.y + height > SIZE {
+        if width > SIZE || shelf.y + height > SIZE {
             return None;
         }
-        let at = (self.x, self.y);
-        self.x += width;
-        self.height = self.height.max(height);
+        let at = (shelf.x, shelf.y);
+        shelf.x += width;
+        shelf.height = shelf.height.max(height);
+        *self = shelf;
         Some(at)
     }
 }
@@ -300,6 +304,16 @@ mod tests {
             None,
             "no shelf fits below a full-height one"
         );
+    }
+
+    #[test]
+    fn an_image_that_finds_no_room_leaves_the_shelf_as_it_was() {
+        let mut shelf = Shelf::default();
+        assert_eq!(shelf.place(600, 100), Some((0, 0)));
+        assert_eq!(shelf.place(SIZE, 1), None, "wider than the atlas");
+        assert_eq!(shelf.place(1000, 1900), Some((601, 0)));
+        assert_eq!(shelf.place(1000, 1900), None, "no room below");
+        assert_eq!(shelf.place(400, 1900), Some((1602, 0)));
     }
 
     #[test]
