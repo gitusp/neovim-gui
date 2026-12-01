@@ -54,9 +54,6 @@ class Ext:
         self.code = code
         self.data = data
 
-    def __eq__(self, other):
-        return isinstance(other, Ext) and (self.code, self.data) == (other.code, other.data)
-
     def __repr__(self):
         return f"Ext({self.code}, {self.data!r})"
 
@@ -231,7 +228,7 @@ class Nvim:
         self.stderr = open(home / "stderr", "w+b")
         argv = [NVIM, *NVIM_ARGS, *(["--headless"] if headless else []), *args]
         self.proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                     stderr=self.stderr, cwd="/", env=env)
+                                     stderr=self.stderr, cwd="/", env=env, bufsize=0)
         self.fd = self.proc.stdout.fileno()
         self.data = bytearray()
         self.sent = bytearray()
@@ -267,7 +264,6 @@ class Nvim:
         data = pack(msg)
         try:
             self.proc.stdin.write(data)
-            self.proc.stdin.flush()
         except BrokenPipeError:
             raise Fail(f"nvim exited: {self._stderr()}")
         self.sent += data
@@ -303,19 +299,20 @@ class Nvim:
             self.msgs.append((obj, self.parsed, end))
             self.parsed = end
 
-    def _response(self, msgid, first):
-        for i in range(first, len(self.msgs)):
-            obj = self.msgs[i][0]
-            if obj[0] == 1 and obj[1] == msgid:
-                return i
-        return None
+    def wait_for(self, found, first, what, timeout=TIMEOUT):
+        """Index into msgs of the first message at or after first that found accepts, waiting up to timeout."""
+        deadline = time.monotonic() + timeout
+        while True:
+            for index in range(first, len(self.msgs)):
+                if found(self.msgs[index][0]):
+                    return index
+            first = len(self.msgs)
+            if not self._read(deadline - time.monotonic()) and time.monotonic() >= deadline:
+                raise Fail(f"no {what} within {timeout}s")
 
     def wait_response(self, msgid, first):
         """Index into msgs of the response to msgid, waiting up to TIMEOUT."""
-        deadline = time.monotonic() + TIMEOUT
-        while (index := self._response(msgid, first)) is None:
-            if not self._read(deadline - time.monotonic()) and time.monotonic() >= deadline:
-                raise Fail(f"no response to request {msgid} within {TIMEOUT}s")
+        index = self.wait_for(lambda m: m[0] == 1 and m[1] == msgid, first, f"response to request {msgid}")
         _, _, error, _ = self.msgs[index][0]
         if error is not None:
             raise Fail(f"nvim returned an error: {error}")
@@ -333,15 +330,6 @@ class Nvim:
             if now >= deadline:
                 raise Fail(f"nvim did not go quiet within {TIMEOUT}s")
             self._read(min(quiet_at, deadline) - now if now < quiet_at else 0.05)
-
-    def wait_notification(self, method, first):
-        deadline = time.monotonic() + TIMEOUT
-        while True:
-            for obj, _, _ in self.msgs[first:]:
-                if obj[0] == 2 and obj[1] == method:
-                    return obj[2]
-            if not self._read(deadline - time.monotonic()) and time.monotonic() >= deadline:
-                raise Fail(f"no {method} notification within {TIMEOUT}s")
 
     def call(self, method, *params, trailing=False):
         """Request with nothing else in flight. Any other message in between is an error, and so is
@@ -386,7 +374,6 @@ class Replay:
         self.cmdtype = ""
         self.options = {}
         self.title = ""
-        self.busy = False
 
     def feed(self, data):
         for msg in unpack_all(data):
@@ -447,17 +434,11 @@ class Replay:
         self.mode_idx = mode_idx
 
     def on_option_set(self, name, value):
-        if name in ("guifont", "linespace", "ambiwidth", "emoji"):
+        if name in ("guifont", "linespace"):
             self.options[name] = value
 
     def on_set_title(self, title):
         self.title = title
-
-    def on_busy_start(self):
-        self.busy = True
-
-    def on_busy_stop(self):
-        self.busy = False
 
     def cursor_shape(self):
         """The probe form: "block", "horizontal N", or "vertical N"."""
@@ -474,7 +455,7 @@ class Replay:
 
     def attr(self, row, col, name):
         rgb = self.hl.get(self.cells[row][col][1], {})
-        if name in ("foreground", "background", "special"):
+        if name in COLOR_FIELDS:
             return rgb.get(name)
         return bool(rgb.get(name, False))
 
@@ -541,11 +522,12 @@ def step_request(step):
 def startup(nv, cols, rows):
     """Step 0: the requests the GUI sends at startup (spec.md, 起動の順序).
 
-    Each request waits for nvim to go quiet, so the startup redraws and the
-    answers always arrive in the same order.
+    nvim_ui_attach and the hook wait for nvim to go quiet, so the startup
+    redraws and the answers always arrive in the same order. The other two
+    wait for the answer only. Until the attach nvim writes nothing else.
     """
     first = len(nv.msgs)
-    nv.wait_quiet(nv.request("nvim_set_client_info", "neovim-gui", {}, "msgpack-rpc", {}, {}), first)
+    nv.wait_response(nv.request("nvim_set_client_info", "neovim-gui", {}, "msgpack-rpc", {}, {}), first)
     nv.wait_quiet(nv.request("nvim_ui_attach", cols, rows, {"ext_linegrid": True, "rgb": True}), first)
     index = nv.wait_response(nv.request("nvim_get_api_info"), first)
     channel = nv.msgs[index][0][3][0]
@@ -588,29 +570,28 @@ def record_scenario(name):
     with Nvim(sc.get("args", [])) as nv:
         start, first = 0, 0
         for index, (method, params) in enumerate(steps):
-            where = f"{name} step {index:02}"
-            sent_start = len(nv.sent)
-            if method == "startup":
-                startup(nv, *params)
-            else:
-                nv.wait_quiet(nv.request(method, *params), first)
-            data = bytes(nv.data[start:])
-            sent = bytes(nv.sent[sent_start:])
-            answer = len(nv.msgs)
             try:
+                sent_start = len(nv.sent)
+                if method == "startup":
+                    startup(nv, *params)
+                else:
+                    nv.wait_quiet(nv.request(method, *params), first)
+                data = bytes(nv.data[start:])
+                sent = bytes(nv.sent[sent_start:])
+                answer = len(nv.msgs)
                 oracle = nv.call("nvim_exec_lua", ORACLE, [], trailing=True)
+                # In a :confirm query nvim draws the cmdline again after it answers any request. What
+                # nvim writes after the answer starts the next step, whichever read it arrives in.
+                start, first = nv.msgs[answer][2], answer + 1
+                replay.feed(data)
+                errors = compare(replay, oracle)
+                for i, probe in enumerate(probes):
+                    if probe["step"] == index:
+                        errors += [f"probe {i}: {e}" for e in check_probe(probe, replay)]
+                if errors:
+                    raise Fail("replay disagrees with nvim:\n  " + "\n  ".join(errors))
             except Fail as e:
-                raise Fail(f"{where}: {e}")
-            # In a :confirm query nvim draws the cmdline again after it answers any request. What
-            # nvim writes after the answer starts the next step, whichever read it arrives in.
-            start, first = nv.msgs[answer][2], answer + 1
-            replay.feed(data)
-            errors = compare(replay, oracle)
-            for i, probe in enumerate(probes):
-                if probe["step"] == index:
-                    errors += [f"probe {i}: {e}" for e in check_probe(probe, replay)]
-            if errors:
-                raise Fail(f"{where}: replay disagrees with nvim:\n  " + "\n  ".join(errors))
+                raise Fail(f"step {index:02}: {e}")
             cursor = replay.cursor if replay.mode.startswith("cmdline_") else (oracle["row"], oracle["col"])
             files[f"{index:02}.msgpack"] = data
             files[f"{index:02}.sent.msgpack"] = sent
@@ -671,7 +652,10 @@ end)
 
 
 def check_key(nv, key):
-    got, rest = nv.call("nvim_exec_lua", KEY_ORACLE, [key])
+    try:
+        got, rest = nv.call("nvim_exec_lua", KEY_ORACLE, [key])
+    except Fail as e:
+        return f"{key!r}: {e}"
     if got is None:
         return f"{key!r}: nvim_input produced no key"
     if got != key or rest:
@@ -686,7 +670,11 @@ def check_text(expect, original):
         first = len(nv.msgs)
         for keys in ("i", expect, "<F35>"):
             nv.request("nvim_input", keys)
-        line = nv.wait_notification("golden_text", first)[0]
+        try:
+            index = nv.wait_for(lambda m: m[0] == 2 and m[1] == "golden_text", first, "golden_text notification")
+        except Fail as e:
+            return f"{expect!r}: {e}"
+        line = nv.msgs[index][0][2][0]
     if line != original:
         return f"{expect!r}: insert mode gives {line!r}, want {original!r}"
     return None

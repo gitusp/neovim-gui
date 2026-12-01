@@ -22,7 +22,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent / "golden"))
 import golden  # noqa: E402
 
-golden.NVIM_ARGS = ["--embed", "--clean", "-n", "-i", "NONE"]
+golden.NVIM_ARGS = ["--embed", *golden.CLEAN]
 ATTACH = ("nvim_ui_attach", 80, 24, {"ext_linegrid": True, "rgb": True})
 MAX_LOAD = 3.0
 
@@ -41,16 +41,8 @@ def summary(name, values, unit):
 
 def wait_for(nv, found, timeout):
     """Reads until found(message) is true for a new message. Returns (message, perf_counter at arrival)."""
-    first = len(nv.msgs)
-    deadline = time.perf_counter() + timeout
-    while True:
-        for obj, _, _ in nv.msgs[first:]:
-            if found(obj):
-                return obj, time.perf_counter()
-        first = len(nv.msgs)
-        if time.perf_counter() >= deadline:
-            raise golden.Fail(f"nothing matched within {timeout}s")
-        nv._read(deadline - time.perf_counter())
+    index = nv.wait_for(found, len(nv.msgs), "matching message", timeout)
+    return nv.msgs[index][0], time.perf_counter()
 
 
 def wait_quiet(nv, seconds):

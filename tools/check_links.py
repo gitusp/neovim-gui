@@ -73,7 +73,7 @@ def main():
                 base = ROOT if file_part.startswith("/") else path.parent
                 dest = (base / file_part.lstrip("/")).resolve() if file_part else path
                 if not dest.exists():
-                    broken.append(f"{where}: {target}: no file {dest.relative_to(ROOT)}")
+                    broken.append(f"{where}: {target}: no such file")
                     continue
                 if anchor:
                     if dest not in cache:
