@@ -54,9 +54,6 @@ class Ext:
         self.code = code
         self.data = data
 
-    def __eq__(self, other):
-        return isinstance(other, Ext) and (self.code, self.data) == (other.code, other.data)
-
     def __repr__(self):
         return f"Ext({self.code}, {self.data!r})"
 
@@ -377,7 +374,6 @@ class Replay:
         self.cmdtype = ""
         self.options = {}
         self.title = ""
-        self.busy = False
 
     def feed(self, data):
         for msg in unpack_all(data):
@@ -438,17 +434,11 @@ class Replay:
         self.mode_idx = mode_idx
 
     def on_option_set(self, name, value):
-        if name in ("guifont", "linespace", "ambiwidth", "emoji"):
+        if name in ("guifont", "linespace"):
             self.options[name] = value
 
     def on_set_title(self, title):
         self.title = title
-
-    def on_busy_start(self):
-        self.busy = True
-
-    def on_busy_stop(self):
-        self.busy = False
 
     def cursor_shape(self):
         """The probe form: "block", "horizontal N", or "vertical N"."""
@@ -465,7 +455,7 @@ class Replay:
 
     def attr(self, row, col, name):
         rgb = self.hl.get(self.cells[row][col][1], {})
-        if name in ("foreground", "background", "special"):
+        if name in COLOR_FIELDS:
             return rgb.get(name)
         return bool(rgb.get(name, False))
 
