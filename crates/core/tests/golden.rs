@@ -640,6 +640,7 @@ struct EffectSpec {
     preedit: Option<String>,
     cursor: Option<usize>,
     clear_preedit: Option<bool>,
+    clear_preedit_at_flush: Option<bool>,
     discard_marked_text: Option<bool>,
 }
 
@@ -650,6 +651,7 @@ impl EffectSpec {
             self.send_text.is_some(),
             self.preedit.is_some(),
             self.clear_preedit.is_some(),
+            self.clear_preedit_at_flush.is_some(),
             self.discard_marked_text.is_some(),
         ];
         assert_eq!(
@@ -677,11 +679,15 @@ impl EffectSpec {
                 ..
             } => Effect::ClearPreedit,
             EffectSpec {
+                clear_preedit_at_flush: Some(true),
+                ..
+            } => Effect::ClearPreeditAtFlush,
+            EffectSpec {
                 discard_marked_text: Some(true),
                 ..
             } => Effect::DiscardMarkedText,
             _ => panic!(
-                "preedit needs cursor, and clear_preedit and discard_marked_text must be true"
+                "preedit needs cursor, and the other effects must be true"
             ),
         }
     }

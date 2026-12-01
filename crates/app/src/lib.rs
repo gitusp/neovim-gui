@@ -220,6 +220,8 @@ fn run_effects(effects: Vec<Effect>) {
                 with_app(|app| app.set_preedit(Some(Preedit { text, cursor_utf16 })));
             }
             Effect::ClearPreedit => with_app(|app| app.set_preedit(None)),
+            // The frame at nvim's next flush drops it from the screen (spec.md 「preedit」).
+            Effect::ClearPreeditAtFlush => with_app(|app| app.preedit = None),
             Effect::DiscardMarkedText => {
                 let view = with_app(|app| app.view.clone());
                 if let Some(context) = view.inputContext() {

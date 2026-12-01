@@ -11,6 +11,7 @@ pub enum Effect {
     Send(String),
     Preedit { text: String, cursor_utf16: usize },
     ClearPreedit,
+    ClearPreeditAtFlush,
     DiscardMarkedText,
 }
 
@@ -104,10 +105,15 @@ impl Input {
 
     pub fn insert_text(&mut self, s: &str) -> Vec<Effect> {
         self.disposition = Disposition::Acted;
-        let mut effects = self.clear_preedit();
-        if !s.is_empty() {
-            effects.push(Effect::Send(keys::escape_text(s)));
+        if s.is_empty() {
+            return self.clear_preedit();
         }
+        // s reaches the grid at nvim's next flush, so the preedit stays on screen until then (D24).
+        let mut effects = Vec::new();
+        if std::mem::take(&mut self.preedit) {
+            effects.push(Effect::ClearPreeditAtFlush);
+        }
+        effects.push(Effect::Send(keys::escape_text(s)));
         effects
     }
 

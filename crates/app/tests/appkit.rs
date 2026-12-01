@@ -185,7 +185,28 @@ fn checks() {
         "firstRectForCharacterRange gives the cell at row 2, column 0: {rect:?} in {window:?}"
     );
     println!("ok: firstRectForCharacterRange gives the preedit's first cell on screen");
-    insert_text("漢字");
+    // While this block holds the main thread, nvim's flush cannot draw 漢字, so the image shows
+    // the window right after the commit. か covers columns 1 and 2 of row 2. Column 0 holds
+    // nvim's cursor, and column 10 shows the row's background (R4.9).
+    let cell = (rect.size.width, rect.size.height);
+    let changed = main_thread(|mtm| {
+        let window = grid_window(mtm);
+        insert_text_on(mtm, "漢字");
+        thread::sleep(Duration::from_millis(200));
+        let image = window_image(window.windowNumber(), window.frame().size.width);
+        let background = image.color((6.0 + 10.5 * cell.0, below_top + cell.1 / 2.0));
+        let px = |points: f64| (points * image.scale) as usize;
+        let xs = px(6.0 + cell.0) + 1..px(6.0 + 3.0 * cell.0) - 1;
+        let ys = px(below_top) + 1..px(below_top + cell.1) - 1;
+        ys.flat_map(|y| xs.clone().map(move |x| (x, y)))
+            .filter(|&(x, y)| image.pixel(x, y) != background)
+            .count()
+    });
+    assert!(
+        changed > 0,
+        "right after insertText, before nvim's flush, the cells of か show only the row's background"
+    );
+    println!("ok: the committed preedit stays on screen until nvim's flush ({changed} pixels)");
     wait(
         "insertText sends the text, and the preedit never reached nvim",
         |ui| row(ui, 2).trim_end() == "漢字",
@@ -319,6 +340,34 @@ fn window_color((x, y): (f64, f64)) -> u32 {
         let window = grid_window(mtm);
         (window.windowNumber(), window.frame().size.width)
     });
+    let image = window_image(number, width);
+    image.color((x, y))
+}
+
+/// What the window server shows in a window, as BGRA rows.
+struct WindowImage {
+    bgra: Vec<u8>,
+    width: usize,
+    /// Pixels per point.
+    scale: f64,
+}
+
+impl WindowImage {
+    /// The sRGB color, as 0xRRGGBB, at `(x, y)` in points from the window's top left.
+    fn color(&self, (x, y): (f64, f64)) -> u32 {
+        self.pixel((x * self.scale) as usize, (y * self.scale) as usize)
+    }
+
+    fn pixel(&self, x: usize, y: usize) -> u32 {
+        let i = (y * self.width + x) * 4;
+        let b = &self.bgra;
+        u32::from_be_bytes([0, b[i + 2], b[i + 1], b[i]])
+    }
+}
+
+/// The window server's image of the window `number`, which is `width` points wide. It runs on
+/// any thread, so a block that holds the main thread can call it.
+fn window_image(number: isize, width: f64) -> WindowImage {
     let null = CGRect::new(
         CGPoint::new(f64::INFINITY, f64::INFINITY),
         CGSize::new(0.0, 0.0),
@@ -353,9 +402,11 @@ fn window_color((x, y): (f64, f64)) -> u32 {
     let bounds = CGRect::new(CGPoint::new(0.0, 0.0), CGSize::new(w as f64, h as f64));
     CGContext::draw_image(Some(&context), bounds, Some(&image));
     drop(context);
-    let scale = w as f64 / width;
-    let i = ((y * scale) as usize * w + (x * scale) as usize) * 4;
-    u32::from_be_bytes([0, bgra[i + 2], bgra[i + 1], bgra[i]])
+    WindowImage {
+        bgra,
+        width: w,
+        scale: w as f64 / width,
+    }
 }
 
 fn row(ui: &Ui, row: u16) -> String {
@@ -529,13 +580,15 @@ fn set_marked_text(text: &str, cursor: usize) {
 }
 
 fn insert_text(text: &str) {
-    main_thread(|mtm| {
-        let string = NSString::from_str(text);
-        // SAFETY: the arguments match insertText:replacementRange:.
-        let () = unsafe {
-            msg_send![&grid_view(mtm), insertText: &*string, replacementRange: NOT_FOUND]
-        };
-    });
+    main_thread(|mtm| insert_text_on(mtm, text));
+}
+
+/// `insert_text`, from a block that already runs on the main thread.
+fn insert_text_on(mtm: MainThreadMarker, text: &str) {
+    let string = NSString::from_str(text);
+    // SAFETY: the arguments match insertText:replacementRange:.
+    let () =
+        unsafe { msg_send![&grid_view(mtm), insertText: &*string, replacementRange: NOT_FOUND] };
 }
 
 fn has_marked_text() -> bool {

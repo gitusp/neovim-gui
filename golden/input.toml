@@ -86,7 +86,7 @@ ime = [{ insert_text = "あ" }]
 expect = [{ send_text = "あ" }]
 
 [[case]]
-name = "k で marked text が出て、a で「か」が確定し、preedit が消える"
+name = "k で marked text が出て、a で「か」が確定し、preedit は次の flush で消える"
 req = ["R3.5", "R3.6"]
 
 [[case.step]]
@@ -103,7 +103,7 @@ expect = [{ preedit = "k", cursor = 1 }]
 key = { keycode = 0x00, chars = "a", chars_ignoring_mods = "a" }
 route = "ime"
 ime = [{ insert_text = "か" }]
-expect = [{ clear_preedit = true }, { send_text = "か" }]
+expect = [{ clear_preedit_at_flush = true }, { send_text = "か" }]
 
 [[case]]
 name = "変換で語全体が選ばれると、preedit のカーソルは語の終わりに来る"
@@ -174,7 +174,7 @@ expect = [{ preedit = "k", cursor = 1 }]
 key = { keycode = 0x00, chars = "a", chars_ignoring_mods = "a" }
 route = "ime"
 ime = [{ insert_text = "か" }]
-expect = [{ clear_preedit = true }, { send_text = "か" }]
+expect = [{ clear_preedit_at_flush = true }, { send_text = "か" }]
 
 [[case.step]]
 key = { keycode = 0x35, chars = "\u001b", chars_ignoring_mods = "\u001b" }
@@ -295,7 +295,7 @@ expect = [{ preedit = "▽", cursor = 1 }, { preedit = "▽あ", cursor = 2 }]
 key = { keycode = 0x26, chars = "\n", chars_ignoring_mods = "j", mods = ["ctrl"] }
 route = "ime"
 ime = [{ insert_text = "あ" }]
-expect = [{ clear_preedit = true }, { send_text = "あ" }]
+expect = [{ clear_preedit_at_flush = true }, { send_text = "あ" }]
 
 [[case]]
 name = "確定の後に doCommandBySelector が呼ばれると、確定した文字列と元のキーの両方が送られる"
@@ -318,7 +318,7 @@ expect = [{ preedit = "▽", cursor = 1 }, { preedit = "▽あ", cursor = 2 }]
 key = { keycode = 0x24, chars = "\r", chars_ignoring_mods = "\r" }
 route = "ime"
 ime = [{ insert_text = "あ" }, { do_command = "insertNewline:" }]
-expect = [{ clear_preedit = true }, { send_text = "あ" }, { send_key = "<CR>" }]
+expect = [{ clear_preedit_at_flush = true }, { send_text = "あ" }, { send_key = "<CR>" }]
 
 [[case]]
 name = "doCommandBySelector の後に insertText が来たら、最後の Acted に従い元のキーは送らない"
@@ -675,7 +675,7 @@ expect = [{ preedit = "k", cursor = 1 }]
 key = { keycode = 0x00, chars = "a", chars_ignoring_mods = "a" }
 route = "ime"
 ime = [{ insert_text = "か" }]
-expect = [{ clear_preedit = true }, { send_text = "か" }]
+expect = [{ clear_preedit_at_flush = true }, { send_text = "か" }]
 
 [[case.step]]
 key = { keycode = 0x24, chars = "\r", chars_ignoring_mods = "\r" }

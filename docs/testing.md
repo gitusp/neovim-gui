@@ -259,7 +259,7 @@ expect = []
 - `/` の cmdline で preedit が残ったまま種類が空になり `normal` に戻ると、marked text を破棄し、preedit を消す。
 - insert で `<C-o>` を押すと、`normal` の間のキーは生で届き、`insert` に戻ると IME を通す。どちらの経路でも、入力ソースを切り替える効果は出ない。
 - かなモードで `a` を押すと、marked text なしで「あ」が確定する。
-- `k` で marked text が出て、`a` で「か」が確定し、preedit が消える。
+- `k` で marked text が出て、`a` で「か」が確定する。preedit は、次の flush のフレームで消える。
 - 変換で語全体が選ばれると、preedit のカーソルは語の終わりに来る。
 - かなモードの `l` と `q`、ascii モードの `C-j` は何も送らない。
 - ▽ の状態で `C-j` を押すと、確定した文字列だけが送られ、改行は送られない。
@@ -341,7 +341,7 @@ cargo test -p neovim-gui --test appkit
 	8. `NSWindowDidResignKeyNotification` を投げると、`FocusLost` の autocmd がタイトルを `lost` にする。`NSWindowDidBecomeKeyNotification` では `FocusGained` が `gained` にする。前面のアプリを切り替える代わりに、AppKit がウィンドウの delegate に送る通知を投げる。
 	9. `ApplePressAndHoldEnabled` が、登録した既定値の中で NO になっている。
 	10. `o` で、insert モードになる。`setMarkedText` に `▽か` を渡すと、`markedRange` が `(0, 2)` になる。`firstRectForCharacterRange` は、行 2、列 0 のセルの矩形をスクリーン座標で返す。
-	11. `insertText` に `漢字` を渡すと、行 2 が `漢字` になり、preedit は消える。preedit の `▽か` は nvim に届かない。
+	11. main スレッドを止めたまま `insertText` に `漢字` を渡し、200 ms 後にウィンドウを撮る。`か` の 2 セルには、preedit が見えたままである (R4.9)。止めている間、GUI は nvim の flush を処理しないので、確定の直後の画面が撮れる。列 0 には nvim のカーソルがあるので、`か` のセルだけを見る。その後、行 2 が `漢字` になり、preedit は消える。preedit の `▽か` は nvim に届かない。
 	12. `setMarkedText` に `▽あ` を渡した後、Cmd+e の `<D-e>` を生で送る。`inoremap <D-e> <Esc>` でモードが `normal` になると、経路が生に変わるので、preedit は消える。行 2 は `漢字` のままで、行 0 は `11` のままである。
 	13. `A` で insert モードに入り、`a` を `sendEvent:` で送り、結果を表示する。前面にないアプリでは、入力ソースが macSKK でも、`a` は macSKK に届かない ([D20](decisions.md#前面にないアプリではキーは-macskk-に届かない))。その後、`insertText` に ESC を渡すと、モードが `normal` に戻る。`insertText` の制御文字を取り除かないこと (R3.5) を確かめる。macSKK も `cancel` に割り当てていない `<Esc>` をこう送るが、実機ではこの ESC はビューに届かない ([D22](decisions.md#d22-preedit-のない-esc-は-ime-に通さない))。
 	14. `NSApp` の `terminate:` で、nvim が `confirm qa` の問い合わせを出し、GUI は終わらない。問い合わせの種類は `-` で生のキーを受けるので、テストは `c` のキーを `sendEvent:` で送って取り消す。
@@ -358,7 +358,7 @@ cargo test -p neovim-gui --test appkit
 | insert で、かなモードの `q` | カタカナモードになり、何も入力されない | R3.4 |
 | insert で、ascii モードの `C-j` | かなモードになり、改行されない | R3.4 |
 | insert で、かなモードの `aiu` | 「あいう」が入力される | R3.5 |
-| insert で、`Kanji` からの変換と確定 | 候補ウィンドウがカーソルの下に出る。変換中のカーソルは語の右隣にある。選んだ漢字が入る | R3.6, R3.9, R4.8 |
+| insert で、`Kanji` からの変換と確定 | 候補ウィンドウがカーソルの下に出る。変換中のカーソルは語の右隣にある。確定の瞬間にも語は消えず、選んだ漢字が入る | R3.6, R3.9, R4.8, R4.9 |
 | ▽ の状態で `C-j` | 確定し、改行されない | R3.1 |
 | ▽ の状態で `<Esc>` | `<Esc>` は macSKK に渡る。今の macSKK の設定は `<Esc>` を `cancel` に割り当てていないので、macSKK は ESC を未確定の文字列に足し、insert のままになる ([D20](decisions.md#d20-inserttext-の制御文字は取り除かない)) | R3.6, R3.14 |
 | かなモードで「あ」を確定した後に `<Esc>`、すぐに `j` | normal に戻り、カーソルが下に動く ([D22](decisions.md#d22-preedit-のない-esc-は-ime-に通さない)) | R3.2, R3.14 |
