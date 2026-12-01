@@ -80,14 +80,6 @@ define_class!(
             }
             ours
         }
-
-        // SAFETY: the signature matches keyUp:.
-        #[unsafe(method(keyUp:))]
-        fn key_up(&self, _event: &NSEvent) {}
-
-        // SAFETY: the signature matches flagsChanged:.
-        #[unsafe(method(flagsChanged:))]
-        fn flags_changed(&self, _event: &NSEvent) {}
     }
 
     // SAFETY: NSObjectProtocol has no safety requirements.
