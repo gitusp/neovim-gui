@@ -92,14 +92,6 @@ impl Atlas {
         self.scale
     }
 
-    /// Starts over with another font or backing scale (R5.3, R5.6).
-    pub fn reset(&mut self, font: &Font, scale: f64) {
-        self.font = font.clone();
-        self.scale = scale;
-        self.metrics = font.metrics(scale);
-        self.clear();
-    }
-
     /// Drops every image. The GPU must be done with the frames that sampled them.
     pub fn clear(&mut self) {
         self.glyphs.clear();
