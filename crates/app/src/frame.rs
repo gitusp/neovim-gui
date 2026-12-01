@@ -383,6 +383,16 @@ mod tests {
     /// Shows the cursor at (row, col) in the mode_info entry `mode_idx`, as nvim's defaults do:
     /// 0 is block, 1 is vertical 25, and 2 is horizontal 20. Entry 3 is a block with attr_id 5.
     fn cursor_at(ui: &mut Ui, (row, col): (i64, i64), mode_idx: i64) {
+        ui.handle(&redraw(vec![
+            ("mode_info_set", vec![vec![Value::Bool(true), modes()]]),
+            ("mode_change", vec![vec![str("any"), int(mode_idx)]]),
+            ("grid_cursor_goto", vec![vec![int(1), int(row), int(col)]]),
+            ("busy_stop", vec![vec![]]),
+            ("flush", vec![vec![]]),
+        ]));
+    }
+
+    fn modes() -> Value {
         let entry = |shape: &str, percentage: i64, attr_id: i64| {
             map(&[
                 ("cursor_shape", str(shape)),
@@ -390,19 +400,12 @@ mod tests {
                 ("attr_id", int(attr_id)),
             ])
         };
-        let modes = Value::Array(vec![
+        Value::Array(vec![
             entry("block", 0, 0),
             entry("vertical", 25, 0),
             entry("horizontal", 20, 0),
             entry("block", 0, 5),
-        ]);
-        ui.handle(&redraw(vec![
-            ("mode_info_set", vec![vec![Value::Bool(true), modes]]),
-            ("mode_change", vec![vec![str("any"), int(mode_idx)]]),
-            ("grid_cursor_goto", vec![vec![int(1), int(row), int(col)]]),
-            ("busy_stop", vec![vec![]]),
-            ("flush", vec![vec![]]),
-        ]));
+        ])
     }
 
     /// What the cursor adds to the frame: the frame minus the same frame under busy_start.
@@ -715,6 +718,30 @@ mod tests {
             cursor_of(&mut ui),
             [(Kind::Solid, [10.0, 0.0, 10.0, 20.0], rgba(0x00ffff))]
         );
+    }
+
+    #[test]
+    fn the_cursor_is_a_block_in_the_cell_colors_when_nvim_leaves_the_style_to_the_gui() {
+        let hls = vec![
+            (1, map(&[("foreground", int(0xff0000))])),
+            (5, map(&[("background", int(0x00ffff))])),
+        ];
+        let mut ui = ui(DEFAULTS, hls, vec![cell("a", 1), cell("b", 1)]);
+        for mode_idx in [1, 3] {
+            cursor_at(&mut ui, (0, 1), mode_idx);
+            ui.handle(&redraw(vec![
+                ("mode_info_set", vec![vec![Value::Bool(false), modes()]]),
+                ("flush", vec![vec![]]),
+            ]));
+            assert_eq!(
+                cursor_of(&mut ui),
+                [
+                    (Kind::Solid, [10.0, 0.0, 10.0, 20.0], rgba(0xff0000)),
+                    (Kind::Mask, [12.0, 3.0, 6.0, 14.0], rgba(0x202020)),
+                ],
+                "mode_idx {mode_idx}"
+            );
+        }
     }
 
     #[test]
