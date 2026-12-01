@@ -1,5 +1,7 @@
 use std::env;
+use std::ffi::{OsStr, OsString};
 use std::io::{self, ErrorKind, Read, Write};
+use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Sender};
@@ -24,7 +26,7 @@ pub struct Nvim {
 /// (R1.8).
 /// A reader thread hands each read of nvim's stdout to `on_output`, then `Output::Exited` at EOF.
 pub fn spawn(
-    args: &[String],
+    args: &[OsString],
     from: &Path,
     mut on_output: impl FnMut(Output) + Send + 'static,
 ) -> io::Result<Nvim> {
@@ -40,14 +42,9 @@ pub fn spawn(
         Some(home) if !home.is_empty() && from == Path::new("/") => PathBuf::from(home),
         _ => from.to_owned(),
     };
-    let script = ["exec nvim --embed".to_owned()]
-        .into_iter()
-        .chain(args.iter().map(|arg| quote(arg)))
-        .collect::<Vec<_>>()
-        .join(" ");
     let mut child = Command::new(shell)
         .arg("-lc")
-        .arg(script)
+        .arg(script("exec nvim --embed", args))
         .current_dir(dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -107,9 +104,27 @@ impl Drop for Nvim {
     }
 }
 
-/// Quotes `arg` for a POSIX shell, so nvim receives it unchanged (R1.3).
-fn quote(arg: &str) -> String {
-    format!("'{}'", arg.replace('\'', r"'\''"))
+/// `command` followed by each of `args` quoted for a POSIX shell, so the command receives each
+/// argument's bytes unchanged, UTF-8 or not (R1.3).
+fn script(command: &str, args: &[OsString]) -> OsString {
+    let mut script = OsString::from(command);
+    for arg in args {
+        script.push(" ");
+        script.push(quote(arg));
+    }
+    script
+}
+
+fn quote(arg: &OsStr) -> OsString {
+    let mut quoted = vec![b'\''];
+    for &byte in arg.as_bytes() {
+        match byte {
+            b'\'' => quoted.extend_from_slice(br"'\''"),
+            _ => quoted.push(byte),
+        }
+    }
+    quoted.push(b'\'');
+    OsString::from_vec(quoted)
 }
 
 #[cfg(test)]
@@ -124,7 +139,7 @@ mod tests {
     /// The directory that nvim reports from `getcwd()` when the GUI starts in `from`.
     fn nvim_dir(from: &Path) -> PathBuf {
         let (tx, output) = mpsc::channel();
-        let args = ["--clean", "-n", "-i", "NONE"].map(String::from);
+        let args = ["--clean", "-n", "-i", "NONE"].map(OsString::from);
         let mut nvim = spawn(&args, from, move |out| {
             let _ = tx.send(out);
         })
@@ -165,17 +180,26 @@ mod tests {
 
     #[test]
     fn quote_survives_the_login_shell() {
-        let args = ["plain", "two words", "it's", "", "$HOME `x` \\ \"q\""];
-        let script = format!(
-            "printf '%s\\n' {}",
-            args.iter()
-                .map(|arg| quote(arg))
-                .collect::<Vec<_>>()
-                .join(" ")
-        );
+        let args = [
+            &b"plain"[..],
+            b"two words",
+            b"it's",
+            b"",
+            b"$HOME `x` \\ \"q\"",
+            b"\xff.txt",
+            b"it'\xfe\x80",
+        ]
+        .map(|arg| OsString::from_vec(arg.to_vec()));
         let shell = env::var_os("SHELL").expect("SHELL is set");
-        let out = Command::new(shell).arg("-lc").arg(script).output().unwrap();
-        let expected: String = args.iter().map(|arg| format!("{arg}\n")).collect();
-        assert_eq!(String::from_utf8(out.stdout).unwrap(), expected);
+        let out = Command::new(shell)
+            .arg("-lc")
+            .arg(script("printf '%s\\n'", &args))
+            .output()
+            .unwrap();
+        let expected: Vec<u8> = args
+            .iter()
+            .flat_map(|arg| [arg.as_bytes(), b"\n"].concat())
+            .collect();
+        assert_eq!(OsStr::from_bytes(&out.stdout), OsStr::from_bytes(&expected));
     }
 }

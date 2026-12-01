@@ -95,6 +95,7 @@ impl Session {
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::OsString;
     use std::path::Path;
     use std::sync::mpsc::{self, Receiver};
     use std::time::{Duration, Instant};
@@ -117,7 +118,7 @@ mod tests {
     impl Harness {
         fn start(size: (u16, u16)) -> Harness {
             let (tx, output) = mpsc::channel();
-            let args = ["--clean", "-n", "-i", "NONE"].map(String::from);
+            let args = ["--clean", "-n", "-i", "NONE"].map(OsString::from);
             let nvim = nvim::spawn(&args, Path::new(env!("CARGO_MANIFEST_DIR")), move |out| {
                 let _ = tx.send(out);
             })

@@ -6,7 +6,7 @@
 //! every wait fails if the app is active. The empty instance name keeps AppKit from saving the
 //! window's frame, so the test leaves nothing in the defaults.
 
-use std::ffi::{c_int, c_void};
+use std::ffi::{OsString, c_int, c_void};
 use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
@@ -91,7 +91,7 @@ fn main() {
         }
     });
     let args = ["--instance", ""].iter().chain(NVIM_ARGS);
-    neovim_gui::run_inactive(args.map(|arg| arg.to_string()));
+    neovim_gui::run_inactive(args.map(OsString::from));
     eprintln!("appkit: the run loop stopped");
     process::exit(1);
 }
