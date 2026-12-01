@@ -361,11 +361,12 @@ cargo test -p neovim-gui --test appkit
 	11. main スレッドを止めたまま `insertText` に `漢字` を渡し、200 ms 後にウィンドウを撮る。`か` の 2 セルには、preedit が見えたままである (R4.9)。止めている間、GUI は nvim の flush を処理しないので、確定の直後の画面が撮れる。列 0 には nvim のカーソルがあるので、`か` のセルだけを見る。その後、行 2 が `漢字` になり、preedit は消える。preedit の `▽か` は nvim に届かない。
 	12. `setMarkedText` に `▽あ` を渡す。ウィンドウでは、行 2 の列 4 から 7 に、行の背景色と違う画素が出る。`▽あ` は列 4 から 6 を使い、preedit のカーソルは列 7 にある。その後、Cmd+e の `<D-e>` を生で送る。`inoremap <D-e> <Esc>` でモードが `normal` になると、経路が生に変わるので、preedit は消える。ウィンドウの列 4 から 7 は、行の背景色だけになる (R3.8)。行 2 は `漢字` のままで、行 0 は `11` のままである。
 	13. `A` で insert モードに入り、`a` を `sendEvent:` で送り、結果を表示する。前面にないアプリでは、入力ソースが macSKK でも、`a` は macSKK に届かない ([D20](decisions.md#前面にないアプリではキーは-macskk-に届かない))。その後、`insertText` に ESC を渡すと、モードが `normal` に戻る。`insertText` の制御文字を取り除かないこと (R3.5) を確かめる。macSKK も `cancel` に割り当てていない `<Esc>` をこう送るが、実機ではこの ESC はビューに届かない ([D22](decisions.md#d22-preedit-のない-esc-は-ime-に通さない))。
-	14. `██` の 2 つの `█` は、どちらも前景色が `#fe0000`、背景色が `#0000fe` で、左だけが dim である。ウィンドウで、右のセルの中央は `#fe0000` になり、左のセルの中央は `#7f007f` になる ([D25](decisions.md#d25-dim-は前景色と背景色を半分ずつ混ぜて描く))。右のセルでは、`█` がセルの中央を覆い、前景色がそのまま見えることを確かめる。右のセルの上端から 1 ポイント下も `#fe0000` になる。`█` はセルを埋める矩形で描くからである ([ブロック要素](spec.md#ブロック要素-r410))。起動時のフォントの Menlo では、`█` の字形はセルの上端に届かないので、字形で描くとこの位置に背景色が見える ([D35](decisions.md#d35-ブロック要素はフォントの字形でなく矩形で描く))。セルの位置は、10 で `firstRectForCharacterRange` が返した矩形の大きさから求める。
-	15. Cmd+j を `performKeyEquivalent:` が受ける。`<D-j>` の対応付けは、`sleep 2` の job を `jobwait()` で 1 ms ずつ待ち、終わったら既定の背景色を `#00fe00` にする。vim-fugitive の `:Git push` も、同じ形で git を待つ。nvim は待つ間に 1 秒あたり約 870 回 `flush` を送る。Cmd+j を送ってから 4 秒以内に、ウィンドウの中央が `#00fe00` になる ([D27](decisions.md#d27-手元の最後の-flush-だけを描く))。テストはウィンドウを撮るたびに main のキューも通るので、画面の遅れと main の遅れの両方が時間に入る。
-	16. Cmd+g を `performKeyEquivalent:` が受ける。`<D-g>` の対応付けは、`columns=300`、`lines=100`、`titlestring=resized` を設定する。modeline の `columns` と `lines` も、同じように nvim の大きさを変える。タイトルが `resized` になり、`Ui::size` は Cmd+g の前の大きさに戻る (R6.5)。
-	17. `NSApp` の `terminate:` で、nvim が `confirm qa` の問い合わせを出し、GUI は終わらない。問い合わせの種類は `-` で生のキーを受けるので、テストは `c` のキーを `sendEvent:` で送って取り消す。
-	18. `:set nomod` で変更をなくした後、`terminate:` で nvim が終わり、GUI が終了コード 0 で終わる。
+	14. `o` で行 3 に insert モードで入り、`insertText` で、右から 5 列目まで空白を入れる。preedit がないので、`firstRectForCharacterRange` はカーソルのセルを返す。さらに空白を 4 つ入れて、カーソルを最後の列に置く。`setMarkedText` に `かな` を渡すと、preedit は 4 列左にずれ、右隣のカーソルが最後の列に来る (R4.3)。ウィンドウでは、右から 5 列目から 2 列目に、行の背景色と違う画素が出る。空白を使うのは、preedit を描く前に、その列が行の背景色だけになるようにするためである。`firstRectForCharacterRange` は、右から 5 列目のセルを返す。その後、Cmd+e の `<D-e>` を生で送り、モードが `normal` に戻る。
+	15. `██` の 2 つの `█` は、どちらも前景色が `#fe0000`、背景色が `#0000fe` で、左だけが dim である。ウィンドウで、右のセルの中央は `#fe0000` になり、左のセルの中央は `#7f007f` になる ([D25](decisions.md#d25-dim-は前景色と背景色を半分ずつ混ぜて描く))。右のセルでは、`█` がセルの中央を覆い、前景色がそのまま見えることを確かめる。右のセルの上端から 1 ポイント下も `#fe0000` になる。`█` はセルを埋める矩形で描くからである ([ブロック要素](spec.md#ブロック要素-r410))。起動時のフォントの Menlo では、`█` の字形はセルの上端に届かないので、字形で描くとこの位置に背景色が見える ([D35](decisions.md#d35-ブロック要素はフォントの字形でなく矩形で描く))。セルの位置は、10 で `firstRectForCharacterRange` が返した矩形の大きさから求める。
+	16. Cmd+j を `performKeyEquivalent:` が受ける。`<D-j>` の対応付けは、`sleep 2` の job を `jobwait()` で 1 ms ずつ待ち、終わったら既定の背景色を `#00fe00` にする。vim-fugitive の `:Git push` も、同じ形で git を待つ。nvim は待つ間に 1 秒あたり約 870 回 `flush` を送る。Cmd+j を送ってから 4 秒以内に、ウィンドウの中央が `#00fe00` になる ([D27](decisions.md#d27-手元の最後の-flush-だけを描く))。テストはウィンドウを撮るたびに main のキューも通るので、画面の遅れと main の遅れの両方が時間に入る。
+	17. Cmd+g を `performKeyEquivalent:` が受ける。`<D-g>` の対応付けは、`columns=300`、`lines=100`、`titlestring=resized` を設定する。modeline の `columns` と `lines` も、同じように nvim の大きさを変える。タイトルが `resized` になり、`Ui::size` は Cmd+g の前の大きさに戻る (R6.5)。
+	18. `NSApp` の `terminate:` で、nvim が `confirm qa` の問い合わせを出し、GUI は終わらない。問い合わせの種類は `-` で生のキーを受けるので、テストは `c` のキーを `sendEvent:` で送って取り消す。
+	19. `:set nomod` で変更をなくした後、`terminate:` で nvim が終わり、GUI が終了コード 0 で終わる。
 - 最後の条件より前に GUI が終わると、`atexit` の処理が終了コードを 1 にする。条件を満たさなかったときも、終了コードは 1 である。
 
 ## 手動で確認すること
@@ -379,6 +380,7 @@ cargo test -p neovim-gui --test appkit
 | insert で、ascii モードの `C-j` | かなモードになり、改行されない | R3.4 |
 | insert で、かなモードの `aiu` | 「あいう」が入力される | R3.5 |
 | insert で、`Kanji` からの変換と確定 | 候補ウィンドウがカーソルの下に出る。変換中のカーソルは語の右隣にある。確定の瞬間にも語は消えず、選んだ漢字が入る | R3.6, R3.9, R4.8, R4.9 |
+| insert で、カーソルを右端の列に置いて `Kanji` から変換 | preedit は左にずれ、右隣のカーソルが最後の列に来る。元のカーソルは見えない。候補ウィンドウは、ずれた preedit の下に出る | R3.9, R4.3, R4.8 |
 | ▽ の状態で `C-j` | 確定し、改行されない | R3.1 |
 | ▽ の状態で `<Esc>` | `<Esc>` は macSKK に渡る。今の macSKK の設定は `<Esc>` を `cancel` に割り当てていないので、macSKK は ESC を未確定の文字列に足し、insert のままになる ([D20](decisions.md#d20-inserttext-の制御文字は取り除かない)) | R3.6, R3.14 |
 | かなモードで「あ」を確定した後に `<Esc>`、すぐに `j` | normal に戻り、カーソルが下に動く ([D22](decisions.md#d22-preedit-のない-esc-は-ime-に通さない)) | R3.2, R3.14 |
