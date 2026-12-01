@@ -37,17 +37,23 @@ func render(_ pixels: Int) -> Data {
     return rep.representation(using: .png, properties: [:])!
 }
 
-let iconset = FileManager.default.temporaryDirectory
-    .appendingPathComponent("neovim-gui-\(ProcessInfo.processInfo.processIdentifier).iconset")
-try FileManager.default.createDirectory(at: iconset, withIntermediateDirectories: true)
-for size in [16, 32, 128, 256, 512] {
-    try render(size).write(to: iconset.appendingPathComponent("icon_\(size)x\(size).png"))
-    try render(size * 2).write(to: iconset.appendingPathComponent("icon_\(size)x\(size)@2x.png"))
+/// Writes AppIcon.icns through a temporary iconset and returns iconutil's exit status.
+/// `exit` skips `defer`, so the iconset is removed in here, before the caller exits.
+func writeIcns() throws -> Int32 {
+    let iconset = FileManager.default.temporaryDirectory
+        .appendingPathComponent("neovim-gui-\(ProcessInfo.processInfo.processIdentifier).iconset")
+    try FileManager.default.createDirectory(at: iconset, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: iconset) }
+    for size in [16, 32, 128, 256, 512] {
+        try render(size).write(to: iconset.appendingPathComponent("icon_\(size)x\(size).png"))
+        try render(size * 2).write(to: iconset.appendingPathComponent("icon_\(size)x\(size)@2x.png"))
+    }
+    let iconutil = Process()
+    iconutil.executableURL = URL(fileURLWithPath: "/usr/bin/iconutil")
+    iconutil.arguments = ["-c", "icns", iconset.path, "-o", icon.appendingPathComponent("AppIcon.icns").path]
+    try iconutil.run()
+    iconutil.waitUntilExit()
+    return iconutil.terminationStatus
 }
-let iconutil = Process()
-iconutil.executableURL = URL(fileURLWithPath: "/usr/bin/iconutil")
-iconutil.arguments = ["-c", "icns", iconset.path, "-o", icon.appendingPathComponent("AppIcon.icns").path]
-try iconutil.run()
-iconutil.waitUntilExit()
-try FileManager.default.removeItem(at: iconset)
-exit(iconutil.terminationStatus)
+
+exit(try writeIcns())
