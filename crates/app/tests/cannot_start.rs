@@ -1,7 +1,7 @@
 //! Runs the GUI with `run_inactive` through a login shell whose .zprofile prints a line and then
-//! leaves nvim out of PATH. The line reaches nvim's stdout, and the GUI still ends with 1 and tells
-//! why (spec.md 「起動できないとき」). `run_inactive` needs the main thread, so the GUI runs in a
-//! child process of this test's own binary.
+//! leaves nvim out of PATH. The GUI still ends with 1 and tells why (spec.md 「起動できないとき」).
+//! `run_inactive` needs the main thread, so the GUI runs in a child process of this test's own
+//! binary.
 
 use std::io::Read;
 use std::process::{self, Command, Stdio};

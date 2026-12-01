@@ -35,13 +35,13 @@ main は `flush` のたびには描かない。nvim は、`jobwait()` で待つ�
 
 `Input` はメッセージの後の `Ui::mode` だけを見るので、1 つの通知に `mode_change` が 2 つ以上あると、途中のモードは `Input` に届かない。golden の記録には、そのような通知はなかった ([D13](decisions.md#d13-flush-は-redraw-の通知の最後に来る))。
 
-GUI は、nvim のプロセスが終わったら終了する (R1.4)。nvim のプロセスとは、GUI が起動した shell のプロセスである。shell は nvim を `exec` するので、同じプロセスが nvim になる。GUI は stdout の終わりを待たない。login shell の設定が起こした背景のジョブは nvim の stdout を受け継ぐので、nvim が終わっても stdout が閉じないことがある ([D28](decisions.md#d28-gui-は-nvim-のプロセスが終わったら終わる))。
+GUI は、nvim のプロセスが終わったら終了する (R1.4)。nvim のプロセスとは、GUI が起動した shell のプロセスである。shell は nvim を `exec` するので、同じプロセスが nvim になる。GUI は stdout の終わりを待たない。login shell の設定が起こした背景のジョブは、nvim の stdout になる pipe を fd 4 として受け継ぐ。そのため、nvim が終わっても stdout が閉じないことがある ([D28](decisions.md#d28-gui-は-nvim-のプロセスが終わったら終わる))。
 
 reader は kqueue で、stdout に読めるバイト列があることと、nvim のプロセスが終わったことを待つ。プロセスが終わったら、reader はその時点で pipe にあるバイト列を読んで main に渡し、それから終了を main に知らせる。stdout の終わりを先に読んだときは、プロセスが終わるのを待ってから知らせる。どちらの場合も、終了の知らせは 1 回だけ届き、その後に届くものはない。終了の知らせは、プロセスの終了状態を持つ。main は終了の知らせを受けたら、GUI を終了する。`GetApiInfo` の返事が届いていれば、GUI の終了コードは、nvim の終了コードに関係なく 0 である。返事が届く前に終わったときは、[起動できないとき](#起動できないとき-r19) の扱いで終わる。
 
 ### 起動の順序 (R1.1, R1.2, R1.8, R1.9, R4.7)
 
-1. `$SHELL -lc 'exec nvim --embed …'` で nvim を起動する。`…` には GUI 用でない起動引数を入れる。各引数は `'` で囲み、引数の中の `'` は `'\''` と書く。引数は UTF-8 でなくてもよい。GUI は引数のバイト列を変えずに渡す。`SHELL` が設定されていないか空なら、GUI は shell を推測せず、[起動できないとき](#起動できないとき-r19) の扱いで終わる。`SHELL` のパスの最後の要素が `csh` か `tcsh` なら、GUI は nvim を起動せず、同じ扱いで終わる。csh と tcsh は `-l` を `-c` と一緒に受け付けず、単一引用符の中の `!` と改行の扱いも POSIX shell と違うからである ([D29](decisions.md#d29-csh-と-tcsh-には対応しない))。nvim と shell の標準エラーは、GUI の標準エラーをそのまま使う。nvim は GUI と同じ作業ディレクトリで起動する。ただし、GUI の作業ディレクトリが `/` なら、nvim は `HOME` のディレクトリで起動する (R1.8)。Dock、Finder、`open` は、アプリを `/` で起動するからである。`HOME` が設定されていないか空なら、`/` のままにする。GUI の作業ディレクトリが消えていて読めないときは、`/` と同じに扱う。
+1. `$SHELL -lc 'exec nvim --embed … <&3 >&4 3<&- 4>&-'` で nvim を起動する。`…` には GUI 用でない起動引数を入れる。各引数は `'` で囲み、引数の中の `'` は `'\''` と書く。引数は UTF-8 でなくてもよい。GUI は引数のバイト列を変えずに渡す。`SHELL` が設定されていないか空なら、GUI は shell を推測せず、[起動できないとき](#起動できないとき-r19) の扱いで終わる。`SHELL` のパスの最後の要素が `csh` か `tcsh` なら、GUI は nvim を起動せず、同じ扱いで終わる。csh と tcsh は `-l` を `-c` と一緒に受け付けず、単一引用符の中の `!` と改行の扱いも POSIX shell と違うからである ([D29](decisions.md#d29-csh-と-tcsh-には対応しない))。GUI は、nvim の stdin と stdout にする pipe を 1 つずつ作る。shell は、stdin にする pipe を fd 3 で、stdout にする pipe を fd 4 で受け取る。`exec` の後ろのリダイレクトが、fd 3 と fd 4 を nvim の stdin と stdout に移し、nvim には fd 3 と fd 4 を残さない。shell 自身の stdin は `/dev/null` で、stdout は GUI の標準エラーである。そのため、login shell の設定が stdout に書いたバイト列は、GUI の標準エラーに出る。stdin を読む設定は、GUI の要求ではなく、stdin の終わりを読む ([D34](decisions.md#d34-nvim-との-pipe-は-shell-の-fd-3-と-fd-4-で渡す))。nvim と shell の標準エラーは、GUI の標準エラーをそのまま使う。nvim は GUI と同じ作業ディレクトリで起動する。ただし、GUI の作業ディレクトリが `/` なら、nvim は `HOME` のディレクトリで起動する (R1.8)。Dock、Finder、`open` は、アプリを `/` で起動するからである。`HOME` が設定されていないか空なら、`/` のままにする。GUI の作業ディレクトリが消えていて読めないときは、`/` と同じに扱う。
 2. NSWindow を作り、保存されたフレームを読み込む。ウィンドウはまだ表示しない。[起動時のフォント](#guifont-の書式-r51) とウィンドウの内側の大きさから `cols` と `rows` を計算し、`SetClientInfo`、`UiAttach`、`GetApiInfo` を続けて送る。`SetClientInfo` を最初に送るのは、nvim が `nvim_ui_attach` を受け取るまでユーザーの設定を読まないからである。そのため、プラグインが GUI に要求を送る前に、チャンネルの種類が決まる ([メッセージの形](#メッセージの形-r23)、[D33](decisions.md#d33-gui-のチャンネルの種類は-msgpack-rpc-にする))。`GetApiInfo` の返事が届いたら、`result` の先頭の要素を自分のチャンネル番号とする。その番号で `InstallCmdtypeHook` を送り、[cmdline の種類のフック](#cmdline-の種類) を入れる。要求の中身は [nvim に送る要求](#nvim-に送る要求-r21) にある。
 3. nvim の起動を待つ間に、GPU スレッドが Metal の device、command queue、pipeline を作る。shader は起動のたびにソースからコンパイルする。main は手順 1 の直後に GPU スレッドを起動し、最初のフレームを描くときに結果を受け取る。main は手順 2 の AppKit の準備で止まっているので、GPU の準備を main に足さない (R1.2, R7.1)。CAMetalLayer は、手順 2 でウィンドウの内容のビューと一緒に main で作る。
 4. `Ui::handle` が true を返したとき、`Ui::guifont` か `Ui::linespace` が今のフォントを作った値と違えば、フォントを読み直し、grid の大きさを計算し直す。大きさが変われば `TryResize` を送る。nvim は attach の後の最初の redraw の通知で `guifont` と `linespace` を送るので、最初の `flush` の時点では両方の値が分かっている ([D8](decisions.md#d8-見た目は-initlua-の-guifont-と-linespace-で決める))。起動の後に値が変わったときも、同じ手順で扱う (R5.3)。
@@ -61,9 +61,9 @@ GUI は、nvim を動かせないと分かったら、理由を示してから�
 - shell のプロセスを起動できない。
 - shell のプロセスが、`GetApiInfo` の返事を書く前に終わった。login shell の `PATH` に nvim がないときと、nvim が起動引数を受け付けないときがこれに当たる。
 
-最後の場合の理由には、shell のコマンドと終了状態を書く。コマンドは、ターミナルに貼ればそのまま同じものが動く形で書く。ただし、UTF-8 でないバイトは U+FFFD に置き換えて書く。macOS のファイルシステム (APFS) は UTF-8 でないファイル名を受け付けないので、そのようなバイトを含む引数が既存のファイルを指すことはないからである。shell と nvim が書いたエラーは、そのコマンドをターミナルで動かせば読める。
+最後の場合の理由には、shell のコマンドと終了状態を書く。コマンドは、ターミナルに貼ればそのまま同じものが動く形で書く。ただし、UTF-8 でないバイトは U+FFFD に置き換えて書く。macOS のファイルシステム (APFS) は UTF-8 でないファイル名を受け付けないので、そのようなバイトを含む引数が既存のファイルを指すことはないからである。コマンドの終わりには `3<&0 4>&1` を付け、ターミナルの stdin と stdout を shell の fd 3 と fd 4 にする。shell と nvim が書いたエラーは、そのコマンドをターミナルで動かせば読める。
 
-GUI は、nvim が動いたかどうかを `GetApiInfo` の返事で判断する。stdout にバイト列が届いたかどうかでは判断しない。login shell の設定が stdout に書いたバイト列も、同じ pipe に届くからである。動いた nvim は、`-c qa!` ですぐに終わるときも、`GetApiInfo` に返事をしてから終わる。そのため、動いた nvim が終わったときに alert が出ることはない ([D29](decisions.md#d29-csh-と-tcsh-には対応しない))。例外は `--version` と `--help` で、`--embed` の nvim は返事をせずに終了状態 0 で終わる。このときも alert を出す。
+GUI は、nvim が動いたかどうかを `GetApiInfo` の返事で判断する。stdout にバイト列が届いたかどうかでは判断しない。`--help` の nvim は、説明を stdout に書いてから、返事をせずに終わるからである。動いた nvim は、`-c qa!` ですぐに終わるときも、`GetApiInfo` に返事をしてから終わる。そのため、動いた nvim が終わったときに alert が出ることはない ([D29](decisions.md#d29-csh-と-tcsh-には対応しない))。例外は `--version` と `--help` で、`--embed` の nvim は返事をせずに終了状態 0 で終わる。このときも alert を出す。
 
 ## nvim との接続
 

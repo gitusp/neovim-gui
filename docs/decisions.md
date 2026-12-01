@@ -1059,6 +1059,62 @@ GUI は、起動時の最初の要求で `nvim_set_client_info("neovim-gui", {},
 
 `nvim_get_chan_info` の `client.type` は `msgpack-rpc` になり、`ui` ではない。プラグインは、GUI のチャンネルを `nvim_list_uis()` の `chan` で知ることができる。
 
+## D34 nvim との pipe は shell の fd 3 と fd 4 で渡す
+
+GitHub issue #48 で、login shell が UTF-8 の非 ASCII 文字を stdout に書くと、GUI が nvim のメッセージを読めなくなると報告があった。たとえば、`.zprofile` が `echo 'ようこそ'` を実行する場合である。
+
+以前の GUI は、`$SHELL -lc 'exec nvim --embed …'` の stdin と stdout を、そのまま nvim との pipe にしていた。login shell が nvim を `exec` する前に stdout に書いたバイト列も、nvim の stdout と同じ pipe に届いた。ASCII の 0x00〜0x7f は msgpack の正の fixint なので、`rpc::Decoder` は 1 バイトずつ読み捨てる。UTF-8 の先頭バイトと継続バイトには、fixmap (0x80〜0x8f)、fixarray (0x90〜0x9f)、fixstr (0xa0〜0xbf) が含まれる。`rpc::Decoder` はそれを入れ物の始まりとして読み、後に届いた nvim のメッセージを中身として取り込む。shell の stdin も、GUI が要求を書く pipe だった。そのため、stdin を読む設定は、GUI が nvim に送った要求を読むことになる。
+
+2026-12-01 に、修正前と修正後の GUI を同じ条件で起動した。条件は次のとおりである。
+
+- Apple M2 Pro (Mac14,12)、macOS 27.0.1、zsh 5.9、nvim 0.12.6 で、debug ビルドを使った。
+- GUI は、`crates/app/tests/login_shell.rs` の実行ファイルの子プロセスとして、`run_inactive` で動かした。修正前の実行ファイルは、このテストを足した後、修正の前にビルドした。
+- `HOME` と `ZDOTDIR` を一時ディレクトリにし、`.zprofile` に表の行を書いた。`SHELL` は `/bin/zsh` である。
+- nvim は `--clean -n -i NONE` で起動し、`-c` で印のファイルを書いてから、`qa!` で終えた。
+- 5 秒で終わらない GUI は kill した。
+- 各行 10 回試した。load average は 1.1 から 1.8 だった。
+
+| `.zprofile` | 修正前の終了コード | 修正後の終了コード |
+|---|---|---|
+| なし | 10 回とも 0 | 10 回とも 0 |
+| `echo 'Welcome'` | 10 回とも 0 | 10 回とも 0 |
+| `echo 'ようこそ'` | 10 回とも 1 | 10 回とも 0 |
+| `echo 'こんにちは、世界'` | 10 回とも 1 | 10 回とも 0 |
+| `echo '✓ ready'` | 10 回とも 1 | 10 回とも 0 |
+| `read -r _` | 10 回とも 5 秒で終わらない | 10 回とも 0 |
+
+- 修正前に 1 で終わった回でも、nvim は印のファイルを書いていた。GUI は `GetApiInfo` の返事を読めず、nvim が返事をする前に終わったと標準エラーに書いた。
+- 修正前の `read -r _` では、nvim は印のファイルを書かなかった。nvim は `nvim_ui_attach` を受け取るまで `-c` を実行しない。shell の `read` が、その要求を pipe から読んだと見ている。
+- 修正後は、どの回も nvim が印のファイルを書いた。`echo` の行は、GUI の標準エラーに出た。
+
+`SHELL` を `/bin/bash` (3.2.57)、`/bin/sh` (posix モードの bash 3.2.57)、`/bin/dash`、`/bin/ksh` (93u+ 2012-08-01) にしても試した。`.bash_profile` と `.profile` にも、同じ行を書いた。修正前は各行 3 回、修正後は各行 5 回である。どの shell でも、結果は zsh の表と同じだった。fish はこのマシンにないので、試していない。
+
+GUI は、nvim の stdin と stdout にする pipe を、shell に fd 3 と fd 4 で渡す。script は `exec nvim --embed … <&3 >&4 3<&- 4>&-` で、2 つを nvim の stdin と stdout に移す。shell 自身の stdin は `/dev/null` で、stdout は GUI の標準エラーである。
+
+- fd の番号は 3 と 4 にした。POSIX がリダイレクトで使えると保証する番号は、0 から 9 だけである。
+- 修正後に、`lsof` で fd を確かめた (1 回)。`.zprofile` を読む zsh では、fd 0 が `/dev/null`、fd 1 が GUI の標準エラー、fd 3 と fd 4 が 2 つの pipe だった。zsh は、ほかの pipe を持っていなかった。
+- nvim は、2 つの pipe を fd 9 と fd 10 に持ち、fd 0 と fd 1 は標準エラーと同じファイルだった。`--embed` の nvim は RPC の fd を移す、という [D28](#d28-gui-は-nvim-のプロセスが終わったら終わる) の見立てと合う。
+- `.zprofile` が起こした背景のジョブも、fd 3 と fd 4 に同じ pipe を持っていた。そのため、D28 の reader はこれからも要る。ジョブの stdout は GUI の標準エラーなので、ジョブが後で stdout に書いても、nvim との pipe には届かない。
+- login shell の設定が fd 3 か fd 4 を閉じると、nvim は起動しない。`.zprofile` に `exec 3<&-` を書くと、zsh は `3: bad file descriptor` を書いて終了状態 1 で終わった。GUI は、起動できない理由を示して終わった (1 回)。
+- 起動できないときに示すコマンドには、`3<&0 4>&1` を付けた。付けないと、ターミナルに貼ったコマンドは、zsh でも bash でも `3: bad file descriptor` で終わった (各 1 回)。付けると、`command not found: nvim` と nvim の `Unknown option argument` が、zsh でも bash でも読めた (各 1 回)。
+
+Rust の std には、子プロセスの fd 3 と fd 4 を決める安定した API がない。GUI は `pre_exec` の中で、`fcntl` の `F_DUPFD_CLOEXEC` で 2 つの pipe を fd 5 以上に写してから、`dup2` で fd 3 と fd 4 に置く。
+
+- `dup2` だけで置く版では、zsh が `3: bad file descriptor` で終わった (1 回)。nvim の stdin にする pipe の読む側が、もともと fd 3 にあったと見ている。`dup2` は、同じ番号への複製では close-on-exec を外さないので、その fd は exec で閉じる。
+- `pre_exec` があると、std は `posix_spawn` ではなく `fork` で shell を起動する。release ビルドのテストから、nvim 0.12.6 を起動する `nvim::spawn` を 22 回ずつ呼び、最初の 2 回を捨てて、戻るまでの時間を測った。修正前と修正後を 4 組ずつ測った。load average は 0.8 から 1.4 だった。
+- 組ごとの中央値は、修正前が 0.16–0.35 ms、修正後が 0.80–1.31 ms だった。すべての回の範囲は、修正前が 0.15–0.47 ms、修正後が 0.67–2.56 ms だった。
+- 何もしない `pre_exec` でも、組ごとの中央値は 0.86–1.44 ms だった (2 組)。差は `pass_pipes` ではなく、`fork` の経路から来ている。
+- GUI の起動では測っていない。[D16](#d16-起動の速さ-r71-r72) の最初のフレームまでの約 100 ms に比べて小さいと見ている。
+
+GUI が起動を `GetApiInfo` の返事で判断する規則 ([D29](#d29-csh-と-tcsh-には対応しない)) は変えない。`--help` の nvim は、説明を stdout に書いてから、返事をせずに終わるからである。
+
+次の案は採らなかった。
+
+- script が `exec` の前に印を書き、GUI が印までのバイト列を読み捨てる。stdout に書く設定は直るが、stdin を読む設定は直らない。設定が起こした背景のジョブが、印の後に stdout に書くバイト列も残る。
+- `rpc::Decoder` が、正しいメッセージの形になるまでバイト列を読み飛ばす。msgpack には区切りがないので、nvim のメッセージがどこから始まるかを、バイト列からは決められない。
+- shell の stdout を `/dev/null` にする。pipe から外れるのは同じだが、ターミナルから起動した GUI でも、設定が stdout に書いたものを読めなくなる。
+- `/bin/sh -c 'exec 3<&0 4>&1 </dev/null >&2 "$SHELL" -lc …'` のように、別の shell で fd を移してから login shell を起動する。`pre_exec` はいらないが、起動のたびに shell をもう 1 つ起動する。`HOME`、`USER`、`SHELL`、`TERM`、`PATH` だけの環境で、`/bin/sh -c 'exec /usr/bin/true'` と `/usr/bin/true` を、先に 2 回捨ててから 15 回ずつ、2 組測った。組ごとの中央値は 3.96–4.01 ms と 1.68–1.81 ms で、約 2.2 ms 遅かった。すべての回の範囲は 3.70–4.19 ms と 1.47–1.93 ms だった。
+
 ## 出典
 
 - [winit PR #4374](https://github.com/rust-windowing/winit/pull/4374)

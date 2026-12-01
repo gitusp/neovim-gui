@@ -1,9 +1,10 @@
 use std::ffi::{OsStr, OsString, c_int, c_void};
-use std::io::{self, ErrorKind, Read, Write};
+use std::io::{self, ErrorKind, PipeReader, Read, Write};
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
+use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdout, Command, ExitStatus, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
 use std::{env, ptr, thread};
@@ -24,6 +25,11 @@ pub struct Nvim {
     pub command: String,
 }
 
+/// The fds on which the login shell gets the pipes for nvim's stdin and stdout. The script moves
+/// them onto nvim at `exec`, so what the shell itself reads from stdin or writes to stdout never
+/// reaches them (D34).
+const NVIM_FDS: [c_int; 2] = [3, 4];
+
 /// Starts `nvim --embed` through `$SHELL -lc`, so nvim sees the PATH from the login shell (R1.1).
 /// `from` is the GUI's working directory, and nvim starts there, or in `$HOME` when `from` is `/`
 /// (R1.8).
@@ -39,21 +45,30 @@ pub fn spawn(
         Some(home) if !home.is_empty() && from == Path::new("/") => PathBuf::from(home),
         _ => from.to_owned(),
     };
-    let script = script("exec nvim --embed", args);
+    let [stdin_fd, stdout_fd] = NVIM_FDS;
+    let mut script = script("exec nvim --embed", args);
+    script.push(format!(" <&{stdin_fd} >&{stdout_fd} {stdin_fd}<&- {stdout_fd}>&-"));
     let command = format!(
-        "{} -lc {}",
+        "{} -lc {} {stdin_fd}<&0 {stdout_fd}>&1",
         quote(&shell).to_string_lossy(),
         quote(&script).to_string_lossy()
     );
-    let mut child = Command::new(shell)
+    let (nvim_stdin, mut stdin) = io::pipe()?;
+    let (mut stdout, nvim_stdout) = io::pipe()?;
+    let pipes = [nvim_stdin.as_raw_fd(), nvim_stdout.as_raw_fd()];
+    let mut login = Command::new(shell);
+    login
         .arg("-lc")
         .arg(script)
         .current_dir(dir)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .spawn()?;
-    let mut stdin = child.stdin.take().expect("stdin is piped");
-    let mut stdout = child.stdout.take().expect("stdout is piped");
+        .stdin(Stdio::null())
+        .stdout(io::stderr());
+    // SAFETY: pass_pipes makes only async-signal-safe calls. It replaces what the child has on
+    // NVIM_FDS. spawn makes its own pipe for a failed exec after these pipes, so that pipe is not
+    // on NVIM_FDS unless another thread closes one of them in between.
+    unsafe { login.pre_exec(move || pass_pipes(pipes)) };
+    let child = login.spawn()?;
+    drop((nvim_stdin, nvim_stdout));
     let pid = child.id();
     let child = Arc::new(Mutex::new(child));
 
@@ -81,6 +96,28 @@ pub fn spawn(
         last_id: 0,
         command,
     })
+}
+
+/// Runs in the shell's process between fork and exec, and puts `pipes` on `NVIM_FDS` without
+/// close-on-exec. Each pipe is first copied above `NVIM_FDS`, because `dup2` keeps close-on-exec
+/// on a pipe that is already on its fd, and closes a pipe that is on the other one.
+fn pass_pipes(pipes: [c_int; 2]) -> io::Result<()> {
+    let above = NVIM_FDS[1] + 1;
+    let mut copies = [0; 2];
+    for (copy, pipe) in copies.iter_mut().zip(pipes) {
+        // SAFETY: F_DUPFD_CLOEXEC only makes a new fd.
+        *copy = unsafe { fcntl(pipe, F_DUPFD_CLOEXEC, above) };
+        if *copy < 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    for (copy, fd) in copies.into_iter().zip(NVIM_FDS) {
+        // SAFETY: dup2 replaces what the child had on fd, which the comment in spawn allows.
+        if unsafe { dup2(copy, fd) } < 0 {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    Ok(())
 }
 
 /// The value of `SHELL` if it can start nvim, or the reason it cannot (spec.md 「起動の順序」
@@ -135,7 +172,7 @@ impl Drop for Nvim {
 /// process ends, every byte it wrote is already in the pipe, so this reads what the pipe holds then
 /// and returns. A background job of the login shell may keep the pipe open longer (D28).
 fn read_until_exit(
-    stdout: &mut ChildStdout,
+    stdout: &mut PipeReader,
     pid: u32,
     on_output: &mut impl FnMut(Output),
 ) -> io::Result<()> {
@@ -197,9 +234,12 @@ const EV_ONESHOT: u16 = 0x0010;
 const NOTE_EXIT: u32 = 0x8000_0000;
 /// kevent's error for a process that has already ended.
 const ESRCH: i32 = 3;
+const F_DUPFD_CLOEXEC: c_int = 67;
 
 unsafe extern "C" {
     safe fn kqueue() -> c_int;
+    fn fcntl(fd: c_int, cmd: c_int, ...) -> c_int;
+    fn dup2(from: c_int, to: c_int) -> c_int;
     fn kevent(
         kq: c_int,
         changelist: *const Kevent,
