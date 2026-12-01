@@ -86,7 +86,7 @@
 | R6.2 | フォーカスが変わったら、`nvim_ui_set_focus` を送る。 | M |
 | R6.3 | `set_title` を受け取ったら、ウィンドウのタイトルを変える。 | G |
 | R6.4 | 閉じるボタンでは `confirm qa` を実行する。nvim が終了を拒んだら、ウィンドウは閉じない。 | M |
-| R6.5 | nvim が `:set columns`、`:set lines`、modeline で grid の大きさを自分で変えたら、GUI はウィンドウから計算した大きさの `nvim_ui_try_resize` を送り直す。nvim がその大きさを受け付けなくても、送り直しを繰り返さない。 | M |
+| R6.5 | nvim が `:set columns`、`:set lines`、modeline で grid の大きさを自分で変えたら、GUI はウィンドウから計算した大きさの `nvim_ui_try_resize` を送り直す。nvim がその大きさを受け付けなくても、送り直しを繰り返さない。nvim が送り直した大きさを打ち消し続けても、ウィンドウの大きさが変わるまでは、2 回より多く送り直さない。 | M |
 
 ## R7 速さの予算
 
