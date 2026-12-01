@@ -235,7 +235,7 @@ mod tests {
             })
         }
 
-        fn undercurl(&mut self) -> Glyph {
+        fn undercurl(&mut self) -> Option<Glyph> {
             unreachable!("the preedit has no undercurl")
         }
     }

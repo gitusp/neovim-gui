@@ -26,6 +26,10 @@ pub const PADDING: f64 = 6.0;
 
 const DEFAULT_HEIGHT: f64 = 12.0;
 
+/// A linespace that leaves the cell shorter than this many points counts as 0 (spec.md
+/// 「linespace」).
+const MIN_CELL_HEIGHT: f64 = 1.0;
+
 /// A synthesized bold strokes the outline with a line this share of the font size wide.
 const SYNTHETIC_BOLD: f64 = 1.0 / 24.0;
 
@@ -78,11 +82,14 @@ impl Font {
             .unwrap_or_else(|| advance_of_zero(&ct));
         // SAFETY: `ct` is a valid font.
         let (ascent, descent, leading) = unsafe { (ct.ascent(), ct.descent(), ct.leading()) };
-        let linespace = linespace as f64;
+        let natural = ascent + descent + leading;
+        let linespace = Some(linespace as f64)
+            .filter(|linespace| natural + linespace >= MIN_CELL_HEIGHT)
+            .unwrap_or(0.0);
         Font {
             faces: [(false, false), (true, false), (false, true), (true, true)]
                 .map(|(bold, italic)| Face::find(&ct, bold, italic)),
-            cell: (width, ascent + descent + leading + linespace),
+            cell: (width, natural + linespace),
             linespace,
         }
     }
@@ -116,7 +123,8 @@ impl Font {
         }
     }
 
-    /// Rasterizes one cell's text, or returns None when it has no ink (spec.md 「書体と装飾」).
+    /// Rasterizes one cell's text, or returns None when it has no ink or CoreGraphics cannot make
+    /// its bitmap (spec.md 「書体と装飾」, 「atlas」).
     pub fn rasterize(&self, text: &str, bold: bool, italic: bool, scale: f64) -> Option<Bitmap> {
         let face = self.face(bold, italic);
         let (ct, glyphs) = face.glyphs(text);
@@ -199,7 +207,7 @@ impl Font {
                     context,
                 );
             }
-        });
+        })?;
         Some(Bitmap {
             width,
             height,
@@ -213,8 +221,9 @@ impl Font {
 
 /// One cell of the undercurl: a sine wave with one period per cell, a crest-to-trough height of a
 /// quarter of the cell width, and the underline's thickness (spec.md 「書体と装飾」). Its offset
-/// is from the cell's top left, and centers the wave on the underline.
-pub fn undercurl(metrics: &Metrics) -> Bitmap {
+/// is from the cell's top left, and centers the wave on the underline. None when CoreGraphics
+/// cannot make the bitmap.
+pub fn undercurl(metrics: &Metrics) -> Option<Bitmap> {
     let width = metrics.cell.0.round().max(1.0);
     let amplitude = metrics.cell.0 / 8.0;
     let thickness = f64::from(metrics.thickness);
@@ -235,20 +244,21 @@ pub fn undercurl(metrics: &Metrics) -> Bitmap {
             }
         }
         CGContext::stroke_path(context);
-    });
+    })?;
     let center = f64::from(metrics.underline) + thickness / 2.0;
-    Bitmap {
+    Some(Bitmap {
         width: width as usize,
         height: height as usize,
         pixels,
         offset: (0, (center - height / 2.0).round() as i32),
         advance: width,
         color: false,
-    }
+    })
 }
 
-/// Runs `paint` on a transparent sRGB bitmap and returns its pixels.
-fn draw(width: usize, height: usize, paint: impl FnOnce(&CGContext)) -> Vec<u8> {
+/// Runs `paint` on a transparent sRGB bitmap and returns its pixels, or None when CoreGraphics
+/// cannot make the bitmap, such as one 0 pixels high (spec.md 「atlas」).
+fn draw(width: usize, height: usize, paint: impl FnOnce(&CGContext)) -> Option<Vec<u8>> {
     let mut pixels = vec![0; width * height * 4];
     // SAFETY: kCGColorSpaceSRGB is a valid color space name.
     let srgb = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }));
@@ -265,11 +275,10 @@ fn draw(width: usize, height: usize, paint: impl FnOnce(&CGContext)) -> Vec<u8> 
             srgb.as_deref(),
             info,
         )
-    }
-    .expect("CoreGraphics makes an 8-bit BGRA context");
+    }?;
     paint(&context);
     drop(context);
-    pixels
+    Some(pixels)
 }
 
 impl Face {
@@ -500,8 +509,25 @@ mod tests {
         // The baseline is the top edge of the first pixel row below the text.
         assert!(m1.strikethrough < m1.baseline && m1.baseline <= m1.underline);
         assert!(m1.thickness >= 1);
-        let wave = undercurl(&m2);
+        let wave = undercurl(&m2).unwrap();
         assert_eq!(wave.width, m2.cell.0.round() as usize);
         assert!(wave.pixels.chunks(4).any(|px| px[3] > 0));
+    }
+
+    #[test]
+    fn a_linespace_that_leaves_the_cell_under_one_point_counts_as_zero() {
+        let plain = Font::load("Menlo:h12", 0);
+        let barely = Font::load("Menlo:h12", -12);
+        assert_eq!(barely.cell.1, plain.cell.1 - 12.0);
+        assert!(barely.cell.1 >= 1.0);
+        for linespace in [-13, -14, -20, i64::MIN] {
+            let font = Font::load("Menlo:h12", linespace);
+            assert_eq!(font.cell, plain.cell, "linespace {linespace}");
+            assert_eq!(
+                font.metrics(2.0),
+                plain.metrics(2.0),
+                "linespace {linespace}"
+            );
+        }
     }
 }

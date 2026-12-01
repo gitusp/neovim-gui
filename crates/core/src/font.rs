@@ -38,13 +38,18 @@ fn parse_element(element: &str) -> FontSpec {
         width: None,
     };
     for option in parts {
-        if let Some(n) = option.strip_prefix('h').and_then(|n| n.parse().ok()) {
+        if let Some(n) = option.strip_prefix('h').and_then(size) {
             spec.height = Some(n);
-        } else if let Some(n) = option.strip_prefix('w').and_then(|n| n.parse().ok()) {
+        } else if let Some(n) = option.strip_prefix('w').and_then(size) {
             spec.width = Some(n);
         }
     }
     spec
+}
+
+/// The points in `hN` or `wN`, or None outside 1 to 500 (spec.md 「guifont の書式」).
+fn size(n: &str) -> Option<f64> {
+    n.parse().ok().filter(|n| (1.0..=500.0).contains(n))
 }
 
 pub fn grid_size(window: (f64, f64), cell: (f64, f64)) -> (u16, u16) {

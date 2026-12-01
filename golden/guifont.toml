@@ -129,3 +129,57 @@ name = "日本語の名前"
 req = ["R5.1"]
 input = "ヒラギノ角ゴシック W3:h12"
 expect = [{ name = "ヒラギノ角ゴシック W3", height = 12.0 }]
+
+[[case]]
+name = "spec.md の例。範囲の外の高さと幅は無視する"
+req = ["R5.1"]
+input = "Menlo:h0:w2100"
+expect = [{ name = "Menlo" }]
+
+[[case]]
+name = "下限と上限は範囲に入る"
+req = ["R5.1"]
+input = "Menlo:h1:w500"
+expect = [{ name = "Menlo", height = 1.0, width = 500.0 }]
+
+[[case]]
+name = "上限より大きい値は無視する"
+req = ["R5.1"]
+input = "Menlo:h500.5:w1100"
+expect = [{ name = "Menlo" }]
+
+[[case]]
+name = "下限より小さい値は無視する"
+req = ["R5.1"]
+input = "Menlo:h0.99:w1e-9"
+expect = [{ name = "Menlo" }]
+
+[[case]]
+name = "0 と負の値は無視する"
+req = ["R5.1"]
+input = "Menlo:w0:h-12"
+expect = [{ name = "Menlo" }]
+
+[[case]]
+name = "inf と nan は無視する"
+req = ["R5.1"]
+input = "Menlo:hinf:wnan,Monaco:hNaN:w-inf"
+expect = [{ name = "Menlo" }, { name = "Monaco" }]
+
+[[case]]
+name = "数として読めない値は無視する"
+req = ["R5.1"]
+input = "Menlo:hx:w"
+expect = [{ name = "Menlo" }]
+
+[[case]]
+name = "無視した値は、前の有効な値を消さない"
+req = ["R5.1"]
+input = "Menlo:h14:h2000:w8:w0"
+expect = [{ name = "Menlo", height = 14.0, width = 8.0 }]
+
+[[case]]
+name = "範囲の外の値は、ほかの要素に影響しない"
+req = ["R5.1"]
+input = "Foo:h1e-9,Menlo:h13"
+expect = [{ name = "Foo" }, { name = "Menlo", height = 13.0 }]
