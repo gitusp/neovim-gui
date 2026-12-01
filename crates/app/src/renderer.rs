@@ -171,9 +171,11 @@ impl Renderer {
         self.show(preedit, Some(ui));
     }
 
-    /// The cursor's cell in the last frame, where the preedit starts.
-    pub fn preedit_start(&self) -> Option<(u16, u16)> {
-        self.frame.as_ref().map(|(_, anchor)| anchor.cursor)
+    /// The cell where `preedit` starts over the last frame (spec.md 「NSTextInputClient」).
+    pub fn preedit_start(&self, preedit: Option<&Preedit>) -> Option<(u16, u16)> {
+        self.frame
+            .as_ref()
+            .map(|(_, anchor)| preedit::start(preedit, anchor))
     }
 
     /// Shows the last frame again with `preedit` on top. If the preedit fills the atlas, the frame

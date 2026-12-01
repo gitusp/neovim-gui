@@ -677,7 +677,7 @@ GUI は、Ghostty の既定と同じく、dim の文字を不透明度 0.5 で�
 - 割合は Ghostty の既定値の 0.5 にした。kitty の 0.4 とは見比べていない。
 - github_light の前景色 `#24292f` の dim は、`#929497` になる。
 
-同じ日に、macOS 27.0.1 の AppKit テストの手順 14 で、ウィンドウに出た色を確かめた。前景色が `#fe0000`、背景色が `#0000fe` の dim の `█` で、セルの中央の色を撮った。修正前は、`crates/core` が `dim` を読み、フレームが `dim` を使わない状態である。
+同じ日に、macOS 27.0.1 の AppKit テストの手順 15 で、ウィンドウに出た色を確かめた。前景色が `#fe0000`、背景色が `#0000fe` の dim の `█` で、セルの中央の色を撮った。修正前は、`crates/core` が `dim` を読み、フレームが `dim` を使わない状態である。
 
 | 描き方 | 回数 | セルの中央の色 |
 |---|---|---|
@@ -790,7 +790,7 @@ GUI は、手元にあるメッセージのうち、最後の `flush` だけを�
 | `.app` を `open -n` で。Dock と同じく制御端末がない | 5 秒 | 0.022 秒、0.007 秒 | 測っていない |
 
 - terminal の 1 回目の遅れは、計測の手順で -0.001 秒と出た。ソケットから色を確かめ終える前に、ウィンドウはその色になっていた。
-- AppKit テストの手順 15 は、修正の前に 2 回とも失敗した。11.0 秒と 12.0 秒たっても、ウィンドウは前の背景色のままだった。修正の後は 3 回とも通った。
+- AppKit テストの手順 16 は、修正の前に 2 回とも失敗した。11.0 秒と 12.0 秒たっても、ウィンドウは前の背景色のままだった。修正の後は 3 回とも通った。
 
 ## D28 GUI は nvim のプロセスが終わったら終わる
 
@@ -1282,7 +1282,36 @@ AppKit テストの手順 12 は、破棄の後に、ウィンドウから preed
 - 修正前のまま、D27 に例外として書く。2 回の `present` で表示の誤りは見つかっていないが、「1 回まで」の規則に例外が残る。
 - 最後の `flush` ではフレームのインスタンスだけを作り、ブロックの残りを扱った後で 1 回だけ `present` する。preedit はすぐに消える。しかし、`on_output` と描画を、作る処理と `present` する処理に分けることになる。その約束は app の制御の流れにあり、golden では確かめられない。
 
-## D37 fish でも引数を変えずに渡す
+## D37 右端に収まらない preedit は左にずらす
+
+GitHub issue #65 で、右端の列で幅 2 の文字の変換を始めると、通常のカーソルが残ると報告があった。
+
+それまでの規則では、preedit をカーソルのセルから右へ並べ、grid の右端を超える文字は描かなかった。
+
+- 右端の列から幅 2 の文字で始まる preedit は、1 文字も描かれなかった。preedit のカーソルも描かれず、フレームの通常のカーソルだけが見えた。
+- 使う人の macSKK は `showsMarkedTextMarker = NO` なので ([D20](#d20-inserttext-の制御文字は取り除かない))、preedit は幅 2 のかなから始まる。
+- `wrap` のある buffer に全角の文章を書くと、画面の行の終わりで、カーソルが右端の列に来ることがある (推測)。
+- 本当の問題は、残ったカーソルではなく、変換中の文字が確定まで見えないことである。
+
+3 つの案を比べた。
+
+- 次の行に折り返す。確定した後と同じ位置に見える。ただし、行をまたいで並べる処理が要る。grid の最後の行では折り返せない。preedit が 2 行にまたがると、候補ウィンドウが 2 行目に重なる。右端に入らない幅 2 の文字の分、セルが 1 つ空く。
+- カーソルのある window の中で折り返す。GUI は `ext_multigrid` を使わないので、window の範囲を nvim から受け取る必要がある。nvim 0.12.6 を `--clean -n -i NONE` で起動し、`ModeChanged`、`WinEnter`、`WinResized`、`VimResized`、`OptionSet` の autocmd で `getwininfo()` の範囲を `rpcnotify` で送る試作を動かした (1 回)。範囲は `mode_change` より先に届いた。ただし、core の公開 API と golden が変わる。number の列の幅が変わったときは、どの autocmd も起きない (推測)。
+- 左にずらす。1 行のままなので、上の扱いはどれも要らない。代わりに、カーソルの左にある、直前に書いた文字を隠す。確定すると、文字は nvim が置く位置に移る。
+
+2026-12-01 に、ほかの端末の main のソースを読んだ。
+
+- WezTerm は、カーソルの列から、行の複製に preedit を上書きするだけである (`wezterm-gui/src/termwindow/render/screen_line.rs` と `Line::overlay_text_with_attribute`)。ずらしも折り返しもしない。
+- Alacritty は、preedit の終わりが右端を超えないように、始まりの列を左にずらす (`alacritty/src/display/mod.rs` の `draw_ime_preview`)。端末の幅より長い preedit は、`…` を付けて縮める。
+
+GUI は左にずらす ([spec.md の preedit](spec.md#preedit-r43-r48-r49))。
+
+- preedit の右隣の 1 セルも収まるようにずらす。preedit のカーソルは選んだ範囲の終わりに置くので ([D23](#d23-preedit-のカーソルは選んだ範囲の終わりに置く))、ふつうは preedit の右隣に来る。
+- ずらしたときは、右隣のセルも既定の背景色で塗る。カーソルが preedit の末尾にないと、元のカーソルのセルが右隣に来て、フレームの通常のカーソルが見えることがあるからである。
+- grid の幅より長い preedit は縮めない。左端から並べ、右端を超える文字は描かない。SKK は 1 語ずつ変換するので、そこまで長い preedit は起きにくい (推測)。
+- このとき、右端で切った文字が幅 2 なら、最後の列が空く。そこにフレームの通常のカーソルが見えることがあるが、起きにくいので扱わない。
+- GUI は window の境目を知らない。そのため、縦に分割した左の window では、preedit は今までどおり仕切りを越えて右の window に重なる。
+## D38 fish でも引数を変えずに渡す
 
 GitHub issue #60 の 3 つ目の点である。GUI は、nvim の起動引数を POSIX shell の規則で単一引用符に囲み、login shell に渡していた。fish は、単一引用符の中でも `\\` と `\'` をエスケープとして読む。fish 4.9.3 の fish-language(1) にも、そう書いてある。その後、`SHELL` が fish のときに、第三者が名前を付けたファイルを開くと、意図しないコマンドが動くおそれがあると報告があった。
 
@@ -1342,3 +1371,6 @@ POSIX shell と fish のほかの shell は確かめていない。単一引用�
 - [WezTerm wezterm-font/src/lib.rs](https://github.com/wezterm/wezterm/blob/main/wezterm-font/src/lib.rs)
 - [vim-fugitive autoload/fugitive.vim (3b753cf)](https://github.com/tpope/vim-fugitive/blob/3b753cf8c6a4dcde6edee8827d464ba9b8c4a6f0/autoload/fugitive.vim)
 - [WezTerm custom_block_glyphs](https://wezterm.org/config/lua/config/custom_block_glyphs.html)
+- [WezTerm wezterm-gui/src/termwindow/render/screen_line.rs](https://github.com/wezterm/wezterm/blob/main/wezterm-gui/src/termwindow/render/screen_line.rs)
+- [WezTerm wezterm-surface/src/line/line.rs](https://github.com/wezterm/wezterm/blob/main/wezterm-surface/src/line/line.rs)
+- [Alacritty alacritty/src/display/mod.rs](https://github.com/alacritty/alacritty/blob/master/alacritty/src/display/mod.rs)
