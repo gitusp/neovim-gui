@@ -109,3 +109,9 @@ harness = false
 [[test]]
 name = "cannot_start"
 harness = false
+
+[[test]]
+name = "login_shell"
+harness = false
+# Off until the login shell gets nvim's pipes on fds other than its stdin and stdout.
+test = false
