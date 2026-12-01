@@ -320,7 +320,7 @@ fn script(command: &str, args: &[OsString]) -> OsString {
 }
 
 /// No `'` or `\` stays inside the single quotes, because fish reads `\'` and `\\` there as escapes
-/// (D38).
+/// (D39).
 fn quote(arg: &OsStr) -> OsString {
     let mut quoted = vec![b'\''];
     for &byte in arg.as_bytes() {

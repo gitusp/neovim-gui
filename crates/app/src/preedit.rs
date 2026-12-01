@@ -277,6 +277,7 @@ mod tests {
         underline: 17,
         strikethrough: 11,
         thickness: 1,
+        box_line: 1,
     };
 
     const FG: u32 = 0xe0e0e0;
@@ -411,6 +412,21 @@ mod tests {
                 (Kind::Solid, [0.0, 17.0, 10.0, 1.0], rgba(FG)),
                 (Kind::Solid, [0.0, 0.0, 10.0, 20.0], rgba(FG)),
                 (Kind::Solid, [5.0, 0.0, 5.0, 20.0], rgba(BG)),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_box_drawing_character_draws_as_lines_under_the_block_cursor_too() {
+        let at = anchor((0, 0), CursorShape::Block);
+        assert_eq!(
+            draw("╶", 0, &at),
+            [
+                (Kind::Solid, [0.0, 0.0, 10.0, 20.0], rgba(BG)),
+                (Kind::Solid, [5.0, 10.0, 5.0, 1.0], rgba(FG)),
+                (Kind::Solid, [0.0, 17.0, 10.0, 1.0], rgba(FG)),
+                (Kind::Solid, [0.0, 0.0, 10.0, 20.0], rgba(FG)),
+                (Kind::Solid, [5.0, 10.0, 5.0, 1.0], rgba(BG)),
             ]
         );
     }

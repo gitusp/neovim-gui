@@ -8,8 +8,8 @@ use objc2_metal::{
     MTLTextureUsage,
 };
 
-use crate::font::{Bitmap, Font, undercurl};
-use crate::frame::{Glyph, Glyphs, Metrics};
+use crate::font::{Bitmap, Font, arc, undercurl};
+use crate::frame::{BoxDrawing, Glyph, Glyphs, Metrics, box_drawing};
 
 /// The atlas texture is SIZE x SIZE pixels (spec.md 「atlas」).
 pub const SIZE: usize = 2048;
@@ -145,7 +145,11 @@ impl Glyphs for Atlas {
         if let Some(glyph) = self.glyphs[style].get(text) {
             return *glyph;
         }
-        let glyph = match self.font.rasterize(text, bold, italic, self.scale) {
+        let bitmap = match box_drawing(text) {
+            Some(BoxDrawing::Arc(corner)) => arc(corner, &self.metrics),
+            _ => self.font.rasterize(text, bold, italic, self.scale),
+        };
+        let glyph = match bitmap {
             None => None,
             Some(bitmap) => {
                 let glyph = self.insert(&bitmap);
@@ -301,6 +305,23 @@ mod tests {
         assert_eq!(shelf.place(1000, 1900), Some((601, 0)));
         assert_eq!(shelf.place(1000, 1900), None, "no room below");
         assert_eq!(shelf.place(400, 1900), Some((1602, 0)));
+    }
+
+    #[test]
+    fn an_arc_is_its_curve_in_a_square_and_not_the_font_glyph() {
+        let menlo = Font::load("Menlo", 0);
+        let mut atlas = new_atlas(&menlo, 2.0);
+        let size = atlas.metrics.arc_size() as f32;
+        let curve = atlas.glyph("╭", false, false).expect("the curve fits");
+        assert_eq!(curve.atlas[2..], [size, size]);
+        let font = menlo.rasterize("╭", false, false, 2.0).unwrap();
+        assert_ne!((font.width, font.height), (size as usize, size as usize));
+
+        let mut nan = menlo.clone();
+        nan.cell = (f64::NAN, f64::NAN);
+        let mut atlas = new_atlas(&nan, 2.0);
+        assert_eq!(atlas.glyph("╭", false, false), None);
+        assert!(!atlas.full());
     }
 
     #[test]

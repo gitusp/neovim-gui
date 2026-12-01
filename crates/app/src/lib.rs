@@ -425,7 +425,7 @@ fn grid_inside(content: (f64, f64), cell: (f64, f64)) -> (u16, u16) {
     grid_size((content.0 - 2.0 * PADDING, content.1 - 2.0 * PADDING), cell)
 }
 
-/// R1.3, D39.
+/// R1.3, D40.
 fn parse_instance(mut args: impl Iterator<Item = OsString>) -> Result<String, String> {
     let mut instance = "main".to_owned();
     while let Some(arg) = args.next() {
