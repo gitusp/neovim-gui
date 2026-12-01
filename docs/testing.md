@@ -319,7 +319,6 @@ cargo test -p neovim-gui
 - 起動引数に `--badflag` を足すと、nvim は stdout に何も書かずに終わる。`Output::Exited` は shell の終了コード 1 を伝える。その後には何も届かない。
 - `crates/app/tests/cannot_start.rs` は、GUI を `run_inactive` で子プロセスとして起動する。`run_inactive` は main スレッドで動くので、子プロセスはテスト自身の実行ファイルである。`SHELL=/bin/zsh` とし、`HOME` と `ZDOTDIR` を一時ディレクトリにする。`.zprofile` は `echo` で 1 行を書き、`PATH` を `/usr/bin:/bin` にする。その行が nvim の stdout に届いても、GUI は 10 秒以内に終了コード 1 で終わり、`exit status: 127` を標準エラーに書く ([起動できないとき](spec.md#起動できないとき-r19))。
 - `SHELL` の値の検査は、設定されていない、空、`/bin/csh`、`/bin/tcsh`、`tcsh` を失敗とし、`/bin/zsh` を通す。
-- alert に出すコマンドを `zsh -f` と `bash --noprofile --norc` で `printf` に渡すと、GUI が起動した shell のパス、`-lc`、スクリプトの 3 語に、バイト単位で同じに戻る。起動引数には、`0xff` などの UTF-8 でないバイトを含める。
 - 別のテストは、プラグインが GUI に要求を送った後も、nvim が入力を処理することを確かめる。`ihello<Esc>` の後に、`:silent! call rpcrequest(nvim_list_uis()[0].chan, 'gui_query')<CR>Abye<Esc>` を 1 回の `Input` で送る。`<CR>` の後のキーは、`rpcrequest` が戻るまで処理されない。GUI がエラーで返事をすると、行 0 が `hellobye` になる (issue #16)。
 - 別のテストは、nvim が GUI に送った要求が 2 つ重なっても、nvim が入力を処理することを確かめる。`call rpcrequest(nvim_list_uis()[0].chan, 'first')` を `Command` で送り、続けて `'second'` を送る同じ形の `Command` を送る。nvim は `first` への返事を待つ間に 2 つ目の `Command` を処理するので、`second` の要求は `first` の中に重なる。テストは 2 つの要求が届くまで扱わずに待ち、まとめて `Session` に渡す。GUI は届いた順に返事をする。その後に `ihello<Esc>` を送ると、行 0 が `hello` になる。`SetClientInfo` を送らない GUI では、nvim は `first` への返事でチャンネルを閉じて終了する。
 - テストが失敗しても nvim は残らない。`Nvim` は drop されるときに、動いている nvim を kill する。
