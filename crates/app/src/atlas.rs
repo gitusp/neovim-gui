@@ -17,6 +17,10 @@ pub const SIZE: usize = 2048;
 /// The empty pixels between images, so linear sampling never reaches a neighbor.
 const GAP: usize = 1;
 
+/// Past this many keys, the atlas remembers no new key with no image, since such a key takes no
+/// room in it (D31).
+const MAX_KEYS: usize = 65536;
+
 /// Glyph images for one font at one backing scale, packed into one BGRA8 texture.
 pub struct Atlas {
     texture: Retained<ProtocolObject<dyn MTLTexture>>,
@@ -32,8 +36,8 @@ pub struct Atlas {
     shelf: Shelf,
     /// The shelf as `clear` leaves it, with only the undercurl in it, if there is one.
     cleared: Shelf,
-    /// Set when an image that a cleared atlas holds did not fit, so the caller clears the atlas and
-    /// builds the frame again.
+    /// Set when an image that a cleared atlas holds did not fit, or a new key with no image came
+    /// past `MAX_KEYS`, so the caller clears the atlas and builds the frame again.
     full: bool,
 }
 
@@ -161,6 +165,10 @@ impl Glyphs for Atlas {
                 glyph
             }
         };
+        if glyph.is_none() && self.glyphs.len() >= MAX_KEYS {
+            self.full = true;
+            return None;
+        }
         self.glyphs.insert(self.key.clone(), glyph);
         glyph
     }
@@ -233,6 +241,42 @@ mod tests {
         assert!(
             atlas.glyph(&unfit, false, false).is_some(),
             "{unfit} fits once the atlas is cleared"
+        );
+    }
+
+    #[test]
+    fn past_65536_keys_only_a_new_key_with_no_image_asks_for_a_clear() {
+        let mut atlas = new_atlas(&Font::load("Menlo:h12", 0), 1.0);
+        // A space and two of the 256 variation selectors draw nothing, so these 65536 keys take no
+        // room in the atlas.
+        let selectors = || ('\u{FE00}'..='\u{FE0F}').chain('\u{E0100}'..='\u{E01EF}');
+        for a in selectors() {
+            for b in selectors() {
+                assert_eq!(atlas.glyph(&format!(" {a}{b}"), false, false), None);
+            }
+        }
+        assert!(!atlas.full());
+        assert_eq!(atlas.glyph(" \u{FE00}\u{FE00}", false, false), None);
+        assert!(!atlas.full(), "a key the atlas has asks for no clear");
+        // The frame built again after a clear meets the same 65536 keys before A, so A must draw
+        // here.
+        assert!(atlas.glyph("A", false, false).is_some(), "A draws");
+        assert!(
+            !atlas.full(),
+            "A takes room in the atlas, so it asks for no clear"
+        );
+        assert_eq!(atlas.glyph(" ", false, false), None);
+        assert!(atlas.full(), "a new key with no image asks for a clear");
+        assert_eq!(
+            atlas.glyphs.len(),
+            MAX_KEYS + 1,
+            "the space is not remembered"
+        );
+        atlas.clear();
+        assert_eq!(atlas.glyph(" ", false, false), None);
+        assert!(
+            !atlas.full(),
+            "a cleared atlas remembers keys with no image again"
         );
     }
 
