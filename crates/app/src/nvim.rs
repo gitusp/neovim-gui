@@ -1,6 +1,6 @@
 use std::env;
 use std::io::{self, ErrorKind, Read, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
@@ -20,7 +20,8 @@ pub struct Nvim {
 }
 
 /// Starts `nvim --embed` through `$SHELL -lc`, so nvim sees the PATH from the login shell (R1.1).
-/// `from` is the GUI's working directory, and nvim starts there.
+/// `from` is the GUI's working directory, and nvim starts there, or in `$HOME` when `from` is `/`
+/// (R1.8).
 /// A reader thread hands each read of nvim's stdout to `on_output`, then `Output::Exited` at EOF.
 pub fn spawn(
     args: &[String],
@@ -35,6 +36,10 @@ pub fn spawn(
                 "SHELL is not set, and neovim-gui starts nvim only through the login shell",
             )
         })?;
+    let dir = match env::var_os("HOME") {
+        Some(home) if !home.is_empty() && from == Path::new("/") => PathBuf::from(home),
+        _ => from.to_owned(),
+    };
     let script = ["exec nvim --embed".to_owned()]
         .into_iter()
         .chain(args.iter().map(|arg| quote(arg)))
@@ -43,7 +48,7 @@ pub fn spawn(
     let mut child = Command::new(shell)
         .arg("-lc")
         .arg(script)
-        .current_dir(from)
+        .current_dir(dir)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .spawn()?;
@@ -110,7 +115,6 @@ fn quote(arg: &str) -> String {
 #[cfg(test)]
 mod tests {
     use std::fs;
-    use std::path::PathBuf;
     use std::time::Duration;
 
     use neovim_gui_core::rpc::{Decoder, Message, Value};
@@ -154,7 +158,6 @@ mod tests {
 
     /// Dock, Finder, and `open` start the GUI in `/` (R1.8).
     #[test]
-    #[ignore = "fails until nvim starts in $HOME when the GUI starts in / (R1.8)"]
     fn nvim_starts_in_home_when_the_gui_starts_in_root() {
         let home = env::var_os("HOME").expect("HOME is set");
         assert_eq!(nvim_dir(Path::new("/")), fs::canonicalize(home).unwrap());
