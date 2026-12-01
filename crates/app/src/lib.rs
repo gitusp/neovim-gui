@@ -54,7 +54,7 @@ struct App {
     shown: bool,
     /// The input method's marked text, drawn over the last frame (R4.3).
     preedit: Option<Preedit>,
-    /// Set when nvim's stdout ends. From then on the GUI may quit (R1.4).
+    /// Set when nvim's process ends. From then on the GUI may quit (R1.4).
     nvim_exited: bool,
     /// Whether the first frame brings the app to the front. Only `run_inactive` clears it.
     activate: bool,

@@ -724,6 +724,32 @@ GUI は、手元にあるメッセージのうち、最後の `flush` だけを�
 - terminal の 1 回目の遅れは、計測の手順で -0.001 秒と出た。ソケットから色を確かめ終える前に、ウィンドウはその色になっていた。
 - AppKit テストの手順 15 は、修正の前に 2 回とも失敗した。11.0 秒と 12.0 秒たっても、ウィンドウは前の背景色のままだった。修正の後は 3 回とも通った。
 
+## D28 GUI は nvim のプロセスが終わったら終わる
+
+GitHub issue #14 で、nvim が終わっても GUI が終わらないことがあると報告があった。
+
+GUI は `$SHELL -lc 'exec nvim --embed …'` で nvim を起動する。login shell の `.zprofile` が背景のジョブを起こすと、そのジョブは shell の stdout を受け継ぐ。shell の stdout は、GUI が読む pipe である。以前の reader は stdout の終わりを読んでから終了を知らせたので、GUI はジョブが終わるまで終わらなかった。その間、Cmd-Q と閉じるボタンは `confirm qa` を送るだけで、何も起きなかった。
+
+2026-12-01 に、`qa!` から `Output::Exited` までの時間を測った。条件は次のとおりである。
+
+- macOS 27.0.1、zsh 5.9、nvim 0.12.6 で、debug ビルドの `nvim::spawn` を一時的なテストから呼んだ。テストはコミットしていない。
+- `ZDOTDIR` で `.zprofile` を差し替えた。nvim は `--clean -n -i NONE` で起動した。
+- 起動のたびに、`rpcnotify` の往復で nvim が要求を受けることを確かめてから、`qa!` を送った。
+- load average は、修正前が 3.0 から 4.6、修正後が 2.5 から 2.7 だった。
+
+| reader | `.zprofile` | 回数 | 中央値 | 範囲 |
+|---|---|---|---|---|
+| stdout の終わりを待つ (修正前) | なし | 12 | 0.75 ms | 0.63–0.80 ms |
+| stdout の終わりを待つ (修正前) | `sleep 15 &!` | 3 | 14997 ms | 14993–14997 ms |
+| kqueue でプロセスの終了も待つ (修正後) | なし | 12 | 0.60 ms | 0.57–0.72 ms |
+| kqueue でプロセスの終了も待つ (修正後) | `sleep 15 &!` | 12 | 0.64 ms | 0.60–0.74 ms |
+
+修正前の `sleep 15 &!` の 3 回は、どれも `sleep` が終わる時刻に `Exited` が届いた。時間を決めていたのは `sleep` の長さである。修正後の 12 回では、`sleep` が stdout を持ったまま、`Exited` が届いた。測り終えた 1.5 秒後に、12 個の `sleep` がすべて動いていることを `ps` で確かめた。
+
+reader は、stdout とプロセスの終了を kqueue で同時に待つ。別のスレッドで `wait` して終了を知らせる案は採らなかった。reader が `read` で止まっている間に知らせると、pipe に残ったバイト列と知らせの順序が決まらないからである。背景のジョブが持つ stdout を、GUI から閉じる手段はない。
+
+nvim が起こした子プロセスは、GUI への pipe を受け継がなかった。`--embed` の nvim で、`vim.uv.spawn` に `stdio = {nil, 1, nil}` を渡して `sleep 20` を起こしても、`qa!` の後すぐに stdout の終わりが届いた (1 回)。`--headless` の nvim で同じことをすると、stdout は `sleep` が終わるまで閉じなかった (1 回)。`--embed` の nvim は、RPC に使う stdout を fd 1 から移していると見ている。これは確かめていない。そのため、テストは login shell の `.zprofile` で背景のジョブを起こす。
+
 ## 出典
 
 - [winit PR #4374](https://github.com/rust-windowing/winit/pull/4374)

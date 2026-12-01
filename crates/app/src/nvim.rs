@@ -1,12 +1,12 @@
-use std::env;
-use std::ffi::{OsStr, OsString};
+use std::ffi::{OsStr, OsString, c_int, c_void};
 use std::io::{self, ErrorKind, Read, Write};
+use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::mpsc::{self, Sender};
 use std::sync::{Arc, Mutex};
-use std::thread;
+use std::{env, ptr, thread};
 
 use neovim_gui_core::rpc::{self, Request};
 
@@ -24,7 +24,8 @@ pub struct Nvim {
 /// Starts `nvim --embed` through `$SHELL -lc`, so nvim sees the PATH from the login shell (R1.1).
 /// `from` is the GUI's working directory, and nvim starts there, or in `$HOME` when `from` is `/`
 /// (R1.8).
-/// A reader thread hands each read of nvim's stdout to `on_output`, then `Output::Exited` at EOF.
+/// A reader thread hands each read of nvim's stdout to `on_output`, then `Output::Exited` once,
+/// after nvim's process ends (spec.md 「スレッド」).
 pub fn spawn(
     args: &[OsString],
     from: &Path,
@@ -51,6 +52,7 @@ pub fn spawn(
         .spawn()?;
     let mut stdin = child.stdin.take().expect("stdin is piped");
     let mut stdout = child.stdout.take().expect("stdout is piped");
+    let pid = child.id();
     let child = Arc::new(Mutex::new(child));
 
     let (writer, requests) = mpsc::channel::<Vec<u8>>();
@@ -64,14 +66,8 @@ pub fn spawn(
 
     let reaped = Arc::clone(&child);
     thread::spawn(move || {
-        let mut buf = vec![0; 64 * 1024];
-        loop {
-            match stdout.read(&mut buf) {
-                Ok(0) => break,
-                Ok(n) => on_output(Output::Bytes(buf[..n].to_vec())),
-                Err(err) if err.kind() == ErrorKind::Interrupted => {}
-                Err(_) => break,
-            }
+        if let Err(err) = read_until_exit(&mut stdout, pid, &mut on_output) {
+            eprintln!("neovim-gui: cannot read nvim's stdout: {err}");
         }
         let _ = reaped.lock().unwrap().wait();
         on_output(Output::Exited);
@@ -104,6 +100,152 @@ impl Drop for Nvim {
     }
 }
 
+/// Hands `on_output` each read of `stdout` until the process `pid` ends or `stdout` ends. Once the
+/// process ends, every byte it wrote is already in the pipe, so this reads what the pipe holds then
+/// and returns. A background job of the login shell may keep the pipe open longer (D28).
+fn read_until_exit(
+    stdout: &mut ChildStdout,
+    pid: u32,
+    on_output: &mut impl FnMut(Output),
+) -> io::Result<()> {
+    let queue = Kqueue::new()?;
+    queue.add(stdout.as_raw_fd() as usize, EVFILT_READ, 0, 0)?;
+    match queue.add(pid as usize, EVFILT_PROC, EV_ONESHOT, NOTE_EXIT) {
+        Err(err) if err.raw_os_error() == Some(ESRCH) => {}
+        Err(err) => return Err(err),
+        Ok(()) => {
+            let mut buf = vec![0; 64 * 1024];
+            loop {
+                if queue
+                    .next(true)?
+                    .is_some_and(|event| event.filter == EVFILT_PROC)
+                {
+                    break;
+                }
+                match stdout.read(&mut buf) {
+                    Ok(0) => return Ok(()),
+                    Ok(n) => on_output(Output::Bytes(buf[..n].to_vec())),
+                    Err(err) if err.kind() == ErrorKind::Interrupted => {}
+                    Err(err) => return Err(err),
+                }
+            }
+        }
+    }
+    if let Some(event) = queue.next(false)?
+        && event.filter == EVFILT_READ
+        && event.data > 0
+    {
+        let mut last = vec![0; event.data as usize];
+        stdout.read_exact(&mut last)?;
+        on_output(Output::Bytes(last));
+    }
+    Ok(())
+}
+
+/// `struct kevent` from <sys/event.h>.
+#[repr(C)]
+struct Kevent {
+    ident: usize,
+    filter: i16,
+    flags: u16,
+    fflags: u32,
+    data: isize,
+    udata: *mut c_void,
+}
+
+#[repr(C)]
+struct Timespec {
+    tv_sec: i64,
+    tv_nsec: i64,
+}
+
+const EVFILT_READ: i16 = -1;
+const EVFILT_PROC: i16 = -5;
+const EV_ADD: u16 = 0x0001;
+const EV_ONESHOT: u16 = 0x0010;
+const NOTE_EXIT: u32 = 0x8000_0000;
+/// kevent's error for a process that has already ended.
+const ESRCH: i32 = 3;
+
+unsafe extern "C" {
+    safe fn kqueue() -> c_int;
+    fn kevent(
+        kq: c_int,
+        changelist: *const Kevent,
+        nchanges: c_int,
+        eventlist: *mut Kevent,
+        nevents: c_int,
+        timeout: *const Timespec,
+    ) -> c_int;
+}
+
+struct Kqueue(OwnedFd);
+
+impl Kqueue {
+    fn new() -> io::Result<Kqueue> {
+        let fd = kqueue();
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: kqueue returned a new descriptor that nothing else owns.
+        Ok(Kqueue(unsafe { OwnedFd::from_raw_fd(fd) }))
+    }
+
+    fn add(&self, ident: usize, filter: i16, flags: u16, fflags: u32) -> io::Result<()> {
+        let change = Kevent {
+            ident,
+            filter,
+            flags: EV_ADD | flags,
+            fflags,
+            data: 0,
+            udata: ptr::null_mut(),
+        };
+        // SAFETY: the change list is one kevent, and the empty event list is never written.
+        let n = unsafe {
+            kevent(
+                self.0.as_raw_fd(),
+                &change,
+                1,
+                ptr::null_mut(),
+                0,
+                ptr::null(),
+            )
+        };
+        if n < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    /// The next event. Waits for one if `wait`, and otherwise returns None when none is ready.
+    fn next(&self, wait: bool) -> io::Result<Option<Kevent>> {
+        let mut event = Kevent {
+            ident: 0,
+            filter: 0,
+            flags: 0,
+            fflags: 0,
+            data: 0,
+            udata: ptr::null_mut(),
+        };
+        let now = Timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        let timeout = if wait { ptr::null() } else { &now };
+        loop {
+            // SAFETY: the event list has room for the one event that nevents allows.
+            let n = unsafe { kevent(self.0.as_raw_fd(), ptr::null(), 0, &mut event, 1, timeout) };
+            if n >= 0 {
+                return Ok((n == 1).then_some(event));
+            }
+            let err = io::Error::last_os_error();
+            if err.kind() != ErrorKind::Interrupted {
+                return Err(err);
+            }
+        }
+    }
+}
+
 /// `command` followed by each of `args` quoted for a POSIX shell, so the command receives each
 /// argument's bytes unchanged, UTF-8 or not (R1.3).
 fn script(command: &str, args: &[OsString]) -> OsString {
@@ -130,6 +272,7 @@ fn quote(arg: &OsStr) -> OsString {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::sync::mpsc::RecvTimeoutError;
     use std::time::Duration;
 
     use neovim_gui_core::rpc::{Decoder, Message, Value};
@@ -176,6 +319,37 @@ mod tests {
     fn nvim_starts_in_home_when_the_gui_starts_in_root() {
         let home = env::var_os("HOME").expect("HOME is set");
         assert_eq!(nvim_dir(Path::new("/")), fs::canonicalize(home).unwrap());
+    }
+
+    #[test]
+    fn bytes_from_before_nvim_exits_come_before_exited_and_nothing_follows() {
+        let (tx, output) = mpsc::channel();
+        let args = ["--clean", "-n", "-i", "NONE"].map(OsString::from);
+        let mut nvim = spawn(&args, Path::new(env!("CARGO_MANIFEST_DIR")), move |out| {
+            let _ = tx.send(out);
+        })
+        .expect("spawn nvim through $SHELL -lc");
+        nvim.send(&Request::Command(
+            "call rpcnotify(0, 'bye') | qa!".to_owned(),
+        ));
+        let mut decoder = Decoder::new();
+        loop {
+            match output.recv_timeout(Duration::from_secs(10)) {
+                Ok(Output::Bytes(bytes)) => decoder.push(&bytes),
+                Ok(Output::Exited) => break,
+                Err(_) => panic!("no Exited within 10 s of qa!"),
+            }
+        }
+        assert!(
+            decoder
+                .any(|msg| matches!(msg, Message::Notification { method, .. } if method == "bye")),
+            "bye arrives before Exited"
+        );
+        assert_eq!(
+            output.recv_timeout(Duration::from_secs(1)).err(),
+            Some(RecvTimeoutError::Disconnected),
+            "nothing follows Exited"
+        );
     }
 
     #[test]
