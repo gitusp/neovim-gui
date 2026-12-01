@@ -750,6 +750,36 @@ reader は、stdout とプロセスの終了を kqueue で同時に待つ。別�
 
 nvim が起こした子プロセスは、GUI への pipe を受け継がなかった。`--embed` の nvim で、`vim.uv.spawn` に `stdio = {nil, 1, nil}` を渡して `sleep 20` を起こしても、`qa!` の後すぐに stdout の終わりが届いた (1 回)。`--headless` の nvim で同じことをすると、stdout は `sleep` が終わるまで閉じなかった (1 回)。`--embed` の nvim は、RPC に使う stdout を fd 1 から移していると見ている。これは確かめていない。そのため、テストは login shell の `.zprofile` で背景のジョブを起こす。
 
+## D29 csh と tcsh には対応しない
+
+GitHub issue #18 で、`SHELL` が `/bin/tcsh` か `/bin/csh` だと、GUI が何も示さずに終了コード 0 で終わると報告があった。login shell の `PATH` に nvim がないときも、同じように終わった。Dock から起動すると、使う人には理由が分からない。
+
+2026-12-01 に、macOS 27.0.1 の tcsh 6.21.00 で確かめた。`/bin/csh` も同じ結果だった。各 1 回である。
+
+| コマンド | 結果 |
+|---|---|
+| `tcsh -lc 'echo hi'` | ``Unknown option: `-lc'`` |
+| `tcsh -l -c 'echo hi'` | ``Unknown option: `-l'`` |
+| `tcsh -c "printf '%s\n' 'a!b'"` | `b: Event not found.` |
+| 単一引用符の中に改行を含む `tcsh -c` | `Unmatched '''.` |
+
+- csh 系の shell は、`-l` をほかのフラグと一緒に受け付けない。`-l` なしでは login shell にならず、`.login` の `PATH` が nvim に渡らない (R1.1)。
+- 単一引用符の中でも `!` を履歴の置き換えとして扱い、改行を受け付けない。GUI の引用は POSIX shell の規則なので、`!` や改行を含む引数は nvim に届かない (R1.3)。
+
+GUI は csh と tcsh に対応しない。`SHELL` のパスの最後の要素が `csh` か `tcsh` なら、nvim を起動せずに理由を示して終わる。csh 系の shell を使う人は、`SHELL` に POSIX shell を設定した上で GUI を起動する。
+
+shell が `-lc` を受け付けないことや、`PATH` に nvim がないことは、GUI からは区別できない。どちらも、shell のプロセスが stdout に何も書かずに終わる。そこで GUI は、shell のプロセスが 1 バイトも書かずに終わったら、shell のコマンドと終了状態を alert で示す。GUI が起動時に送る `UiAttach` と `GetApiInfo` に、動いた nvim は返事をする。nvim 0.12.6 を `--clean -n -i NONE` と次の引数で `nvim::spawn` から起動し、`UiAttach` (80x24) と `GetApiInfo` を送って、終わるまでに届いたバイト数を数えた。各 10 回で、毎回同じ数だった。
+
+| 足した引数 | 届いたバイト数 |
+|---|---|
+| `-c qa!` | 37980 |
+| `--cmd qa!` | 37997 |
+| `-c cq` | 37996 |
+| `--badflag` | 0 |
+| `--version` | 0 |
+
+そのため、動いた nvim が終わったときに alert が出ることはない。`--badflag` では、nvim が理由を標準エラーに書いて終了状態 1 で終わるので、alert が出る。`--version` でも alert が出る。`--embed` の nvim は、版を stdout にも標準エラーにも書かずに、終了状態 0 で終わった (1 回)。`--help` は stdout に 1582 バイトを書いたので、alert は出ない (1 回)。
+
 ## 出典
 
 - [winit PR #4374](https://github.com/rust-windowing/winit/pull/4374)
