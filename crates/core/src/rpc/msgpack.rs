@@ -330,10 +330,6 @@ mod tests {
             (vec![0xcd, 0x01, 0x00], Int(256)),
             (vec![0xce, 0x00, 0x01, 0x00, 0x00], Int(65536)),
             (vec![0xcf, 0, 0, 0, 1, 0, 0, 0, 0], Int(1 << 32)),
-            (
-                vec![0xcf, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff],
-                Int(-1),
-            ),
             (vec![0xd0, 0x80], Int(-128)),
             (vec![0xd1, 0xff, 0x7f], Int(-129)),
             (vec![0xd2, 0xff, 0xff, 0x7f, 0xff], Int(-32769)),
@@ -400,5 +396,24 @@ mod tests {
             }
             assert_eq!(values, expected, "fed {chunk} bytes at a time");
         }
+    }
+
+    #[test]
+    #[ignore = "fails until the decoder reads a uint64 above i64::MAX as Nil"]
+    fn a_uint64_reads_as_int_up_to_i64_max_and_as_nil_above() {
+        let uint64 = |n: u64| [&[0xcf][..], &n.to_be_bytes()].concat();
+        let bytes = [
+            uint64(i64::MAX as u64),
+            uint64(1 << 63),
+            uint64(u64::MAX),
+            vec![0x07],
+        ]
+        .concat();
+        let mut decoder = Decoder::default();
+        decoder.push(&bytes);
+        assert_eq!(
+            decoder.collect::<Vec<_>>(),
+            [Int(i64::MAX), Nil, Nil, Int(7)]
+        );
     }
 }
