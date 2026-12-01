@@ -15,7 +15,7 @@ GUI は 2 つの crate からなる。
 |---|---|---|
 | main | AppKit のイベント、`Ui` と `Input` の更新、描画 | `Ui`, `Input`, 描画の資源 |
 | reader | nvim の stdout を読み、バイト列を main に渡す。nvim のプロセスが終わったら、main に知らせる | なし |
-| writer | main が `rpc::encode` で作ったバイト列を nvim の stdin に書く | なし |
+| writer | main が `rpc::encode` と `rpc::encode_error` で作ったバイト列を nvim の stdin に書く | なし |
 | GPU | 起動時に Metal の device、command queue、pipeline を作り、main に渡して終わる | なし |
 
 reader は読んだバイト列を加工せずに main へ渡す。main がまだ受け取っていないバイト列があれば、reader は新しいバイト列をその後ろに足し、main へのブロックを増やさない。main はブロックを扱うとき、それまでに届いたバイト列をすべて受け取る。
@@ -24,7 +24,7 @@ main は受け取ったバイト列を `rpc::Decoder` に渡し、出てきた�
 
 1. `GetApiInfo` への返事なら、`InstallCmdtypeHook` を送る。
 2. 最後に送った `UiAttach` か `TryResize` への返事なら、返事が届いたことを覚える ([描く flush](#描く-flush-r47))。
-3. それ以外のメッセージは `Ui::handle` に渡す。
+3. nvim からの要求なら、エラーで返事をする ([メッセージの形](#メッセージの形-r23))。それ以外のメッセージは `Ui::handle` に渡す。
 4. `Ui::mode` と `Ui::cmdtype` を `Input::set_mode` と `Input::set_cmdtype` に渡し、返った効果を実行する。値が前と同じなら、どちらも効果を返さない。
 5. `Ui::handle` が true を返したら、[nvim が変えた大きさを戻す](#nvim-が変えた大きさを戻す-r65) の規則で、`TryResize` を送り直すかどうかを決める。描かない `flush` でも決める。
 6. そのメッセージが、手元のメッセージのうち `ui::flushes` が true になる最後のものなら、[描く flush](#描く-flush-r47) の規則に従って描画する。手元に後の `flush` があれば、描かない。
@@ -73,13 +73,14 @@ nvim と GUI は msgpack-rpc でやりとりする。メッセージは次の 3 
 
 | 形 | `rpc` の型 | GUI の扱い |
 |---|---|---|
-| `[0, msgid, method, params]` | `Request`、`Message::Request` | GUI が nvim に送る要求は `rpc::encode` で作る。nvim から届いた要求は無視する。この GUI に `rpcrequest` を送るものはない。 |
+| `[0, msgid, method, params]` | `Request`、`Message::Request` | GUI が nvim に送る要求は `rpc::encode` で作る。nvim から届いた要求には、どれにもエラーで返事をする。 |
 | `[1, msgid, error, result]` | `Message::Response` | 返事。`GetApiInfo`、`UiAttach`、`TryResize` の返事だけを使う。 |
 | `[2, method, params]` | `Message::Notification` | 通知。redraw と `neovim_gui_cmdtype` を `Ui::handle` が扱う。 |
 
 - `rpc::Decoder` は、バイト列がどこで切れていても、メッセージを 1 つずつ返す。
 - 上の 3 つの形にならない値は、`rpc::Decoder` が読み捨てる。
 - `rpc::Decoder` は、配列と map の入れ子を 64 段まで読む。一番外の配列を 1 段目と数える。65 段目にある配列と map は、中身を読み飛ばして `Nil` にする。メッセージの形は 2 段目までで決まるので、深い値を含むメッセージも上の 3 つの形で届く。理由は [D32](decisions.md#d32-msgpack-の配列と-map-は-64-段まで読む) にある。
+- nvim から届いた要求への返事は、`[1, msgid, "neovim-gui does not handle requests", nil]` である。msgid は要求のものを使う。返事は `rpc::encode_error` で作る。プラグインが `rpcrequest` で GUI のチャンネルに要求を送ると、nvim は返事が届くまで入力を処理しない。返事を受け取った `rpcrequest` は、この文字列を含むエラーになる。その後、nvim は入力の処理を続ける。
 - msgid は、GUI が 1 から順に 1 ずつ増やす。`rpc::encode` は msgid を引数で受け取り、数えるのは呼び出し側である。
 - `rpc::encode` は、各値を msgpack の最も短い形で書く。map のキーは、下の表に書いた順に並べる。`golden.py` の packer も同じ規則で書くので、同じ要求はバイト単位で一致する。
 
@@ -628,6 +629,7 @@ pub mod rpc {
 		SetFocus(bool),
 	}
 	pub fn encode(id: u32, request: &Request) -> Vec<u8>;
+	pub fn encode_error(id: u32, message: &str) -> Vec<u8>;
 }
 
 pub mod ui {
@@ -715,6 +717,7 @@ pub mod font {
 
 - `Decoder` は、`push` されたバイトでメッセージが完成するたびに、それを返す。`next` が `None` を返しても、次の `push` の後はまたメッセージを返す。
 - `Value::Str` は、UTF-8 として読めないバイトを U+FFFD に置き換える。
+- `rpc::encode_error` は、msgid が `id` の要求へのエラーの返事 `[1, id, message, nil]` を作る。
 - `Ui::handle` は、redraw と `neovim_gui_cmdtype` の通知だけを扱い、ほかのメッセージは無視する。
 - `Ui::handle` は、`flush` を含む redraw の通知を適用したときに true を返し、それ以外では false を返す。nvim は `flush` を通知の最後に置くので、true が返ったときの状態は `flush` の時点の状態である ([D13](decisions.md#d13-flush-は-redraw-の通知の最後に来る))。
 - `ui::flushes` は、`Ui::handle` が同じメッセージに返す値を、状態を変えずに返す。main は、これで手元の最後の `flush` を探す ([スレッド](#スレッド-r25-r26))。
