@@ -544,6 +544,24 @@ GUI はこの層を変えられない。そこで、preedit がないときの `
 - アプリの中で作ったキーは、前面にあっても macSKK に届かない。本物の macSKK の動きは、手動確認でしか確かめられない。
 - 1 回目と 2 回目では、`error messaging the mach port for IMKCFRunLoopWakeUpReliable` が出力された。実機のキーボードの実行でも出たので、届かない原因ではない。
 
+## D23 preedit のカーソルは選んだ範囲の終わりに置く
+
+GitHub issue #7 で、2 つの報告があった。複数の文字を変換すると、カーソルが 1 文字目に来る。確定の後に、2 文字が一瞬見えないことがある。この節では 1 つ目を扱う。
+
+[D22](#d22-preedit-のない-esc-は-ime-に通さない) と同じ実機の記録で、`Nihongo` を打ち、スペースで変換した。macSKK 2.18.3 が呼んだ callback は次のとおりである。記録は 1 回である。
+
+| 操作 | `setMarkedText` の文字列 | selected |
+|---|---|---|
+| `Nihongo` を打ち終える | `にほんご` | `{4, 0}` |
+| スペースで変換する | `日本語` | `{0, 3}` |
+
+- 打っている途中の範囲は長さが 0 で、位置は打った文字の後ろである。
+- 変換の後は、変換した語の全体が選んだ範囲になる。
+- GUI は、カーソルを `selected.location` に置いていた。そのため、変換の後はカーソルが先頭の文字に来た。
+- WezTerm は `selectedRange` を使わない。カーソルを未確定の文字列の全体に重ねて描く。`wezterm-gui/src/termwindow/render/screen_line.rs` の `cursor_range` で確認した。
+
+GUI は、カーソルを選んだ範囲の終わりに置く。変換の後は語の右隣に来る。長さが 0 の範囲では、位置はこれまでと変わらない。
+
 ## 出典
 
 - [winit PR #4374](https://github.com/rust-windowing/winit/pull/4374)

@@ -627,6 +627,7 @@ struct Ime {
     insert_text: Option<String>,
     set_marked_text: Option<String>,
     selected: Option<usize>,
+    selected_length: Option<usize>,
     unmark_text: Option<bool>,
     do_command: Option<String>,
 }
@@ -761,8 +762,13 @@ fn run_input(steps: &[Step]) -> String {
                         Ime {
                             set_marked_text: Some(s),
                             selected: Some(n),
+                            selected_length,
                             ..
-                        } => effects.extend(input.set_marked_text(s, *n)),
+                        } => effects.extend(input.set_marked_text(
+                            s,
+                            *n,
+                            selected_length.unwrap_or(0),
+                        )),
                         Ime {
                             unmark_text: Some(true),
                             ..

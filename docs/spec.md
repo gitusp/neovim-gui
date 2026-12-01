@@ -230,7 +230,7 @@ enum Disposition {
 | callback | `Disposition` | 効果 |
 |---|---|---|
 | `insertText(s)` | `Acted` | preedit があれば消す。`s` が空でなければ、`<` を `<lt>` にして送る。制御文字は取り除かない ([D20](decisions.md#d20-inserttext-の制御文字は取り除かない))。 |
-| `setMarkedText(s, selected)` | `Acted` | `s` から制御文字を除く。空なら、preedit があれば消す。空でなければ preedit を `s` にし、カーソル位置を `selected.location` にする。位置は UTF-16 単位で、`s` の長さを超えないように切り詰める。 |
+| `setMarkedText(s, selected)` | `Acted` | `s` から制御文字を除く。空なら、preedit があれば消す。空でなければ preedit を `s` にし、カーソル位置を `selected` の終わり (`location + length`) にする (R4.8、[D23](decisions.md#d23-preedit-のカーソルは選んだ範囲の終わりに置く))。位置は UTF-16 単位で、`s` の長さを超えないように切り詰める。 |
 | `unmarkText` | `Acted` | preedit があれば消す。 |
 | `doCommandBySelector(sel)` | `Continue` | なし。 |
 
@@ -252,7 +252,7 @@ enum Disposition {
 - `keyDown:` は、NSEvent の `keyCode`、`characters`、`charactersIgnoringModifiers`、修飾キーから `KeyEvent` を作り、`Input::key_down` に渡す。
 - `KeyDown::Done` なら、効果を実行する。
 - `KeyDown::AskIme` なら、`interpretKeyEvents:` を呼ぶ。その間に届いた callback を `Input` に渡し、効果を実行する。`interpretKeyEvents:` が戻ったら、`Input::finish_ime` を呼び、効果を実行する。
-- `Effect::Send(s)` は `Input(s)` を送る。`Preedit` と `ClearPreedit` は preedit を変え、[描き直す](#preedit-r43)。`DiscardMarkedText` は `NSTextInputContext.discardMarkedText()` を呼ぶ。
+- `Effect::Send(s)` は `Input(s)` を送る。`Preedit` と `ClearPreedit` は preedit を変え、[描き直す](#preedit-r43-r48)。`DiscardMarkedText` は `NSTextInputContext.discardMarkedText()` を呼ぶ。
 - AppKit の呼び出しの中から callback が届くので、GUI の状態を借りたまま `interpretKeyEvents:` と `discardMarkedText()` を呼ばない。
 - Ctrl か Cmd を含むキーは `performKeyEquivalent:` で受け取り、`keyDown:` と同じ手順で扱い、YES を返す。ほかのキーでは NO を返す。
 - AppKit は、key window の Ctrl か Cmd を含むキーを、`keyDown:` より先に `performKeyEquivalent:` に渡す。NO を返すと、Ctrl+Tab と Ctrl+Shift+Tab はキービューの移動に使われ、Ctrl+Esc は `cancel:` になり、どれも `keyDown:` に届かない ([D17](decisions.md#d17-ctrl-と-cmd-のキーは-performkeyequivalent-で受ける))。
@@ -274,7 +274,7 @@ enum Disposition {
 
 macSKK は候補ウィンドウの位置を `attributes(forCharacterIndex: 0, lineHeightRectangle:)` で問い合わせる。範囲を無視して preedit の開始位置を返せば、候補は preedit の下に出る。
 
-preedit の開始位置は、最後に描いたフレームのカーソルのセルである ([preedit](#preedit-r43))。まだフレームを描いていなければ、`Ui::cursor` のセルを使う。
+preedit の開始位置は、最後に描いたフレームのカーソルのセルである ([preedit](#preedit-r43-r48))。まだフレームを描いていなければ、`Ui::cursor` のセルを使う。
 
 ### 生のキーの記法 (R3.3)
 
@@ -330,7 +330,7 @@ F1 から F12 の keycode は `0x7A`、`0x78`、`0x63`、`0x76`、`0x60`、`0x61
 - 最初は、`flush` のたびに全セル分のインスタンスを作り直す。差分だけを描く仕組みは、遅いと測れてから入れる。
 - インスタンスの列は、`Ui`、フォントの大きさ、atlas から作る。Metal を呼ばないので、単体テストで確かめられる。
 - 最後に作ったインスタンスの列は、次に作るまで残す。preedit は、その列の後に preedit のインスタンスを足して描き直す。`flush` の間の `Ui` は通知の途中の状態かもしれないので、そこから列を作り直さない (R2.2)。
-- preedit は描画の最後にカーソル位置へ重ねて描き、下線を付ける。規則は [preedit](#preedit-r43) にある。
+- preedit は描画の最後にカーソル位置へ重ねて描き、下線を付ける。規則は [preedit](#preedit-r43-r48) にある。
 - 描く `flush` は [描く flush](#描く-flush-r47) で決める。
 
 ### 描く flush (R4.7)
@@ -390,7 +390,7 @@ GUI は、大きさを伝える要求として最後に送った `UiAttach` か 
 - `Ui::cursor_hl` が `None` なら、カーソルの前景色はセルの背景色、カーソルの背景色はセルの前景色である。`Some` なら、その hl から [色](#色-r44-r46) の規則で前景色と背景色を決める。
 - 矩形はカーソルの背景色で塗る。`Block` では、その中の文字をカーソルの前景色で描き直す。
 
-### preedit (R4.3)
+### preedit (R4.3, R4.8)
 
 - preedit は、最後に描いたフレームのカーソルのセルから、右へ 1 文字ずつ並べる。
 - 各文字の幅は、`unicode-width` crate の `UnicodeWidthChar::width` で決める。2 なら 2 セル、1 なら 1 セルを使う。0 の文字は、直前の文字と同じセルに入れる。nvim は preedit を知らないので、grid の全角の規則は使えない。
@@ -606,7 +606,12 @@ pub mod input {
 		pub fn set_cmdtype(&mut self, cmdtype: &str) -> Vec<Effect>;
 		pub fn key_down(&mut self, ev: &KeyEvent) -> KeyDown;
 		pub fn insert_text(&mut self, s: &str) -> Vec<Effect>;
-		pub fn set_marked_text(&mut self, s: &str, selected_location_utf16: usize) -> Vec<Effect>;
+		pub fn set_marked_text(
+			&mut self,
+			s: &str,
+			selected_location_utf16: usize,
+			selected_length_utf16: usize,
+		) -> Vec<Effect>;
 		pub fn unmark_text(&mut self) -> Vec<Effect>;
 		pub fn do_command(&mut self, selector: &str);
 		pub fn finish_ime(&mut self, ev: &KeyEvent) -> Vec<Effect>;

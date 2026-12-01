@@ -117,8 +117,10 @@ define_class!(
             _replacement_range: NSRange,
         ) {
             let text = text_of(string);
-            let cursor = selected_range.location;
-            run_effects(with_app(|app| app.session.input.set_marked_text(&text, cursor)));
+            let (location, length) = (selected_range.location, selected_range.length);
+            run_effects(with_app(|app| {
+                app.session.input.set_marked_text(&text, location, length)
+            }));
         }
 
         #[unsafe(method(unmarkText))]

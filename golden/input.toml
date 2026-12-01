@@ -106,6 +106,27 @@ ime = [{ insert_text = "か" }]
 expect = [{ clear_preedit = true }, { send_text = "か" }]
 
 [[case]]
+name = "変換で語全体が選ばれると、preedit のカーソルは語の終わりに来る"
+req = ["R3.6", "R4.8"]
+source = "issue #7、decisions.md D23。macSKK 2.18.3 が実機で呼んだ callback"
+
+[[case.step]]
+mode = "insert"
+expect = []
+
+[[case.step]]
+key = { keycode = 0x1F, chars = "o", chars_ignoring_mods = "o" }
+route = "ime"
+ime = [{ set_marked_text = "にほんご", selected = 4 }]
+expect = [{ preedit = "にほんご", cursor = 4 }]
+
+[[case.step]]
+key = { keycode = 0x31, chars = " ", chars_ignoring_mods = " " }
+route = "ime"
+ime = [{ set_marked_text = "日本語", selected = 0, selected_length = 3 }]
+expect = [{ preedit = "日本語", cursor = 3 }]
+
+[[case]]
 name = "ascii モードで < を打つと <lt> が送られる"
 req = ["R3.5"]
 

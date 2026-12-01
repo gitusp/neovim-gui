@@ -111,14 +111,22 @@ impl Input {
         effects
     }
 
-    pub fn set_marked_text(&mut self, s: &str, selected_location_utf16: usize) -> Vec<Effect> {
+    pub fn set_marked_text(
+        &mut self,
+        s: &str,
+        selected_location_utf16: usize,
+        selected_length_utf16: usize,
+    ) -> Vec<Effect> {
         self.disposition = Disposition::Acted;
         let text = strip_control(s);
         if text.is_empty() {
             return self.clear_preedit();
         }
         self.preedit = true;
-        let cursor_utf16 = selected_location_utf16.min(text.encode_utf16().count());
+        // The cursor ends the selection, so it follows a converted word instead of starting it (D23).
+        let cursor_utf16 = selected_location_utf16
+            .saturating_add(selected_length_utf16)
+            .min(text.encode_utf16().count());
         vec![Effect::Preedit { text, cursor_utf16 }]
     }
 
