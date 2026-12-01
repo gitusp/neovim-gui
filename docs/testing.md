@@ -307,9 +307,12 @@ cargo test -p neovim-gui
 	3. `hello<Esc>` を送ると、行 0 が `hello` で始まり、モードが `normal` になる。`Input` は `j` を生で送る。
 	4. `:` を送ると、`Ui::cmdtype` が `:` になる。フックが正しいチャンネル番号で入ったことが、これで分かる。`Input` は `j` を生で送る。
 	5. `<Esc>/` を送ると、`Ui::cmdtype` が `/` になり、`Input` は `j` を IME に通す。その後に `<Esc>` を送る。
-	6. `TryResize` で 1x1 を送ると、返事の後に `flush` が届き、その `flush` で大きさが 12x3 になる ([D15](decisions.md#d15-nvim-が決めた大きさでも描く))。
-	7. `qa!` を送ると、reader が `Output::Exited` を届ける。その後には何も届かない。
+	6. `:set columns=30` を送ると、大きさが 30x8 になる。その `flush` で `Session::follow_window` が 40x8 の `TryResize` を送り、大きさは 40x8 に戻る (R6.5)。
+	7. `TryResize` で 1x1 を送る。nvim は、12x3 にした `flush`、返事、もう 1 つの `flush` を送る ([D15](decisions.md#d15-nvim-が決めた大きさでも描く))。テストは、これらが届くまで扱わずに待ち、まとめて `Session` に渡す。main も、描いている間に届いたバイト列をまとめて受け取る。大きさは 12x3 になり、`Session::follow_window` はどの `flush` でも何も送らない。
+	8. `qa!` を送ると、reader が `Output::Exited` を届ける。その後には何も届かない。
 - preedit がないので、どの手順でも `Input` は効果を返さない。
+- 送り直す回数の上限は、別のテストで確かめる。40x8 で起動した nvim に、`columns` が 200 より小さければ `vim.schedule` で 200 にする `VimResized` の autocmd を入れ、`Session::send_keys` で `:set columns=300` を打つ。GUI は 40x8 を 2 回送り直した後は送らず、大きさは 200x8 で止まる。autocmd を消して `nvim_command` で `set columns=30` を実行しても、GUI は送り直さず、大きさは 30x8 のまま残る。`nvim_command` は `Input` ではないので、回数は 0 に戻らない。`Session::fit` で 50x8 にした後は、`set columns=30` を 2 回実行すると、GUI はどちらも 50x8 を送り直す。3 回目の `set columns=30` では送り直さず、大きさは 30x8 のまま残る (R6.5、[D30](decisions.md#送り直す回数))。
+- 人が打ったコマンドで回数が 0 に戻ることも、別のテストで確かめる。40x8 で起動した nvim で、`nvim_command` で `set columns=30` を 3 回実行する。GUI は 2 回まで 40x8 を送り直し、3 回目の 30x8 は残る。その後に、`Session::send_keys` で `:set columns=20` を 3 回打つと、GUI はどれにも 40x8 を送り直す (R6.5、[D30](decisions.md#送り直す回数))。
 - `nvim::spawn` に GUI の作業ディレクトリとして `/` を渡すと、nvim の `getcwd()` は `HOME` になる。`crates/app/src` を渡すと、`getcwd()` はそのディレクトリになる。
 - `call rpcnotify(0, 'bye') | qa!` を送ると、`bye` の通知が `Output::Exited` より先に届く。nvim が終わる前に書いたバイト列は、終了の知らせより先に main に届く。
 - `crates/app/tests/exit.rs` は、GUI の実行ファイルを、`SHELL=/bin/zsh` と、`.zprofile` に `sleep 20 &!` だけを書いた `ZDOTDIR` で起動する。nvim は `-c` で印のファイルを書き、`qa!` で終わる。背景の `sleep` は nvim の stdout を持ったまま残るが、GUI は 5 秒以内に終了コード 0 で終わる ([D28](decisions.md#d28-gui-は-nvim-のプロセスが終わったら終わる))。印のファイルがあることで、nvim が動いたことも確かめる。
@@ -352,8 +355,9 @@ cargo test -p neovim-gui --test appkit
 	13. `A` で insert モードに入り、`a` を `sendEvent:` で送り、結果を表示する。前面にないアプリでは、入力ソースが macSKK でも、`a` は macSKK に届かない ([D20](decisions.md#前面にないアプリではキーは-macskk-に届かない))。その後、`insertText` に ESC を渡すと、モードが `normal` に戻る。`insertText` の制御文字を取り除かないこと (R3.5) を確かめる。macSKK も `cancel` に割り当てていない `<Esc>` をこう送るが、実機ではこの ESC はビューに届かない ([D22](decisions.md#d22-preedit-のない-esc-は-ime-に通さない))。
 	14. `██` の 2 つの `█` は、どちらも前景色が `#fe0000`、背景色が `#0000fe` で、左だけが dim である。ウィンドウで、右のセルの中央は `#fe0000` になり、左のセルの中央は `#7f007f` になる ([D25](decisions.md#d25-dim-は前景色と背景色を半分ずつ混ぜて描く))。右のセルでは、`█` がセルの中央を覆い、前景色がそのまま見えることを確かめる。
 	15. Cmd+j を `performKeyEquivalent:` が受ける。`<D-j>` の対応付けは、`sleep 2` の job を `jobwait()` で 1 ms ずつ待ち、終わったら既定の背景色を `#00fe00` にする。vim-fugitive の `:Git push` も、同じ形で git を待つ。nvim は待つ間に 1 秒あたり約 870 回 `flush` を送る。Cmd+j を送ってから 4 秒以内に、ウィンドウの中央が `#00fe00` になる ([D27](decisions.md#d27-手元の最後の-flush-だけを描く))。テストはウィンドウを撮るたびに main のキューも通るので、画面の遅れと main の遅れの両方が時間に入る。
-	16. `NSApp` の `terminate:` で、nvim が `confirm qa` の問い合わせを出し、GUI は終わらない。問い合わせの種類は `-` で生のキーを受けるので、テストは `c` のキーを `sendEvent:` で送って取り消す。
-	17. `:set nomod` で変更をなくした後、`terminate:` で nvim が終わり、GUI が終了コード 0 で終わる。
+	16. Cmd+g を `performKeyEquivalent:` が受ける。`<D-g>` の対応付けは、`columns=300`、`lines=100`、`titlestring=resized` を設定する。modeline の `columns` と `lines` も、同じように nvim の大きさを変える。タイトルが `resized` になり、`Ui::size` は Cmd+g の前の大きさに戻る (R6.5)。
+	17. `NSApp` の `terminate:` で、nvim が `confirm qa` の問い合わせを出し、GUI は終わらない。問い合わせの種類は `-` で生のキーを受けるので、テストは `c` のキーを `sendEvent:` で送って取り消す。
+	18. `:set nomod` で変更をなくした後、`terminate:` で nvim が終わり、GUI が終了コード 0 で終わる。
 - 最後の条件より前に GUI が終わると、`atexit` の処理が終了コードを 1 にする。条件を満たさなかったときも、終了コードは 1 である。
 
 ## 手動で確認すること

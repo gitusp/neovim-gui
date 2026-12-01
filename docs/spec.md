@@ -26,7 +26,8 @@ main は受け取ったバイト列を `rpc::Decoder` に渡し、出てきた�
 2. 最後に送った `UiAttach` か `TryResize` への返事なら、返事が届いたことを覚える ([描く flush](#描く-flush-r47))。
 3. それ以外のメッセージは `Ui::handle` に渡す。
 4. `Ui::mode` と `Ui::cmdtype` を `Input::set_mode` と `Input::set_cmdtype` に渡し、返った効果を実行する。値が前と同じなら、どちらも効果を返さない。
-5. そのメッセージが、手元のメッセージのうち `ui::flushes` が true になる最後のものなら、[描く flush](#描く-flush-r47) の規則に従って描画する。手元に後の `flush` があれば、描かない。
+5. `Ui::handle` が true を返したら、[nvim が変えた大きさを戻す](#nvim-が変えた大きさを戻す-r65) の規則で、`TryResize` を送り直すかどうかを決める。描かない `flush` でも決める。
+6. そのメッセージが、手元のメッセージのうち `ui::flushes` が true になる最後のものなら、[描く flush](#描く-flush-r47) の規則に従って描画する。手元に後の `flush` があれば、描かない。
 
 main は `flush` のたびには描かない。nvim は、`jobwait()` で待つ間に 1 秒あたり約 870 回 `flush` を送る。1 回の描画は `nextDrawable` で待つので、すべての `flush` を描くと、main の遅れが溜まり続ける。その間、キーも画面も止まる ([D27](decisions.md#d27-手元の最後の-flush-だけを描く))。
 
@@ -90,7 +91,7 @@ GUI が送る要求は、次の 7 つだけである。`rpc::Request` の値ご�
 | `UiAttach { cols, rows }` | `nvim_ui_attach(cols, rows, {ext_linegrid = true, rgb = true})` | 起動 |
 | `GetApiInfo` | `nvim_get_api_info()` | 起動 |
 | `InstallCmdtypeHook { channel }` | `nvim_exec_lua(code, [channel])`。`code` は `crates/core/src/cmdtype_hook.lua` の中身 | 起動。`GetApiInfo` の返事の後 |
-| `TryResize { cols, rows }` | `nvim_ui_try_resize(cols, rows)` | grid の大きさが変わったとき |
+| `TryResize { cols, rows }` | `nvim_ui_try_resize(cols, rows)` | ウィンドウとフォントから計算した大きさが変わったとき。nvim が grid の大きさを自分で変えたとき ([nvim が変えた大きさを戻す](#nvim-が変えた大きさを戻す-r65)) |
 | `Input(keys)` | `nvim_input(keys)` | `Input` が `Effect::Send` を返したとき |
 | `Command(command)` | `nvim_command(command)` | 閉じる操作か終了の要求で `confirm qa` を実行するとき |
 | `SetFocus(gained)` | `nvim_ui_set_focus(gained)` | ウィンドウが key になったとき (true) と、key でなくなったとき (false) |
@@ -365,7 +366,7 @@ GUI は、大きさを伝える要求として最後に送った `UiAttach` か 
 描かない `flush` では、前のフレームを残す。
 
 - nvim は、送った大きさを受け付けないことがある。列は 12 より少なくならない。行の下限は、`cmdheight`、`laststatus`、`showtabline`、ウィンドウの分割で変わる ([D15](decisions.md#d15-nvim-が決めた大きさでも描く))。nvim は返事の後にもう 1 つ `flush` を送るので、GUI はその `flush` から nvim が決めた大きさで描く。
-- `:set lines` と `:set columns` でも、nvim は grid の大きさを自分で変える。このときは返事がすでに届いているので、GUI は次の `flush` から描く。
+- `:set lines` と `:set columns` でも、nvim は grid の大きさを自分で変える。GUI がその `flush` で大きさを送り直したときは、その `flush` は描かない。回数の上限で送り直さなかったときは、返事がすでに届いているので描く ([nvim が変えた大きさを戻す](#nvim-が変えた大きさを戻す-r65))。
 - grid がビューより大きければ、はみ出た部分は見えない。
 - ウィンドウの最小の大きさでは防がない。行の下限は nvim の状態で変わるので、固定の大きさでは足りないからである。
 
@@ -507,6 +508,28 @@ rows = max(1, floor((window_height - 2 × padding) / cell_height))
 - 余白の値は GUI が固定で持つ。nvim に対応するオプションがないので、設定にはしない。
 - `font::grid_size` の `window` には、ウィンドウの内側から余白を除いた大きさを渡す。
 - grid で埋まらない端の部分は、右と下に残る。余白とこの部分は、既定の背景色で塗る (R4.6)。
+
+### nvim が変えた大きさを戻す (R6.5)
+
+`:set columns`、`:set lines`、modeline の `columns` と `lines` で、nvim は grid の大きさを自分で変える。GUI はその大きさを使わない。最後に送った大きさの `TryResize` を送り直す。最後に送った大きさは、ウィンドウとフォントから計算した大きさである ([D30](decisions.md#d30-nvim-が自分で変えた大きさはウィンドウの大きさで戻す))。
+
+`flush` を受け取ったとき、次の 4 つがすべて成り立てば、GUI は `TryResize` を送り直す。
+
+- 最後に送った大きさの要求の返事が、すでに届いている。
+- `Ui::size` が、前の `flush` のときと違う。最初の `flush` には前の `flush` がないので、違うとみなす。
+- `Ui::size` が、最後に送った大きさと違う。
+- 送り直した回数が 2 回より少ない。回数は、起動の `UiAttach`、ウィンドウとフォントから計算した大きさが変わったときの `TryResize`、`Input` を送るたびに 0 に戻す。
+
+GUI は、送り直すかどうかを、その `flush` を描くかどうかより先に決める。手元に後の `flush` があって描かない `flush` でも、送り直すかどうかを決める ([スレッド](#スレッド-r25-r26))。送り直した後は、大きさが一致せず、返事も届いていないので、[描く flush](#描く-flush-r47) の規則でその `flush` を描かない。nvim が送り直した大きさに戻すまで、nvim が変えた大きさの grid は描かない。
+
+- `TryResize` で送った大きさを nvim が受け付けなかったときは、送り直さない。nvim は受け付けなかった大きさを返事より前の `flush` で伝えるので、返事の後の `flush` では大きさが変わっていない ([D15](decisions.md#d15-nvim-が決めた大きさでも描く))。
+- `UiAttach` の返事は、`grid_resize` より先に届く。attach で送った大きさを nvim が受け付けなかったときは、最初の `flush` で 1 回だけ送り直す。
+- modeline のあるファイルを起動引数で開くと、nvim は最初の `flush` で modeline の大きさを伝える。このときも送り直す。
+- `VimResized` の autocmd が `vim.schedule` などで後から `columns` か `lines` を変えると、nvim は送り直した大きさをすぐに打ち消す。この送り合いは、`Input` なしで続く。GUI は 2 回送り直したら送らなくなるので、送り合いは止まる。grid は nvim が変えた大きさのまま残る。
+- 人が打ったコマンドで nvim が大きさを変えたときは、何回目でも送り直す。コマンドのキーを `Input` で送ったときに、回数が 0 に戻るからである。modeline のあるファイルで `:e!` を何回打っても、grid はそのたびにウィンドウの大きさに戻る。
+- 上の autocmd を入れたまま、人が大きさを変えるコマンドを打つと、GUI はまた 2 回送り直してから止まる。
+- `Input` もウィンドウの大きさの変化もないまま、nvim が大きさを 3 回変えると、3 回目の大きさは戻さない。たとえば、modeline のあるファイルを起動引数で開き、timer で `:e!` を 2 回実行すると、2 回目の `:e!` の大きさは残る。GUI は、この変化と上の autocmd を、送り直した回数でしか見分けられない ([D30](decisions.md#送り直す回数))。
+- ウィンドウかフォントで大きさが変わると、GUI は新しい大きさを送る。その後は、また 2 回まで送り直す。
 
 ## ウィンドウとアプリ (R5.5, R6)
 
