@@ -34,7 +34,7 @@ pub struct Glyph {
     /// x, y, width, and height in atlas pixels.
     pub atlas: [f32; 4],
     /// From the pen on the baseline to the image's top left, in pixels. The undercurl's offset is
-    /// from the cell's top left instead.
+    /// from the cell's top left instead, and an arc's curve has none, since its square places it.
     pub offset: (i32, i32),
     /// The advance in pixels.
     pub advance: f64,
@@ -65,6 +65,14 @@ pub struct Metrics {
     pub thickness: i32,
     /// The thin box drawing line's thickness, at least 1 (spec.md 「罫線」).
     pub box_line: i32,
+}
+
+impl Metrics {
+    /// The side of the square that holds an arc's curve: half the smaller of the cell's width and
+    /// height before rounding, rounded down (spec.md 「罫線」).
+    pub fn arc_size(&self) -> usize {
+        (self.cell.0.min(self.cell.1) / 2.0).floor() as usize
+    }
 }
 
 /// Builds the frame in drawing order: backgrounds, glyphs, lines, then the cursor.
@@ -252,7 +260,7 @@ pub fn text(
             });
         }
     } else if let Some(shape) = box_drawing(text) {
-        box_lines(shape, metrics, span, color, out);
+        box_lines(text, shape, metrics, glyphs, span, color, out);
     } else if let Some(glyph) = glyphs.glyph(text, bold, italic) {
         out.push(place(&glyph, metrics, span, color));
     }
@@ -310,7 +318,7 @@ fn block_element(text: &str) -> Option<(&'static [[u8; 4]], u8)> {
 
 /// What one box drawing character is made of (spec.md 「罫線」).
 #[derive(Clone, Copy)]
-enum BoxDrawing {
+pub enum BoxDrawing {
     /// The thickness of the up, right, down, and left arms, in thin lines.
     Arms([u8; 4]),
     /// A straight line, with arms as in `Arms`, cut into `n` short lines.
@@ -318,12 +326,21 @@ enum BoxDrawing {
     /// Rects as `[left, top, right, bottom]` in the numbered positions of spec.md's double line
     /// table.
     Double(&'static [[usize; 4]]),
+    /// A quarter circle that joins two thin arms.
+    Arc(Corner),
+}
+
+/// Where an arc's two arms point: right or left, and down or up.
+#[derive(Clone, Copy)]
+pub struct Corner {
+    pub right: bool,
+    pub down: bool,
 }
 
 /// The shape of a cell whose text is one box drawing character, which leaves out the diagonals
 /// (spec.md 「罫線」). The arms follow the Unicode names.
-fn box_drawing(text: &str) -> Option<BoxDrawing> {
-    use BoxDrawing::{Arms, Dashes, Double};
+pub fn box_drawing(text: &str) -> Option<BoxDrawing> {
+    use BoxDrawing::{Arc, Arms, Dashes, Double};
     let shape = match only_char(text)? {
         '─' => Arms([0, 1, 0, 1]),
         '━' => Arms([0, 2, 0, 2]),
@@ -467,6 +484,22 @@ fn box_drawing(text: &str) -> Option<BoxDrawing> {
             [3, 3, 5, 4],
             [3, 3, 4, 5],
         ]),
+        '╭' => Arc(Corner {
+            right: true,
+            down: true,
+        }),
+        '╮' => Arc(Corner {
+            right: false,
+            down: true,
+        }),
+        '╯' => Arc(Corner {
+            right: false,
+            down: false,
+        }),
+        '╰' => Arc(Corner {
+            right: true,
+            down: false,
+        }),
         '╴' => Arms([0, 0, 0, 1]),
         '╵' => Arms([1, 0, 0, 0]),
         '╶' => Arms([0, 1, 0, 0]),
@@ -485,10 +518,13 @@ fn box_drawing(text: &str) -> Option<BoxDrawing> {
 }
 
 /// A box drawing character's lines over `span`. Each line runs through the band that the cell's
-/// edge and size alone decide, so lines in neighboring cells meet (spec.md 「罫線」).
+/// edge and size alone decide, so lines in neighboring cells meet. An arc's curve is the image
+/// that `glyphs` has for `text` with neither bold nor italic (spec.md 「罫線」).
 fn box_lines(
+    text: &str,
     shape: BoxDrawing,
     metrics: &Metrics,
+    glyphs: &mut impl Glyphs,
     span: [f32; 4],
     color: u32,
     out: &mut Vec<Instance>,
@@ -545,6 +581,29 @@ fn box_lines(
             let (xs, ys) = (stops(x, width), stops(y, height));
             for &[left, top, right, bottom] in rects {
                 fill([xs[left], xs[right]], [ys[top], ys[bottom]]);
+            }
+        }
+        BoxDrawing::Arc(corner) => {
+            let size = metrics.arc_size() as f32;
+            let [x0, x1] = band(x, width, t);
+            let [y0, y1] = band(y, height, t);
+            // The square's corner away from the arms sits on the bands' outer corner.
+            let left = if corner.right { x0 } else { x1 - size };
+            let top = if corner.down { y0 } else { y1 - size };
+            let across = if corner.right {
+                [left + size, x + width]
+            } else {
+                [x, left]
+            };
+            let along = if corner.down {
+                [top + size, y + height]
+            } else {
+                [y, top]
+            };
+            fill(across, [y0, y1]);
+            fill([x0, x1], along);
+            if let Some(curve) = glyphs.glyph(text, false, false) {
+                out.push(Instance::image([left, top, size, size], &curve, color));
             }
         }
     }
@@ -613,13 +672,14 @@ mod tests {
         box_line: 1,
     };
 
-    /// Hands out a 6x14 image per text. The advance comes from the table, or 10 (one cell).
+    /// Hands out a 6x14 image per text, in another atlas row when bold or italic. The advance
+    /// comes from the table, or 10 (one cell).
     struct FakeGlyphs {
         advances: Vec<(&'static str, f64)>,
     }
 
     impl Glyphs for FakeGlyphs {
-        fn glyph(&mut self, text: &str, _bold: bool, _italic: bool) -> Option<Glyph> {
+        fn glyph(&mut self, text: &str, bold: bool, italic: bool) -> Option<Glyph> {
             if text == " " {
                 return None;
             }
@@ -628,8 +688,9 @@ mod tests {
                 .iter()
                 .find(|(t, _)| *t == text)
                 .map_or(10.0, |(_, advance)| *advance);
+            let row = if bold || italic { 300.0 } else { 200.0 };
             Some(Glyph {
-                atlas: [100.0, 200.0, 6.0, 14.0],
+                atlas: [100.0, row, 6.0, 14.0],
                 offset: (2, -12),
                 advance,
                 color: text == "😀",
@@ -1276,15 +1337,18 @@ mod tests {
         ╔ .dd.  ╕ ..ld  ╖ ..dl  ╗ ..dd  ╘ ld..  ╙ dl..  ╚ dd..  ╛ l..d
         ╜ d..l  ╝ d..d  ╞ ldl.  ╟ dld.  ╠ ddd.  ╡ l.ld  ╢ d.dl  ╣ d.dd
         ╤ .dld  ╥ .ldl  ╦ .ddd  ╧ ld.d  ╨ dl.l  ╩ dd.d  ╪ ldld  ╫ dldl
-        ╬ dddd  ╴ ...l  ╵ l...  ╶ .l..  ╷ ..l.  ╸ ...h  ╹ h...  ╺ .h..
-        ╻ ..h.  ╼ .h.l  ╽ l.h.  ╾ .l.h  ╿ h.l.
+        ╬ dddd  ╭ .ll.  ╮ ..ll  ╯ l..l  ╰ ll..  ╴ ...l  ╵ l...  ╶ .l..
+        ╷ ..l.  ╸ ...h  ╹ h...  ╺ .h..  ╻ ..h.  ╼ .h.l  ╽ l.h.  ╾ .l.h
+        ╿ h.l.
     ";
 
     #[test]
     fn each_line_reaches_the_cell_edges_in_exactly_the_band_of_its_arm() {
         let padding = 12;
         for cell in [(11.6_f64, 21.4_f64), (13.0, 26.0)] {
-            // The cell at (0, 0) is round(11.6) x round(21.4) = 12 x 21, or 13 x 26 pixels.
+            // The cell at (0, 0) is round(11.6) x round(21.4) = 12 x 21, or 13 x 26 pixels. In
+            // both, an arc's straight parts are at least 1 pixel long, so only they reach the
+            // edges.
             let (width, height) = (cell.0.round() as i32, cell.1.round() as i32);
             let (x0, y0) = (padding, padding);
             let (x1, y1) = (x0 + width, y0 + height);
@@ -1405,6 +1469,139 @@ mod tests {
                 (Kind::Solid, [15.0, 10.0, 5.0, 1.0], rgba(0x202020)),
             ]
         );
+    }
+
+    fn masks(frame: &[Instance]) -> Vec<([f32; 4], [f32; 4])> {
+        of_kind(frame, Kind::Mask)
+            .iter()
+            .map(|i| (i.rect, i.atlas))
+            .collect()
+    }
+
+    const REGULAR_IMAGE: [f32; 4] = [100.0, 200.0, 6.0, 14.0];
+
+    #[test]
+    fn an_arc_puts_its_curve_on_the_bands_and_runs_straight_to_the_edges() {
+        let metrics = Metrics {
+            cell: (13.0, 33.0),
+            ..METRICS
+        };
+        let red_bold_italic = map(&[
+            ("foreground", int(0xff0000)),
+            ("bold", Value::Bool(true)),
+            ("italic", Value::Bool(true)),
+        ]);
+        let ui = grid(red_bold_italic, &["╭╮╯╰"]);
+        let frame = build(&ui, &metrics, &mut glyphs());
+        // Each cell is 13 x 33, so the vertical band starts round(12 / 2) = 6 pixels in, the
+        // horizontal band round(32 / 2) = 16 pixels down, and the square is floor(13 / 2) = 6
+        // pixels on a side. Bold and italic still take the regular image.
+        assert_eq!(
+            masks(&frame),
+            [
+                ([6.0, 16.0, 6.0, 6.0], REGULAR_IMAGE),
+                ([14.0, 16.0, 6.0, 6.0], REGULAR_IMAGE),
+                ([27.0, 11.0, 6.0, 6.0], REGULAR_IMAGE),
+                ([45.0, 11.0, 6.0, 6.0], REGULAR_IMAGE),
+            ]
+        );
+        assert!(
+            of_kind(&frame, Kind::Mask)
+                .iter()
+                .all(|i| i.color == rgba(0xff0000))
+        );
+        let mut want = BTreeSet::new();
+        for (xs, ys) in [
+            (12..13, 16..17),
+            (6..7, 22..33),
+            (13..14, 16..17),
+            (19..20, 22..33),
+            (26..27, 16..17),
+            (32..33, 0..11),
+            (51..52, 16..17),
+            (45..46, 0..11),
+        ] {
+            want.extend(pixels(xs, ys));
+        }
+        assert_eq!(solid_pixels(&frame, 0xff0000), want);
+    }
+
+    #[test]
+    fn a_wide_arc_keeps_the_square_of_one_cell() {
+        let metrics = Metrics {
+            cell: (13.0, 33.0),
+            ..METRICS
+        };
+        let ui = ui(DEFAULTS, vec![], vec![cell("╭", 0), cell("", 0)]);
+        let frame = build(&ui, &metrics, &mut glyphs());
+        // The span is 26 pixels wide, so the vertical band starts round(25 / 2) = 13 pixels in.
+        // The square stays floor(13 / 2) = 6 pixels on a side.
+        assert_eq!(masks(&frame), [([13.0, 16.0, 6.0, 6.0], REGULAR_IMAGE)]);
+        let mut want = pixels(19..26, 16..17);
+        want.extend(pixels(13..14, 22..33));
+        assert_eq!(solid_pixels(&frame, DEFAULTS.0), want);
+    }
+
+    /// An atlas with no room for any image.
+    struct NoImages;
+
+    impl Glyphs for NoImages {
+        fn glyph(&mut self, _text: &str, _bold: bool, _italic: bool) -> Option<Glyph> {
+            None
+        }
+
+        fn undercurl(&mut self) -> Option<Glyph> {
+            None
+        }
+    }
+
+    #[test]
+    fn an_arc_with_no_curve_image_draws_its_straight_parts() {
+        let ui = grid(map(&[]), &["╯"]);
+        let frame = build(&ui, &METRICS, &mut NoImages);
+        // In a 10 x 20 cell, the bands start round(9 / 2) = 5 pixels in and round(19 / 2) = 10
+        // pixels down, and the square is 5 pixels on a side.
+        let mut want = pixels(0..1, 10..11);
+        want.extend(pixels(5..6, 0..6));
+        assert_eq!(solid_pixels(&frame, DEFAULTS.0), want);
+        assert_eq!(frame.len(), 2);
+    }
+
+    #[test]
+    fn a_rounded_box_meets_its_curves_with_no_gap() {
+        // Columns are 8, 7, and 8 pixels wide, rows 17, 16, and 17 pixels high, and the squares 3
+        // pixels on a side.
+        let ui = grid(map(&[]), &["╭─╮", "│ │", "╰─╯"]);
+        let size = 3;
+        // The vertical bands of columns 0 and 2, and the horizontal bands of rows 0 and 2.
+        for (t, [left, right], [top, bottom]) in [(1, [4, 19], [8, 41]), (2, [3, 18], [8, 41])] {
+            let metrics = Metrics {
+                cell: (7.5, 16.5),
+                box_line: t,
+                ..METRICS
+            };
+            let frame = build(&ui, &metrics, &mut glyphs());
+            let (right_end, bottom_end) = (right + t, bottom + t);
+            let across = left + size..right_end - size;
+            let along = top + size..bottom_end - size;
+            let mut want = pixels(across.clone(), top..top + t);
+            want.extend(pixels(across, bottom..bottom_end));
+            want.extend(pixels(left..left + t, along.clone()));
+            want.extend(pixels(right..right_end, along));
+            assert_eq!(solid_pixels(&frame, DEFAULTS.0), want, "t = {t}");
+            let squares: Vec<_> = masks(&frame).iter().map(|(rect, _)| *rect).collect();
+            let square = |x: i32, y: i32| [x as f32, y as f32, size as f32, size as f32];
+            assert_eq!(
+                squares,
+                [
+                    square(left, top),
+                    square(right_end - size, top),
+                    square(left, bottom_end - size),
+                    square(right_end - size, bottom_end - size),
+                ],
+                "t = {t}"
+            );
+        }
     }
 
     #[test]
