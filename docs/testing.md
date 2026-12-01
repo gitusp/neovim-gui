@@ -329,6 +329,7 @@ cargo test -p neovim-gui
 - 別のテストは、nvim が GUI に送った要求が 2 つ重なっても、nvim が入力を処理することを確かめる。`call rpcrequest(nvim_list_uis()[0].chan, 'first')` を `Command` で送り、続けて `'second'` を送る同じ形の `Command` を送る。nvim は `first` への返事を待つ間に 2 つ目の `Command` を処理するので、`second` の要求は `first` の中に重なる。テストは 2 つの要求が届くまで扱わずに待ち、まとめて `Session` に渡す。GUI は届いた順に返事をする。その後に `ihello<Esc>` を送ると、行 0 が `hello` になる。`SetClientInfo` を送らない GUI では、nvim は `first` への返事でチャンネルを閉じて終了する。
 - テストが失敗しても nvim は残らない。`Nvim` は drop されるときに、動いている nvim を kill する。
 - 同じコマンドで、`guifont` の照合、文字のラスタライズ、atlas の棚の詰め方、atlas が一杯になったと扱う条件、フレームのインスタンスの列、preedit の並べ方、preedit で atlas が一杯になったときの作り直し、`NSEvent` から `KeyEvent` への変換、引数の引用、`--instance` の解釈の単体テストも動く。
+- 引数の引用のテストは、`SHELL`、`/bin/sh`、`/bin/bash`、`/bin/zsh`、`/bin/dash`、`/bin/ksh` と、`PATH` に fish があれば fish に、`-lc` で引数を渡す。`HOME` と作業ディレクトリは一時ディレクトリにする。どの shell でも、引数が変わらずに届き、引数の中のコマンド置換が動かないことを確かめる ([D37](decisions.md#d37-fish-でも引数を変えずに渡す))。
 
 ## crates/app の AppKit テスト
 
