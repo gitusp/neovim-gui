@@ -503,11 +503,15 @@ rows = max(1, floor((window_height - 2 × padding) / cell_height))
 python3 tools/bundle.py
 ```
 
-- `cargo build --release -p neovim-gui` を実行し、実行ファイルを `target/release/neovim-gui.app/Contents/MacOS/neovim-gui` に置く。
+- `cargo build --release -p neovim-gui --message-format=json-render-diagnostics` を実行する。ビルドが失敗したら、`.app` に触れずに終了コード 1 で終わる。
+- 包む実行ファイルのパスは、cargo が標準出力に書く `compiler-artifact` の `executable` から読む。`target/release` を決め打ちすると、`CARGO_TARGET_DIR` や `build.target` で出力先が変わったときに、古い実行ファイルを包んでしまう。
+- `.app` は、実行ファイルと同じディレクトリに `neovim-gui.app` として作る。既定の出力先では `target/release/neovim-gui.app` になる。
+- 実行ファイルは `neovim-gui.app/Contents/MacOS/neovim-gui` に写す。
+- 最後に、作った `.app` のパスを標準出力に書く。
 - `Contents/Info.plist` の `CFBundleIdentifier` は `io.github.gitusp.neovim-gui`、`CFBundleExecutable` は `neovim-gui`、`CFBundlePackageType` は `APPL` である。`NSHighResolutionCapable` は true にする。
 - `assets/icon/AppIcon.icns` を `Contents/Resources/AppIcon.icns` に写し、`CFBundleIconFile` を `AppIcon` にする。
 - `NSHumanReadableCopyright` は `App icon based on the Neovim logo by Jason Long, CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/).` にする。Finder の「情報を見る」に出る。
-- `.app` を `/Applications` などに置くのは、使う人が行う。`bundle.py` は `target/` の外に書かない。
+- `.app` を `/Applications` などに置くのは、使う人が行う。`bundle.py` は cargo の出力先の外に書かない。
 
 ### アイコン (R1.7)
 
