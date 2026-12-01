@@ -512,6 +512,10 @@ python3 tools/bundle.py
 - `Contents/Info.plist` の `CFBundleIdentifier` は `io.github.gitusp.neovim-gui`、`CFBundleExecutable` は `neovim-gui`、`CFBundlePackageType` は `APPL` である。`NSHighResolutionCapable` は true にする。
 - `assets/icon/AppIcon.icns` を `Contents/Resources/AppIcon.icns` に写し、`CFBundleIconFile` を `AppIcon` にする。
 - `NSHumanReadableCopyright` は `App icon based on the Neovim logo by Jason Long, CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/).` にする。Finder の「情報を見る」に出る。
+- ファイルをすべて置いた後で、`codesign --force --sign - neovim-gui.app` で `.app` 全体に ad hoc で署名する。署名した後は、`.app` の中のファイルを変えない。
+- リンカも実行ファイルに ad hoc で署名する。その署名は `Info.plist` とアイコンを覆わない。identifier も bundle ID ではなく、`neovim_gui-` にハッシュを付けたものになる。そのままの `.app` は `codesign --verify --strict` に失敗する。
+- `.app` 全体に署名すると、`Info.plist` と `Contents/Resources` が署名に入る。identifier は bundle ID の `io.github.gitusp.neovim-gui` になる。macOS は、TCC の許可などで、署名を使ってアプリを見分ける。
+- Developer ID ではなく ad hoc で署名するのは、証明書を持たない人も、手元で作って使えるようにするためである。
 - `.app` を `/Applications` などに置くのは、使う人が行う。`bundle.py` は cargo の出力先の外に書かない。
 
 ### アイコン (R1.7)
