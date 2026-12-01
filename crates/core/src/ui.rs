@@ -13,6 +13,7 @@ pub struct HlAttr {
     pub undercurl: bool,
     pub strikethrough: bool,
     pub reverse: bool,
+    pub dim: bool,
 }
 
 const PLAIN: HlAttr = HlAttr {
@@ -25,6 +26,7 @@ const PLAIN: HlAttr = HlAttr {
     undercurl: false,
     strikethrough: false,
     reverse: false,
+    dim: false,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -233,6 +235,7 @@ fn hl_attr(rgb_attr: &[(Value, Value)]) -> Option<HlAttr> {
             "undercurl" => attr.undercurl = value.as_bool()?,
             "strikethrough" => attr.strikethrough = value.as_bool()?,
             "reverse" => attr.reverse = value.as_bool()?,
+            "dim" => attr.dim = value.as_bool()?,
             _ => {}
         }
     }

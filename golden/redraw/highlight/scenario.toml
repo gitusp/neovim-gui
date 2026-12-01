@@ -14,14 +14,15 @@ vim.cmd([[
   hi GoldenUnder gui=underline
   hi GoldenStrike gui=strikethrough
   hi GoldenRev gui=reverse
+  hi GoldenDim gui=dim
   hi GoldenAll guifg=#123456 guibg=#abcdef guisp=#fedcba gui=bold,italic,underline,strikethrough,reverse
 ]])
-vim.api.nvim_buf_set_lines(0, 0, -1, false, { 'fg bg sp bold italic under', 'strike rev all plain' })
+vim.api.nvim_buf_set_lines(0, 0, -1, false, { 'fg bg sp bold italic under', 'strike rev all plain dim' })
 local ns = vim.api.nvim_create_namespace('golden')
 for _, m in ipairs({
   { 0, 0, 2, 'GoldenFg' }, { 0, 3, 2, 'GoldenBg' }, { 0, 6, 2, 'GoldenSp' }, { 0, 9, 4, 'GoldenBold' },
   { 0, 14, 6, 'GoldenItalic' }, { 0, 21, 5, 'GoldenUnder' }, { 1, 0, 6, 'GoldenStrike' }, { 1, 7, 3, 'GoldenRev' },
-  { 1, 11, 3, 'GoldenAll' },
+  { 1, 11, 3, 'GoldenAll' }, { 1, 21, 3, 'GoldenDim' },
 }) do
   vim.api.nvim_buf_set_extmark(0, ns, m[1], m[2], { end_col = m[2] + m[3], hl_group = m[4] })
 end
@@ -126,7 +127,17 @@ underline = false
 undercurl = false
 strikethrough = false
 reverse = false
+dim = false
 default_colors = [0xe0e0e0, 0x202020, 0xff00ff]
+
+# dim
+[[probe]]
+step = 1
+row = 1
+col = 21
+dim = true
+foreground = "none"
+bold = false
 
 # the space between words keeps the default colors too
 [[probe]]

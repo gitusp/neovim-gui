@@ -508,7 +508,7 @@ MODE_LETTERS = {
 CONFIRM_MODES = ("cmdline_normal", "r?")
 STEP_KINDS = {"input": "nvim_input", "command": "nvim_command", "lua": "nvim_exec_lua", "resize": "nvim_ui_try_resize"}
 COLOR_FIELDS = ("foreground", "background", "special")
-FLAG_FIELDS = ("bold", "italic", "underline", "undercurl", "strikethrough", "reverse")
+FLAG_FIELDS = ("bold", "italic", "underline", "undercurl", "strikethrough", "reverse", "dim")
 
 
 def screen_text(cols, rows, cursor, mode, cmdtype, guifont, linespace, grid):
