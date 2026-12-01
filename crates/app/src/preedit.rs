@@ -202,17 +202,42 @@ mod tests {
     }
 
     #[test]
-    fn characters_past_the_right_edge_are_dropped() {
-        // か would span columns 9 and 10 of a 10-column grid.
+    fn a_preedit_that_passes_the_right_edge_moves_left_until_its_end_cursor_is_in_the_last_column()
+    {
+        // From the last column of a 10-column grid, as in issue #65.
+        let from_the_edge = layout("かな", 2, 9, 10);
         assert_eq!(
-            layout("abかd", 4, 7, 10),
-            Layout {
-                pieces: vec![piece(7, 1, "a"), piece(8, 1, "b")],
-                cursor: None,
-            }
+            from_the_edge.pieces,
+            vec![piece(5, 2, "か"), piece(7, 2, "な")]
         );
-        assert_eq!(layout("ab", 2, 8, 10).cursor, None);
-        assert_eq!(layout("ab", 1, 8, 10).cursor, Some(9));
+        assert_eq!(from_the_edge.cursor, Some(9));
+        assert_eq!(layout("かな", 1, 9, 10).cursor, Some(7));
+        // The preedit fits, and only its end cursor would pass the edge.
+        assert_eq!(
+            layout("かな", 2, 6, 10).pieces,
+            vec![piece(5, 2, "か"), piece(7, 2, "な")]
+        );
+        // With room for the end cursor, the preedit stays at the cursor's cell.
+        let fits = layout("かな", 2, 5, 10);
+        assert_eq!(fits.pieces, vec![piece(5, 2, "か"), piece(7, 2, "な")]);
+        assert_eq!(fits.cursor, Some(9));
+    }
+
+    #[test]
+    fn a_preedit_wider_than_the_grid_starts_at_column_0_and_drops_what_passes_the_right_edge() {
+        let letters: Vec<Piece> = ('a'..='i')
+            .zip(0..)
+            .map(|(c, col)| piece(col, 1, &c.to_string()))
+            .collect();
+        // か would span columns 9 and 10 of a 10-column grid.
+        let wide = layout("abcdefghiかd", 11, 7, 10);
+        assert_eq!(wide.pieces, letters);
+        assert_eq!(wide.cursor, None);
+        assert_eq!(layout("abcdefghiかd", 1, 7, 10).cursor, Some(1));
+        // One cell narrower than the grid, the preedit leaves the last column to its end cursor.
+        let narrower = layout("abcdefghi", 9, 7, 10);
+        assert_eq!(narrower.pieces, letters);
+        assert_eq!(narrower.cursor, Some(9));
     }
 
     const METRICS: Metrics = Metrics {
@@ -300,6 +325,38 @@ mod tests {
         // Right of the preedit, the block covers one grid cell and draws no glyph.
         let cursor = &draw("▽か", 2, &at)[6..];
         assert_eq!(cursor, [(Kind::Solid, [30.0, 0.0, 10.0, 20.0], rgba(FG))]);
+    }
+
+    #[test]
+    fn a_preedit_moved_left_paints_the_cell_right_of_it_over_the_frames_cursor() {
+        // From the last column of an 8-column grid, かな moves to columns 3 to 6. The cursor on か
+        // leaves column 7, where the frame's cursor is, to the background.
+        let at = anchor((0, 7), CursorShape::Block);
+        assert_eq!(
+            draw("かな", 0, &at),
+            [
+                (Kind::Solid, [30.0, 0.0, 20.0, 20.0], rgba(BG)),
+                (Kind::Solid, [50.0, 0.0, 20.0, 20.0], rgba(BG)),
+                (Kind::Solid, [70.0, 0.0, 10.0, 20.0], rgba(BG)),
+                (Kind::Mask, [32.0, 3.0, 6.0, 14.0], rgba(FG)),
+                (Kind::Mask, [52.0, 3.0, 6.0, 14.0], rgba(FG)),
+                (Kind::Solid, [30.0, 17.0, 20.0, 1.0], rgba(FG)),
+                (Kind::Solid, [50.0, 17.0, 20.0, 1.0], rgba(FG)),
+                (Kind::Solid, [30.0, 0.0, 20.0, 20.0], rgba(FG)),
+                (Kind::Mask, [32.0, 3.0, 6.0, 14.0], rgba(BG)),
+            ]
+        );
+        let ends_before = |instances: Vec<(Kind, [f32; 4], [f32; 4])>, x: f32| {
+            instances
+                .iter()
+                .all(|(_, [left, _, width, _], _)| left + width <= x)
+        };
+        // A preedit that stays at the cursor's cell leaves the cell right of it to the frame.
+        let fits = draw("かな", 0, &anchor((0, 3), CursorShape::Block));
+        assert!(ends_before(fits, 70.0));
+        // As wide as the grid, the preedit has no cell right of it to paint.
+        let full = draw("abcdefgh", 0, &anchor((0, 5), CursorShape::Block));
+        assert!(ends_before(full, 80.0));
     }
 
     #[test]

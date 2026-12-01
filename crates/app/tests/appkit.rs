@@ -192,7 +192,7 @@ fn checks() {
         insert_text_on(mtm, "漢字");
         thread::sleep(Duration::from_millis(200));
         let image = window_image(window.windowNumber(), window.frame().size.width);
-        start.off_background(&image, 1.0..3.0)
+        start.off_background(&image, 1.0..3.0, 10.5)
     });
     assert!(
         changed > 0,
@@ -211,7 +211,7 @@ fn checks() {
     assert!(has_marked_text());
     let after = main_thread(preedit_cell);
     wait_for_image("the preedit ▽あ shows after 漢字", |image| {
-        after.off_background(image, 0.0..4.0) > 0
+        after.off_background(image, 0.0..4.0, 10.5) > 0
     });
     press(CMD_E);
     wait("a raw <D-e> leaves insert mode", |ui| ui.mode() == "normal");
@@ -220,7 +220,7 @@ fn checks() {
         "the route change to raw discards the preedit"
     );
     wait_for_image("the window drops the discarded preedit (R3.8)", |image| {
-        after.off_background(image, 0.0..4.0) == 0
+        after.off_background(image, 0.0..4.0, 10.5) == 0
     });
     wait(
         "the discarded preedit never reached nvim, and 11 stayed 11",
@@ -242,6 +242,42 @@ fn checks() {
     // macSKK confirms an Esc that is not bound to cancel as text (issue #4).
     insert_text("\u{1b}");
     wait("insertText of ESC leaves insert mode", |ui| {
+        ui.mode() == "normal"
+    });
+
+    // かな from the last column moves 4 columns left, so that its end cursor takes the last
+    // column. With no preedit, firstRectForCharacterRange gives the cursor's cell, so the cursor
+    // in the fifth column from the right shows where the moved preedit must start. The line holds
+    // spaces, so those columns show only the row's background until the preedit draws there.
+    press(char_key('o'));
+    wait("o opens a line below 漢字 in insert mode", |ui| {
+        ui.mode() == "insert" && ui.cursor() == (3, 0)
+    });
+    let cols = main_thread(|_| with_ui(|ui| ui.size().0));
+    insert_text(&" ".repeat(usize::from(cols - 5)));
+    wait("the cursor reaches the fifth column from the right", |ui| {
+        ui.cursor() == (3, cols - 5)
+    });
+    let fifth = main_thread(preedit_cell);
+    insert_text("    ");
+    wait("the cursor reaches the last column", |ui| {
+        ui.cursor() == (3, cols - 1)
+    });
+    set_marked_text("かな", 2);
+    // The check stops half a cell short of the last column, where the frame's cursor stands. The
+    // row's background shows three cells to the left, in the spaces.
+    wait_for_image(
+        "かな shows in the four columns left of the last one",
+        |image| fifth.off_background(image, 0.0..3.5, -2.5) > 0,
+    );
+    let moved = main_thread(preedit_cell);
+    assert!(
+        (moved.left - fifth.left).abs() < 0.01 && (moved.top - fifth.top).abs() < 0.01,
+        "firstRectForCharacterRange gives the moved preedit's first cell {fifth:?}: {moved:?}"
+    );
+    println!("ok: firstRectForCharacterRange gives the first cell of a preedit moved left");
+    press(CMD_E);
+    wait("a raw <D-e> leaves insert mode over かな", |ui| {
         ui.mode() == "normal"
     });
 
@@ -441,11 +477,11 @@ fn preedit_cell(mtm: MainThreadMarker) -> Cell {
 
 impl Cell {
     /// How many pixels inside the cells of `cols`, counted from this one, differ from the row's
-    /// background, which the cell 10 to the right shows. One pixel along each edge is left out,
-    /// because cell edges round to pixels.
-    fn off_background(self, image: &WindowImage, cols: Range<f64>) -> usize {
+    /// background, which shows at `background` cells from this one. One pixel along each edge is
+    /// left out, because cell edges round to pixels.
+    fn off_background(self, image: &WindowImage, cols: Range<f64>, background: f64) -> usize {
         let (width, height) = self.size;
-        let background = image.color((self.left + 10.5 * width, self.top + height / 2.0));
+        let background = image.color((self.left + background * width, self.top + height / 2.0));
         let px = |points: f64| (points * image.scale) as usize;
         let xs = px(self.left + cols.start * width) + 1..px(self.left + cols.end * width) - 1;
         let ys = px(self.top) + 1..px(self.top + height) - 1;
