@@ -24,7 +24,8 @@ GOLDEN = ROOT / "golden"
 REDRAW = GOLDEN / "redraw"
 CMDTYPE_HOOK = ROOT / "crates" / "core" / "src" / "cmdtype_hook.lua"
 NVIM = "nvim"
-NVIM_ARGS = ["--embed", "--clean", "-n", "-i", "NONE", "--cmd", "set shell=/bin/sh shortmess+=I"]
+CLEAN = ["--clean", "-n", "-i", "NONE"]
+NVIM_ARGS = ["--embed", *CLEAN, "--cmd", "set shell=/bin/sh shortmess+=I"]
 
 # A step is over once nvim has answered the step's request, has written only
 # whole messages, and then writes nothing for QUIET seconds. Measured on nvim
@@ -705,7 +706,7 @@ def scenario_names():
 
 
 def nvim_version():
-    out = subprocess.run([NVIM, "--version"], capture_output=True, text=True, check=True).stdout
+    out = subprocess.run([NVIM, *CLEAN, "--version"], capture_output=True, text=True, check=True).stdout
     return out.splitlines()[0].strip()
 
 
