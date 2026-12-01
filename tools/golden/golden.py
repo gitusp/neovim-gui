@@ -540,11 +540,12 @@ def step_request(step):
 def startup(nv, cols, rows):
     """Step 0: the requests the GUI sends at startup (spec.md, 起動の順序).
 
-    Each request waits for nvim to go quiet, so the startup redraws and the
-    answers always arrive in the same order.
+    nvim_ui_attach and the hook wait for nvim to go quiet, so the startup
+    redraws and the answers always arrive in the same order. The other two
+    wait for the answer only. Until the attach nvim writes nothing else.
     """
     first = len(nv.msgs)
-    nv.wait_quiet(nv.request("nvim_set_client_info", "neovim-gui", {}, "msgpack-rpc", {}, {}), first)
+    nv.wait_response(nv.request("nvim_set_client_info", "neovim-gui", {}, "msgpack-rpc", {}, {}), first)
     nv.wait_quiet(nv.request("nvim_ui_attach", cols, rows, {"ext_linegrid": True, "rgb": True}), first)
     index = nv.wait_response(nv.request("nvim_get_api_info"), first)
     channel = nv.msgs[index][0][3][0]
