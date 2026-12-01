@@ -4,8 +4,8 @@ use neovim_gui_core::ui::{Ui, flushes};
 
 use crate::nvim::Nvim;
 
-/// How many times `follow_window` sends the window's size again until the size changes or the GUI
-/// sends keys (spec.md R6.5, D30).
+/// How many times `follow_window` sends the window's size again until the size changes, the GUI
+/// sends keys or the window gains focus (spec.md R6.5, D30).
 const RESENDS: u8 = 2;
 
 pub struct Session {
@@ -67,8 +67,13 @@ impl Session {
         self.nvim.send(&Request::Input(keys));
     }
 
-    /// Sends `SetFocus` when the window becomes key or stops being key (R6.2).
+    /// Sends `SetFocus` when the window becomes key or stops being key (R6.2). Gaining focus gives
+    /// `follow_window` its `RESENDS` again, so a file that nvim reads again on focus gets the
+    /// window's size sent again however often the person comes back (R6.5, D30).
     pub fn set_focus(&mut self, gained: bool) {
+        if gained {
+            self.resends = RESENDS;
+        }
         self.nvim.send(&Request::SetFocus(gained));
     }
 
@@ -80,7 +85,8 @@ impl Session {
     /// Runs at every flush, drawn or not (spec.md R6.5). nvim reports a `TryResize` size it will
     /// not take before its response (D15), so the flushes after the response see no change and
     /// send nothing. When a setting changes the size back after each response, this sends no
-    /// more after `RESENDS` until the window's size changes or the GUI sends keys (D30).
+    /// more after `RESENDS` until the window's size changes, the GUI sends keys or the window gains
+    /// focus (D30).
     fn follow_window(&mut self) {
         let size = self.ui.size();
         if self.resize.is_none()
@@ -407,7 +413,6 @@ mod tests {
     /// the window's size sent again. nvim reads a file that changed on disk again when the window
     /// gains focus, and the file's modeline changes the size (issue #47).
     #[test]
-    #[ignore = "issue #47: gaining focus does not start the count again"]
     fn sends_the_window_size_again_after_each_focus_gain() {
         let dir = env::temp_dir().join(format!("neovim-gui-focus-{}", process::id()));
         fs::create_dir_all(&dir).unwrap();
