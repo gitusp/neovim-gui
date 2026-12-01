@@ -40,7 +40,6 @@ func render(_ pixels: Int) -> Data {
 let iconset = FileManager.default.temporaryDirectory
     .appendingPathComponent("neovim-gui-\(ProcessInfo.processInfo.processIdentifier).iconset")
 try FileManager.default.createDirectory(at: iconset, withIntermediateDirectories: true)
-defer { try? FileManager.default.removeItem(at: iconset) }
 for size in [16, 32, 128, 256, 512] {
     try render(size).write(to: iconset.appendingPathComponent("icon_\(size)x\(size).png"))
     try render(size * 2).write(to: iconset.appendingPathComponent("icon_\(size)x\(size)@2x.png"))
@@ -50,4 +49,5 @@ iconutil.executableURL = URL(fileURLWithPath: "/usr/bin/iconutil")
 iconutil.arguments = ["-c", "icns", iconset.path, "-o", icon.appendingPathComponent("AppIcon.icns").path]
 try iconutil.run()
 iconutil.waitUntilExit()
+try FileManager.default.removeItem(at: iconset)
 exit(iconutil.terminationStatus)
