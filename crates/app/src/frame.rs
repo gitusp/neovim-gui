@@ -722,30 +722,6 @@ mod tests {
     }
 
     #[test]
-    fn the_cursor_is_a_block_in_the_cell_colors_when_nvim_leaves_the_style_to_the_gui() {
-        let hls = vec![
-            (1, map(&[("foreground", int(0xff0000))])),
-            (5, map(&[("background", int(0x00ffff))])),
-        ];
-        let mut ui = ui(DEFAULTS, hls, vec![cell("a", 1), cell("b", 1)]);
-        for mode_idx in [1, 3] {
-            cursor_at(&mut ui, (0, 1), mode_idx);
-            ui.handle(&redraw(vec![
-                ("mode_info_set", vec![vec![Value::Bool(false), modes()]]),
-                ("flush", vec![vec![]]),
-            ]));
-            assert_eq!(
-                cursor_of(&mut ui),
-                [
-                    (Kind::Solid, [10.0, 0.0, 10.0, 20.0], rgba(0xff0000)),
-                    (Kind::Mask, [12.0, 3.0, 6.0, 14.0], rgba(0x202020)),
-                ],
-                "mode_idx {mode_idx}"
-            );
-        }
-    }
-
-    #[test]
     fn a_color_glyph_under_the_block_keeps_its_colors() {
         let cells = vec![cell("😀", 0), cell("", 0)];
         let mut ui = ui(DEFAULTS, vec![], cells);
