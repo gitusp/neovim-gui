@@ -504,4 +504,22 @@ mod tests {
         assert_eq!(wave.width, m2.cell.0.round() as usize);
         assert!(wave.pixels.chunks(4).any(|px| px[3] > 0));
     }
+
+    #[test]
+    #[ignore = "Font::load keeps a linespace that leaves the cell under 1 point"]
+    fn a_linespace_that_leaves_the_cell_under_one_point_counts_as_zero() {
+        let plain = Font::load("Menlo:h12", 0);
+        let barely = Font::load("Menlo:h12", -12);
+        assert_eq!(barely.cell.1, plain.cell.1 - 12.0);
+        assert!(barely.cell.1 >= 1.0);
+        for linespace in [-13, -14, -20, i64::MIN] {
+            let font = Font::load("Menlo:h12", linespace);
+            assert_eq!(font.cell, plain.cell, "linespace {linespace}");
+            assert_eq!(
+                font.metrics(2.0),
+                plain.metrics(2.0),
+                "linespace {linespace}"
+            );
+        }
+    }
 }
