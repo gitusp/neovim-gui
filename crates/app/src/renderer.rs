@@ -250,10 +250,7 @@ impl Renderer {
         let encoder = commands
             .renderCommandEncoderWithDescriptor(&pass)
             .expect("Metal makes a render encoder");
-        let frame = self
-            .frame
-            .as_ref()
-            .map_or(&[][..], |(instances, _)| instances);
+        let (frame, _) = self.frame.as_ref().expect("show presents a built frame");
         let count = frame.len() + overlay.len();
         if count > 0 {
             let length = count * size_of::<Instance>();
