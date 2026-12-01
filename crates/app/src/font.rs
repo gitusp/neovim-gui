@@ -98,9 +98,11 @@ impl Font {
         &self.faces[usize::from(bold) | usize::from(italic) << 1]
     }
 
-    /// The cell and line positions at `scale` pixels per point (spec.md 「セルの位置」, 「書体と装飾」).
+    /// The cell and line positions at `scale` pixels per point (spec.md 「セルの位置」, 「書体と装飾」,
+    /// 「罫線」).
     pub fn metrics(&self, scale: f64) -> Metrics {
-        let ct = &self.face(false, false).ct;
+        let regular = self.face(false, false);
+        let ct = &regular.ct;
         // SAFETY: `ct` is a valid font.
         let (ascent, position, thickness, x_height) = unsafe {
             (
@@ -110,6 +112,20 @@ impl Font {
                 ct.x_height(),
             )
         };
+        let (bar_font, bar) = regular.glyphs("│");
+        let bar_width = bar.first().map_or(0.0, |glyph| {
+            // SAFETY: `glyph` is the one glyph that count names, and a null pointer skips the
+            // per-glyph rects.
+            let rect = unsafe {
+                bar_font.bounding_rects_for_glyphs(
+                    CTFontOrientation::Horizontal,
+                    NonNull::from(glyph),
+                    ptr::null_mut(),
+                    1,
+                )
+            };
+            rect.size.width
+        });
         let baseline = ((self.linespace / 2.0 + ascent) * scale).round();
         let thickness = (thickness * scale).round().max(1.0);
         let top_of = |center: f64| (baseline + center - thickness / 2.0).round() as i32;
@@ -120,6 +136,7 @@ impl Font {
             underline: top_of(-position * scale),
             strikethrough: top_of(-x_height / 2.0 * scale),
             thickness: thickness as i32,
+            box_line: (bar_width * scale).round().max(1.0) as i32,
         }
     }
 
@@ -512,6 +529,16 @@ mod tests {
         let wave = undercurl(&m2).unwrap();
         assert_eq!(wave.width, m2.cell.0.round() as usize);
         assert!(wave.pixels.chunks(4).any(|px| px[3] > 0));
+    }
+
+    #[test]
+    fn the_thin_box_line_is_the_bar_width_rounded_to_pixels() {
+        // Menlo's │ is 0.9375 points wide at 12 points, and 0.3125 at 4 points (D36).
+        let font = Font::load("Menlo:h12", 0);
+        let lines = [1.0, 2.0, 4.0].map(|scale| font.metrics(scale).box_line);
+        assert_eq!(lines, [1, 2, 4]);
+        let small = Font::load("Menlo:h4", 0).metrics(1.0);
+        assert_eq!(small.box_line, 1, "never thinner than 1 pixel");
     }
 
     #[test]
