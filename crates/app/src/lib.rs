@@ -46,8 +46,6 @@ struct App {
     font: Font,
     /// The `guifont` and `linespace` that built `font`.
     font_source: (String, i64),
-    /// The grid size last sent to nvim in `UiAttach` or `TryResize`.
-    size: (u16, u16),
     window: Retained<NSWindow>,
     view: Retained<GridView>,
     drawing: Drawing,
@@ -104,18 +102,13 @@ impl App {
         if self.window.title().to_string() != title {
             self.window.setTitle(&NSString::from_str(title));
         }
-        let frame = self.drawable();
+        let frame = self.session.drawable();
         if frame {
             self.draw();
         }
         let first = frame && !self.shown;
         self.shown |= frame;
         first
-    }
-
-    /// Whether the last flush may show (spec.md 「描く flush」).
-    fn drawable(&self) -> bool {
-        self.session.ui.size() == self.size || !self.session.resizing()
     }
 
     fn draw(&mut self) {
@@ -133,7 +126,7 @@ impl App {
     /// Rebuilds the atlas for a display with another backing scale (R5.6). The frame is drawn
     /// again now only if `ui` holds a whole flush that may show. Otherwise the next one will.
     fn rescale(&mut self) {
-        let redraw = self.session.at_flush() && self.drawable();
+        let redraw = self.session.at_flush() && self.session.drawable();
         let scale = self.window.backingScaleFactor();
         if let Drawing::Ready(renderer) = &mut self.drawing
             && renderer.set_scale(&self.font, scale)
@@ -175,13 +168,8 @@ impl App {
             .send(&Request::Command("confirm qa".to_owned()));
     }
 
-    /// Sends `TryResize` when the window and the font give a new grid size (R6.1, R5.3).
     fn fit(&mut self) {
-        let size = fit_grid(&self.window, self.font.cell);
-        if size != self.size {
-            self.size = size;
-            self.session.resize(size);
-        }
+        self.session.fit(fit_grid(&self.window, self.font.cell));
     }
 }
 
@@ -530,12 +518,10 @@ fn start(args: impl Iterator<Item = OsString>, activate: bool) {
 
     let font = Font::load(STARTUP_GUIFONT, 0);
     let (window, view) = create_window(mtm, &instance, font.cell);
-    let size = fit_grid(&window, font.cell);
     APP.set(Some(App {
-        session: Session::start(nvim, size),
+        session: Session::start(nvim, fit_grid(&window, font.cell)),
         font,
         font_source: (STARTUP_GUIFONT.to_owned(), 0),
-        size,
         window: window.clone(),
         view,
         drawing: Drawing::Starting(gpu),

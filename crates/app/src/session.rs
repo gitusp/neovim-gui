@@ -42,8 +42,16 @@ impl Session {
         }
     }
 
-    pub fn resize(&mut self, (cols, rows): (u16, u16)) {
-        self.window = (cols, rows);
+    /// Sends `TryResize` when the window and the font give a new grid size (R6.1, R5.3).
+    pub fn fit(&mut self, window: (u16, u16)) {
+        if window != self.window {
+            self.window = window;
+            self.send_window();
+        }
+    }
+
+    fn send_window(&mut self) {
+        let (cols, rows) = self.window;
         self.resize = Some(self.nvim.send(&Request::TryResize { cols, rows }));
     }
 
@@ -53,14 +61,14 @@ impl Session {
     fn follow_window(&mut self) {
         let size = self.ui.size();
         if self.resize.is_none() && Some(size) != self.flushed_size && size != self.window {
-            self.resize(self.window);
+            self.send_window();
         }
         self.flushed_size = Some(size);
     }
 
-    /// True until nvim answers the last `UiAttach` or `TryResize`.
-    pub fn resizing(&self) -> bool {
-        self.resize.is_some()
+    /// Whether the last flush may show (spec.md 「描く flush」).
+    pub fn drawable(&self) -> bool {
+        self.ui.size() == self.window || self.resize.is_none()
     }
 
     pub fn at_flush(&self) -> bool {
@@ -255,15 +263,15 @@ mod tests {
 
         h.send(Request::Input(":set columns=30<CR>".to_owned()));
         h.flush_until("set columns=30", |ui| ui.size() == (30, 8));
-        assert!(h.session.resizing(), "follow_window sends 40x8 again");
+        assert!(!h.session.drawable(), "follow_window sends 40x8 again");
         h.flush_until("the window's size again", |ui| ui.size() == (40, 8));
 
         // D15: nvim clamps 1x1 to 12x3 in a flush before its response, and flushes again after
         // it. Main may take all of them at once, and none of the flushes sends 1x1 again.
-        h.session.resize((1, 1));
+        h.session.fit((1, 1));
         h.push_through_response("12x3 and a flush after the TryResize response");
         assert!(h.session.until_last_flush(&mut Vec::new()));
-        assert!(!h.session.resizing(), "follow_window sends nothing after nvim clamps 1x1");
+        assert!(h.session.drawable(), "follow_window sends nothing after nvim clamps 1x1");
         assert!(h.session.at_flush());
         assert_eq!(h.session.ui.size(), (12, 3));
 
