@@ -107,9 +107,5 @@ name = "appkit"
 harness = false
 
 [[test]]
-name = "cannot_start"
-harness = false
-
-[[test]]
 name = "login_shell"
 harness = false

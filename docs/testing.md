@@ -318,11 +318,11 @@ cargo test -p neovim-gui
 - `nvim::spawn` に GUI の作業ディレクトリとして `/` を渡すと、nvim の `getcwd()` は `HOME` になる。`crates/app/src` を渡すと、`getcwd()` はそのディレクトリになる。
 - `call rpcnotify(0, 'bye') | qa!` を送ると、`bye` の通知が `Output::Exited` より先に届く。nvim が終わる前に書いたバイト列は、終了の知らせより先に main に届く。
 - 起動引数に `--badflag` を足すと、nvim は stdout に何も書かずに終わる。`Output::Exited` は shell の終了コード 1 を伝える。その後には何も届かない。
-- `crates/app/tests/cannot_start.rs` は、GUI を `run_inactive` で子プロセスとして起動する。`run_inactive` は main スレッドで動くので、子プロセスはテスト自身の実行ファイルである。`SHELL=/bin/zsh` とし、`HOME` と `ZDOTDIR` を一時ディレクトリにする。`.zprofile` は `echo` で 1 行を書き、`PATH` を `/usr/bin:/bin` にする。その行があっても、GUI は 10 秒以内に終了コード 1 で終わり、`exit status: 127` を標準エラーに書く ([起動できないとき](spec.md#起動できないとき-r19))。
-- `crates/app/tests/login_shell.rs` も、GUI を `run_inactive` で子プロセスとして起動する。`SHELL=/bin/zsh` とし、`ZDOTDIR` を一時ディレクトリにする。nvim は `-c qa!` で終わる。GUI の標準エラーは、一時ディレクトリのファイルに書かせる。`.zprofile` を変えて、次の 3 つを確かめる。どれも、GUI は 10 秒以内に終了コード 0 で終わる。GUI は、nvim が返事をする前に終わると終了コード 1 で終わるので、終了コード 0 は nvim が動いたことも示す。
-	- `.zprofile` が `echo 'ようこそ'` を実行する。`echo` の行は、GUI の標準エラーに出る ([D34](decisions.md#d34-nvim-との-pipe-は-shell-の-fd-3-と-fd-4-で渡す))。
-	- `.zprofile` が `read -r _` を実行する ([D34](decisions.md#d34-nvim-との-pipe-は-shell-の-fd-3-と-fd-4-で渡す))。
-	- `.zprofile` が `sleep 20 &!` を実行する。背景の `sleep` は、nvim の stdout になる pipe を fd 4 で持ったまま残る ([D28](decisions.md#d28-gui-は-nvim-のプロセスが終わったら終わる))。`sleep` は GUI の標準エラーも持ったまま残る。標準エラーをファイルにするのは、pipe だと、テストが `sleep` の終わりまで読み終えられないからである。
+- `crates/app/tests/login_shell.rs` は、GUI を `run_inactive` で子プロセスとして起動する。`run_inactive` は main スレッドで動くので、子プロセスはテスト自身の実行ファイルである。`SHELL=/bin/zsh` とし、`HOME` と `ZDOTDIR` を一時ディレクトリにする。GUI の標準エラーは、一時ディレクトリのファイルに書かせる。`.zprofile` と nvim の起動引数を変えて、次の 4 つを確かめる。どれも、GUI が 10 秒以内に終わらなければ失敗とする。GUI は、nvim が返事をする前に終わると終了コード 1 で終わるので、終了コード 0 は nvim が動いたことも示す。
+	- `.zprofile` が `echo 'ようこそ'` を実行し、nvim は `-c qa!` で終わる。GUI は終了コード 0 で終わる。`echo` の行は、GUI の標準エラーに出る ([D34](decisions.md#d34-nvim-との-pipe-は-shell-の-fd-3-と-fd-4-で渡す))。
+	- `.zprofile` が `read -r _` を実行し、nvim は `-c qa!` で終わる。GUI は終了コード 0 で終わる ([D34](decisions.md#d34-nvim-との-pipe-は-shell-の-fd-3-と-fd-4-で渡す))。
+	- `.zprofile` が `sleep 20 &!` を実行し、nvim は `-c qa!` で終わる。GUI は終了コード 0 で終わる。背景の `sleep` は、nvim の stdout になる pipe を fd 4 で持ったまま残る ([D28](decisions.md#d28-gui-は-nvim-のプロセスが終わったら終わる))。`sleep` は GUI の標準エラーも持ったまま残る。標準エラーをファイルにするのは、pipe だと、テストが `sleep` の終わりまで読み終えられないからである。
+	- `.zprofile` が `echo` で 1 行を書き、`PATH` を `/usr/bin:/bin` にする。nvim には `-c` を渡さない。その行があっても、GUI は終了コード 1 で終わり、`exit status: 127` を標準エラーに書く ([起動できないとき](spec.md#起動できないとき-r19))。
 - `SHELL` の値の検査は、設定されていない、空、`/bin/csh`、`/bin/tcsh`、`tcsh` を失敗とし、`/bin/zsh` を通す。
 - 別のテストは、プラグインが GUI に要求を送った後も、nvim が入力を処理することを確かめる。`ihello<Esc>` の後に、`:silent! call rpcrequest(nvim_list_uis()[0].chan, 'gui_query')<CR>Abye<Esc>` を 1 回の `Input` で送る。`<CR>` の後のキーは、`rpcrequest` が戻るまで処理されない。GUI がエラーで返事をすると、行 0 が `hellobye` になる (issue #16)。
 - 別のテストは、nvim が GUI に送った要求が 2 つ重なっても、nvim が入力を処理することを確かめる。`call rpcrequest(nvim_list_uis()[0].chan, 'first')` を `Command` で送り、続けて `'second'` を送る同じ形の `Command` を送る。nvim は `first` への返事を待つ間に 2 つ目の `Command` を処理するので、`second` の要求は `first` の中に重なる。テストは 2 つの要求が届くまで扱わずに待ち、まとめて `Session` に渡す。GUI は届いた順に返事をする。その後に `ihello<Esc>` を送ると、行 0 が `hello` になる。`SetClientInfo` を送らない GUI では、nvim は `first` への返事でチャンネルを閉じて終了する。
