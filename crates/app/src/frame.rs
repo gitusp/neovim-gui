@@ -228,7 +228,7 @@ pub fn place(glyph: &Glyph, metrics: &Metrics, cell: &Cell, wide: bool, color: u
     Instance::image([x, y, glyph.atlas[2], glyph.atlas[3]], glyph, color)
 }
 
-/// A cell's colors after the defaults and reverse apply (spec.md 「色」).
+/// A cell's colors after the defaults, reverse, and dim apply (spec.md 「色」).
 #[derive(Clone, Copy)]
 struct Colors {
     fg: u32,
@@ -242,12 +242,21 @@ impl Colors {
         if hl.reverse {
             (fg, bg) = (bg, fg);
         }
+        if hl.dim {
+            fg = halfway(fg, bg);
+        }
         Colors {
             fg,
             bg,
             special: hl.special.unwrap_or(fg),
         }
     }
+}
+
+/// Each 8-bit channel's average of `a` and `b`, with halves rounded up (D25).
+fn halfway(a: u32, b: u32) -> u32 {
+    let channel = |shift: u32| (((a >> shift) & 0xff) + ((b >> shift) & 0xff)).div_ceil(2) << shift;
+    channel(16) | channel(8) | channel(0)
 }
 
 pub fn rgba(color: u32) -> [f32; 4] {
@@ -519,14 +528,13 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "fails until the frame mixes a dim foreground with the background (D25)"]
     fn dim_mixes_the_foreground_half_and_half_with_the_background() {
         let dim = ("dim", Value::Bool(true));
         let underline = ("underline", Value::Bool(true));
         let ui = ui(
             DEFAULTS,
             vec![
-                (1, map(&[dim.clone()])),
+                (1, map(&[("dim", Value::Bool(true))])),
                 (
                     2,
                     map(&[
