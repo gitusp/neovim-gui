@@ -130,6 +130,7 @@ fn quote(arg: &OsStr) -> OsString {
 #[cfg(test)]
 mod tests {
     use std::fs;
+    use std::sync::mpsc::RecvTimeoutError;
     use std::time::Duration;
 
     use neovim_gui_core::rpc::{Decoder, Message, Value};
@@ -176,6 +177,37 @@ mod tests {
     fn nvim_starts_in_home_when_the_gui_starts_in_root() {
         let home = env::var_os("HOME").expect("HOME is set");
         assert_eq!(nvim_dir(Path::new("/")), fs::canonicalize(home).unwrap());
+    }
+
+    #[test]
+    fn bytes_from_before_nvim_exits_come_before_exited_and_nothing_follows() {
+        let (tx, output) = mpsc::channel();
+        let args = ["--clean", "-n", "-i", "NONE"].map(OsString::from);
+        let mut nvim = spawn(&args, Path::new(env!("CARGO_MANIFEST_DIR")), move |out| {
+            let _ = tx.send(out);
+        })
+        .expect("spawn nvim through $SHELL -lc");
+        nvim.send(&Request::Command(
+            "call rpcnotify(0, 'bye') | qa!".to_owned(),
+        ));
+        let mut decoder = Decoder::new();
+        loop {
+            match output.recv_timeout(Duration::from_secs(10)) {
+                Ok(Output::Bytes(bytes)) => decoder.push(&bytes),
+                Ok(Output::Exited) => break,
+                Err(_) => panic!("no Exited within 10 s of qa!"),
+            }
+        }
+        assert!(
+            decoder
+                .any(|msg| matches!(msg, Message::Notification { method, .. } if method == "bye")),
+            "bye arrives before Exited"
+        );
+        assert_eq!(
+            output.recv_timeout(Duration::from_secs(1)).err(),
+            Some(RecvTimeoutError::Disconnected),
+            "nothing follows Exited"
+        );
     }
 
     #[test]

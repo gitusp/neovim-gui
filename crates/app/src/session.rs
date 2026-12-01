@@ -97,7 +97,7 @@ impl Session {
 mod tests {
     use std::ffi::OsString;
     use std::path::Path;
-    use std::sync::mpsc::{self, Receiver};
+    use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
     use std::time::{Duration, Instant};
 
     use neovim_gui_core::input::KeyDown;
@@ -218,5 +218,10 @@ mod tests {
         h.send(Request::Command("qa!".to_owned()));
         let deadline = Instant::now() + WAIT;
         while !matches!(h.recv("Exited after qa!", deadline), Output::Exited) {}
+        assert_eq!(
+            h.output.recv_timeout(Duration::from_secs(1)).err(),
+            Some(RecvTimeoutError::Disconnected),
+            "nothing follows Exited"
+        );
     }
 }
