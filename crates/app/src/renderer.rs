@@ -304,24 +304,98 @@ mod tests {
     use neovim_gui_core::rpc::{Message, Value};
 
     use super::*;
-    use crate::frame::Glyphs;
+    use crate::frame::{Glyphs, Kind};
 
-    /// A flushed grid 100 columns wide, with the cursor at the top left.
-    fn ui() -> Ui {
-        let event = |name: &str, args: &[i64]| {
-            let args = args.iter().map(|&n| Value::Int(n)).collect();
+    /// A flushed grid 100 columns wide and 3 rows high, with `texts` one per cell from the top
+    /// left, and the cursor there.
+    fn ui(texts: &[String]) -> Ui {
+        let int = |n: usize| Value::Int(n as i64);
+        let event = |name: &str, args: Vec<Value>| {
             Value::Array(vec![Value::Str(name.to_owned()), Value::Array(args)])
         };
+        let mut params = vec![event("grid_resize", vec![int(1), int(100), int(3)])];
+        for (row, texts) in texts.chunks(100).enumerate() {
+            let cells = texts
+                .iter()
+                .map(|text| Value::Array(vec![Value::Str(text.clone())]))
+                .collect();
+            params.push(event(
+                "grid_line",
+                vec![int(1), int(row), int(0), Value::Array(cells)],
+            ));
+        }
+        params.push(event("grid_cursor_goto", vec![int(1), int(0), int(0)]));
+        params.push(event("flush", vec![]));
         let mut ui = Ui::new();
         ui.handle(&Message::Notification {
             method: "redraw".to_owned(),
-            params: vec![
-                event("grid_resize", &[1, 100, 2]),
-                event("grid_cursor_goto", &[1, 0, 0]),
-                event("flush", &[]),
-            ],
+            params,
         });
         ui
+    }
+
+    /// The glyphs that the last frame built from a flush draws.
+    fn grid_glyphs(renderer: &Renderer) -> usize {
+        let (instances, _) = renderer.frame.as_ref().expect("a frame was drawn");
+        instances.iter().filter(|i| i.kind != Kind::Solid).count()
+    }
+
+    #[test]
+    #[ignore = "fails until a preedit that fills the atlas leaves it uncleared (spec.md 「atlas」)"]
+    fn a_preedit_that_fills_the_atlas_costs_the_grid_none_of_its_glyphs() {
+        // At 100 points and scale 2, these glyphs fill the atlas. Drawn from the shortest up, the
+        // grid fills it up to the glyph the preedit shows, and redrawn in code point order, the
+        // grid keeps them all. A cleared atlas holds fewer of them in that order, where tall and
+        // short glyphs share shelves. The layer has no size, so nothing reaches the screen.
+        let font = Font::load("Menlo:h100", 0);
+        let device = MTLCreateSystemDefaultDevice().expect("the Mac has a Metal device");
+        let mut texts: Vec<String> = ('!'..='~')
+            .chain('\u{A1}'..='\u{17F}')
+            .map(String::from)
+            .collect();
+        texts.sort_by_key(|text| font.rasterize(text, false, false, 2.0).map(|b| b.height));
+        let mut atlas = Atlas::new(&device, &font, 2.0);
+        let fit = texts
+            .iter()
+            .position(|text| {
+                atlas.glyph(text, false, false);
+                atlas.full()
+            })
+            .expect("the glyphs fill the atlas");
+        let shortest_first = ui(&texts[..fit]);
+        let mut grid = texts[..fit].to_vec();
+        grid.sort();
+        let ui = ui(&grid);
+        let mut cleared = Atlas::new(&device, &font, 2.0);
+        let metrics = cleared.metrics;
+        frame::build(&ui, &metrics, &mut cleared);
+        assert!(
+            cleared.full(),
+            "a cleared atlas holds fewer of the grid's glyphs"
+        );
+
+        let preedit = Preedit {
+            text: texts[fit].clone(),
+            cursor_utf16: 0,
+        };
+        // A new preedit shows over the last frame, and a flush draws the grid with it.
+        for flush in [false, true] {
+            let mut renderer = Renderer::new(Gpu::new(), CAMetalLayer::new(), &font, 2.0);
+            renderer.draw(&shortest_first, None);
+            renderer.draw(&ui, None);
+            assert!(!renderer.atlas.full());
+            let drawn = grid_glyphs(&renderer);
+            if flush {
+                renderer.draw(&ui, Some(&preedit));
+            } else {
+                renderer.show(Some(&preedit), Some(&ui));
+            }
+            assert_eq!(
+                grid_glyphs(&renderer),
+                drawn,
+                "the preedit costs the grid none of its glyphs, flush {flush}"
+            );
+        }
     }
 
     #[test]
@@ -330,7 +404,7 @@ mod tests {
         // 40 new kanji fills it. The layer has no size, so nothing reaches the screen.
         let font = Font::load("Menlo:h200", 0);
         let mut renderer = Renderer::new(Gpu::new(), CAMetalLayer::new(), &font, 1.0);
-        let ui = ui();
+        let ui = ui(&[]);
         renderer.draw(&ui, None);
         let kanji: Vec<String> = ('\u{4E00}'..).take(240).map(String::from).collect();
         for text in kanji.chunks(40) {
