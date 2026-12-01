@@ -30,12 +30,15 @@ pub struct Atlas {
     /// 「atlas」).
     undercurl: Option<Glyph>,
     shelf: Shelf,
-    /// Set when an image did not fit, so the caller clears the atlas and builds the frame again.
+    /// The shelf as `clear` leaves it, with only the undercurl in it, if there is one.
+    cleared: Shelf,
+    /// Set when an image that a cleared atlas holds did not fit, so the caller clears the atlas and
+    /// builds the frame again.
     full: bool,
 }
 
 /// The shelf packer's cursor: images go left to right along the current shelf.
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 struct Shelf {
     x: usize,
     y: usize,
@@ -66,6 +69,7 @@ impl Atlas {
             key: String::new(),
             undercurl: None,
             shelf: Shelf::default(),
+            cleared: Shelf::default(),
             full: false,
         };
         atlas.clear();
@@ -94,10 +98,17 @@ impl Atlas {
         self.shelf = Shelf::default();
         self.full = false;
         self.undercurl = undercurl(&self.metrics).and_then(|wave| self.insert(&wave));
+        self.cleared = self.shelf;
     }
 
     pub fn full(&self) -> bool {
         self.full
+    }
+
+    /// Whether `bitmap` fits the atlas as `clear` leaves it.
+    fn fits_cleared(&self, bitmap: &Bitmap) -> bool {
+        let mut shelf = self.cleared;
+        shelf.place(bitmap.width, bitmap.height).is_some()
     }
 
     fn insert(&mut self, bitmap: &Bitmap) -> Option<Glyph> {
@@ -142,11 +153,12 @@ impl Glyphs for Atlas {
         let glyph = match self.font.rasterize(text, bold, italic, self.scale) {
             None => None,
             Some(bitmap) => {
-                let Some(glyph) = self.insert(&bitmap) else {
+                let glyph = self.insert(&bitmap);
+                if glyph.is_none() && self.fits_cleared(&bitmap) {
                     self.full = true;
                     return None;
-                };
-                Some(glyph)
+                }
+                glyph
             }
         };
         self.glyphs.insert(self.key.clone(), glyph);
@@ -178,7 +190,51 @@ impl Shelf {
 
 #[cfg(test)]
 mod tests {
+    use objc2_metal::MTLCreateSystemDefaultDevice;
+
     use super::*;
+
+    fn new_atlas(font: &Font, scale: f64) -> Atlas {
+        let device = MTLCreateSystemDefaultDevice().expect("the Mac has a Metal device");
+        Atlas::new(&device, font, scale)
+    }
+
+    #[test]
+    fn only_a_glyph_that_a_cleared_atlas_holds_asks_for_a_clear() {
+        // At 500 points and scale 2, ﷽ is wider than the atlas. Zapfino's G fits an empty atlas,
+        // but neither right of nor below the undercurl that a cleared atlas holds.
+        let zapfino = Font::load("Zapfino:h500", 0);
+        let mut atlas = new_atlas(&zapfino, 2.0);
+        for text in ["\u{FDFD}", "G", "\u{FDFD}"] {
+            assert_eq!(atlas.glyph(text, false, false), None);
+            assert!(
+                !atlas.full(),
+                "{text} fits no cleared atlas, so a clear would not help it"
+            );
+        }
+
+        // Cells 2200 pixels wide leave no undercurl, so a cleared atlas is empty. d finds no room
+        // right of or below G, but it fits an empty atlas.
+        let mut wide = zapfino.clone();
+        wide.cell.0 = 1100.0;
+        let mut atlas = new_atlas(&wide, 2.0);
+        assert_eq!(atlas.undercurl(), None);
+        assert!(atlas.glyph("G", false, false).is_some());
+        assert_eq!(atlas.glyph("d", false, false), None);
+        assert!(atlas.full(), "d asks for a clear");
+
+        let mut atlas = new_atlas(&Font::load("Menlo:h400", 0), 1.0);
+        let unfit = ('!'..='~')
+            .map(String::from)
+            .find(|text| atlas.glyph(text, false, false).is_none() && atlas.full())
+            .expect("the printable ASCII glyphs at 400 points fill the atlas");
+        atlas.clear();
+        assert!(!atlas.full());
+        assert!(
+            atlas.glyph(&unfit, false, false).is_some(),
+            "{unfit} fits once the atlas is cleared"
+        );
+    }
 
     #[test]
     fn shelves_fill_left_to_right_then_top_to_bottom_until_full() {
