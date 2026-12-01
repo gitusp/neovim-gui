@@ -12,10 +12,8 @@ use neovim_gui_core::rpc::{self, Request};
 
 pub enum Output {
     Bytes(Vec<u8>),
-    Exited,
-    /// Comes in place of `Exited` when the process ended before it wrote a single byte, so there
-    /// is no nvim to show (spec.md 「起動できないとき」).
-    Failed(ExitStatus),
+    /// The exit status of nvim's process, or why it cannot be read.
+    Exited(io::Result<ExitStatus>),
 }
 
 pub struct Nvim {
@@ -29,8 +27,8 @@ pub struct Nvim {
 /// Starts `nvim --embed` through `$SHELL -lc`, so nvim sees the PATH from the login shell (R1.1).
 /// `from` is the GUI's working directory, and nvim starts there, or in `$HOME` when `from` is `/`
 /// (R1.8).
-/// A reader thread hands each read of nvim's stdout to `on_output`, then `Output::Exited` or
-/// `Output::Failed` once, after nvim's process ends (spec.md 「スレッド」).
+/// A reader thread hands each read of nvim's stdout to `on_output`, then `Output::Exited` once,
+/// after nvim's process ends (spec.md 「スレッド」).
 pub fn spawn(
     args: &[OsString],
     from: &Path,
@@ -70,18 +68,11 @@ pub fn spawn(
 
     let reaped = Arc::clone(&child);
     thread::spawn(move || {
-        let mut silent = true;
-        let read = read_until_exit(&mut stdout, pid, &mut |output| {
-            silent = false;
-            on_output(output);
-        });
-        if let Err(err) = read {
+        if let Err(err) = read_until_exit(&mut stdout, pid, &mut on_output) {
             eprintln!("neovim-gui: cannot read nvim's stdout: {err}");
         }
-        on_output(match reaped.lock().unwrap().wait() {
-            Ok(status) if silent => Output::Failed(status),
-            _ => Output::Exited,
-        });
+        let status = reaped.lock().unwrap().wait();
+        on_output(Output::Exited(status));
     });
 
     Ok(Nvim {
@@ -327,9 +318,7 @@ mod tests {
         loop {
             match output.recv_timeout(Duration::from_secs(10)) {
                 Ok(Output::Bytes(bytes)) => decoder.push(&bytes),
-                Ok(Output::Exited | Output::Failed(_)) => {
-                    panic!("nvim exited before it sent getcwd()")
-                }
+                Ok(Output::Exited(_)) => panic!("nvim exited before it sent getcwd()"),
                 Err(_) => panic!("no getcwd() from nvim within 10 s"),
             }
             for msg in decoder.by_ref() {
@@ -371,8 +360,7 @@ mod tests {
         loop {
             match output.recv_timeout(Duration::from_secs(10)) {
                 Ok(Output::Bytes(bytes)) => decoder.push(&bytes),
-                Ok(Output::Exited) => break,
-                Ok(Output::Failed(status)) => panic!("nvim wrote nothing and ended with {status}"),
+                Ok(Output::Exited(_)) => break,
                 Err(_) => panic!("no Exited within 10 s of qa!"),
             }
         }
@@ -389,7 +377,7 @@ mod tests {
     }
 
     #[test]
-    fn a_process_that_writes_nothing_ends_with_failed_and_its_status() {
+    fn exited_carries_the_exit_status() {
         let (tx, output) = mpsc::channel();
         let args = ["--clean", "-n", "-i", "NONE", "--badflag"].map(OsString::from);
         let _nvim = spawn(&args, Path::new(env!("CARGO_MANIFEST_DIR")), move |out| {
@@ -397,15 +385,16 @@ mod tests {
         })
         .expect("spawn nvim through $SHELL -lc");
         match output.recv_timeout(Duration::from_secs(10)) {
-            Ok(Output::Failed(status)) => assert_eq!(status.code(), Some(1)),
+            Ok(Output::Exited(status)) => {
+                assert_eq!(status.expect("the exit status").code(), Some(1));
+            }
             Ok(Output::Bytes(bytes)) => panic!("nvim wrote {} bytes", bytes.len()),
-            Ok(Output::Exited) => panic!("Exited, though nvim wrote nothing"),
-            Err(_) => panic!("no Failed within 10 s"),
+            Err(_) => panic!("no Exited within 10 s"),
         }
         assert_eq!(
             output.recv_timeout(Duration::from_secs(1)).err(),
             Some(RecvTimeoutError::Disconnected),
-            "nothing follows Failed"
+            "nothing follows Exited"
         );
     }
 

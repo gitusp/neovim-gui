@@ -109,5 +109,3 @@ harness = false
 [[test]]
 name = "cannot_start"
 harness = false
-# Off until the GUI judges that nvim started by its answer to GetApiInfo.
-test = false

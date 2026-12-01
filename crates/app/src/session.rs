@@ -50,6 +50,12 @@ impl Session {
         self.at_flush
     }
 
+    /// Whether nvim has answered `GetApiInfo`, which shows that nvim started (spec.md
+    /// 「起動できないとき」).
+    pub fn answered(&self) -> bool {
+        self.api_info.is_none()
+    }
+
     pub fn push(&mut self, bytes: &[u8]) {
         self.decoder.push(bytes);
     }
@@ -138,9 +144,7 @@ mod tests {
             while !self.session.until_last_flush(&mut effects) {
                 match self.recv(what, deadline) {
                     Output::Bytes(bytes) => self.session.push(&bytes),
-                    Output::Exited | Output::Failed(_) => {
-                        panic!("nvim exited while waiting for {what}")
-                    }
+                    Output::Exited(_) => panic!("nvim exited while waiting for {what}"),
                 }
             }
             assert_eq!(effects, [], "Input has no preedit to discard");
@@ -219,7 +223,7 @@ mod tests {
 
         h.send(Request::Command("qa!".to_owned()));
         let deadline = Instant::now() + WAIT;
-        while !matches!(h.recv("Exited after qa!", deadline), Output::Exited) {}
+        while !matches!(h.recv("Exited after qa!", deadline), Output::Exited(_)) {}
         assert_eq!(
             h.output.recv_timeout(Duration::from_secs(1)).err(),
             Some(RecvTimeoutError::Disconnected),

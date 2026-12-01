@@ -212,22 +212,32 @@ fn forward(inbox: &Arc<Inbox>, output: Output) {
                 DispatchQueue::main().exec_async(move || on_output(&inbox));
             }
         }
-        // R1.4
-        Output::Exited => DispatchQueue::main().exec_async(|| {
+        // R1.4. The blocks for every byte the process wrote ran before this one, so the session
+        // knows whether nvim answered (R1.9).
+        Output::Exited(status) => DispatchQueue::main().exec_async(move || {
             let mtm = MainThreadMarker::new().expect("the main queue runs on the main thread");
+            let (answered, command, activate) = with_app(|app| {
+                (
+                    app.session.answered(),
+                    app.session.nvim.command.clone(),
+                    app.activate,
+                )
+            });
+            if !answered {
+                let status = match status {
+                    Ok(status) => status.to_string(),
+                    Err(err) => format!("a status that cannot be read ({err})"),
+                };
+                fail(
+                    &format!(
+                        "{command} ended with {status} before nvim answered. Run it in a \
+                         terminal to see why."
+                    ),
+                    activate,
+                );
+            }
             with_app(|app| app.nvim_exited = true);
             NSApplication::sharedApplication(mtm).terminate(None);
-        }),
-        Output::Failed(status) => DispatchQueue::main().exec_async(move || {
-            let (command, activate) =
-                with_app(|app| (app.session.nvim.command.clone(), app.activate));
-            fail(
-                &format!(
-                    "{command} ended with {status} before nvim wrote anything. Run it in a \
-                     terminal to see why."
-                ),
-                activate,
-            );
         }),
     }
 }
