@@ -202,7 +202,8 @@ fn wide(ui: &Ui, (row, col): (u16, u16)) -> bool {
     col + 1 < ui.size().0 && ui.cell(row, col + 1).is_empty()
 }
 
-/// The cell's text, centered on the one or two cells it spans (spec.md 「セルの位置」).
+/// The cell's text, centered on the one or two cells it spans (spec.md 「セルの位置」). A space
+/// draws nothing and never reaches the atlas (spec.md 「描画」).
 fn text(
     ui: &Ui,
     metrics: &Metrics,
@@ -211,7 +212,7 @@ fn text(
     color: u32,
 ) -> Option<Instance> {
     let text = ui.cell(row, col);
-    if text.is_empty() {
+    if text.is_empty() || text == " " {
         return None;
     }
     let hl = ui.hl(row, col);
