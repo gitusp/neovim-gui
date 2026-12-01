@@ -266,7 +266,6 @@ pub fn text(
     }
 }
 
-/// The character of a text that has exactly one.
 fn only_char(text: &str) -> Option<char> {
     let mut chars = text.chars();
     match (chars.next(), chars.next()) {
@@ -517,9 +516,8 @@ pub fn box_drawing(text: &str) -> Option<BoxDrawing> {
     Some(shape)
 }
 
-/// A box drawing character's lines over `span`. Each line runs through the band that the cell's
-/// edge and size alone decide, so lines in neighboring cells meet. An arc's curve is the image
-/// that `glyphs` has for `text` with neither bold nor italic (spec.md 「罫線」).
+/// A box drawing character's lines over `span`. An arc's curve is the image that `glyphs` has for
+/// `text` with neither bold nor italic (spec.md 「罫線」).
 fn box_lines(
     text: &str,
     shape: BoxDrawing,
@@ -531,7 +529,6 @@ fn box_lines(
 ) {
     let [x, y, width, height] = span;
     let t = metrics.box_line as f32;
-    // The band `s` pixels thick across the `length` pixels from `start`, as its two edges.
     let band = |start: f32, length: f32, s: f32| {
         let from = start + ((length - s) / 2.0).round();
         [from, from + s]
@@ -587,7 +584,6 @@ fn box_lines(
             let size = metrics.arc_size() as f32;
             let [x0, x1] = band(x, width, t);
             let [y0, y1] = band(y, height, t);
-            // The square's corner away from the arms sits on the bands' outer corner.
             let left = if corner.right { x0 } else { x1 - size };
             let top = if corner.down { y0 } else { y1 - size };
             let across = if corner.right {
@@ -672,8 +668,7 @@ mod tests {
         box_line: 1,
     };
 
-    /// Hands out a 6x14 image per text, in another atlas row when bold or italic. The advance
-    /// comes from the table, or 10 (one cell).
+    /// Hands out a 6x14 image per text. The advance comes from the table, or 10 (one cell).
     struct FakeGlyphs {
         advances: Vec<(&'static str, f64)>,
     }
@@ -1248,8 +1243,6 @@ mod tests {
         );
     }
 
-    /// A grid of `rows`, one character per cell, all in hl 1 defined as `attr`. The cursor is
-    /// hidden.
     fn grid(attr: Value, rows: &[&str]) -> Ui {
         let mut ui = ui(DEFAULTS, vec![(1, attr)], vec![]);
         let cols = rows
@@ -1284,8 +1277,6 @@ mod tests {
         xs.flat_map(|x| ys.clone().map(move |y| (x, y))).collect()
     }
 
-    /// The pixels that the frame's Solid instances cover. Each one must be in `color` and sit on
-    /// whole pixels.
     fn solid_pixels(frame: &[Instance], color: u32) -> BTreeSet<(i32, i32)> {
         let mut covered = BTreeSet::new();
         for i in of_kind(frame, Kind::Solid) {
@@ -1305,8 +1296,6 @@ mod tests {
             ("italic", Value::Bool(true)),
         ]);
         let ui = grid(red_bold_italic, &["│", "│"]);
-        // In a 13-pixel cell, the 1-pixel band starts round(12 / 2) = 6 pixels in, and the
-        // 2-pixel band round(11 / 2) = 6 pixels in.
         for (t, band) in [(1, 6..7), (2, 6..8)] {
             let metrics = Metrics {
                 cell: (13.0, 33.0),
@@ -1322,8 +1311,6 @@ mod tests {
         }
     }
 
-    /// The arm at the up, right, down, and left edge of each box drawing character but the
-    /// dashes, from its Unicode name: `.` none, `l` light, `h` heavy, `d` double.
     const ARMS: &str = "
         ─ .l.l  ━ .h.h  │ l.l.  ┃ h.h.  ┌ .ll.  ┍ .hl.  ┎ .lh.  ┏ .hh.
         ┐ ..ll  ┑ ..lh  ┒ ..hl  ┓ ..hh  └ ll..  ┕ lh..  ┖ hl..  ┗ hh..
@@ -1346,9 +1333,6 @@ mod tests {
     fn each_line_reaches_the_cell_edges_in_exactly_the_band_of_its_arm() {
         let padding = 12;
         for cell in [(11.6_f64, 21.4_f64), (13.0, 26.0)] {
-            // The cell at (0, 0) is round(11.6) x round(21.4) = 12 x 21, or 13 x 26 pixels. In
-            // both, an arc's straight parts are at least 1 pixel long, so only they reach the
-            // edges.
             let (width, height) = (cell.0.round() as i32, cell.1.round() as i32);
             let (x0, y0) = (padding, padding);
             let (x1, y1) = (x0 + width, y0 + height);
@@ -1363,7 +1347,6 @@ mod tests {
                     let from = start + (f64::from(length - s) / 2.0).round() as i32;
                     from..from + s
                 };
-                // The pixels along an edge from `start` that an arm covers.
                 let arm = |kind: char, start: i32, length: i32| -> BTreeSet<i32> {
                     match kind {
                         '.' => BTreeSet::new(),
@@ -1399,10 +1382,7 @@ mod tests {
 
     #[test]
     fn lines_in_neighboring_cells_meet_with_no_gap() {
-        // Columns 0 and 1 are 8 and 7 pixels wide, and rows 0 and 1 are 17 and 16 pixels high.
         let ui = grid(map(&[]), &["─┼", " │"]);
-        // Row 0's band starts round((17 - t) / 2) pixels down, and column 1's round((7 - t) / 2)
-        // pixels right of 8.
         for (t, across, down) in [(1, 8..9, 11..12), (2, 8..10, 11..13)] {
             let metrics = Metrics {
                 cell: (7.5, 16.5),
@@ -1426,14 +1406,10 @@ mod tests {
             ..METRICS
         };
         let ui = grid(map(&[]), &["┄╏"]);
-        // ┄'s dash k runs from round(18 (4k + 1) / 12) to round(18 (4k + 3) / 12). Each end is a
-        // half, which rounds up: 1.5, 4.5, 7.5, 10.5, 13.5, and 16.5.
         let mut want = BTreeSet::new();
         for xs in [2..5, 8..11, 14..17] {
             want.extend(pixels(xs, 16..17));
         }
-        // ╏ runs from round(33 / 8) = 4 to round(99 / 8) = 12, and from round(165 / 8) = 21 to
-        // round(231 / 8) = 29, in the heavy band round(16 / 2) = 8 pixels right of 18.
         for ys in [4..12, 21..29] {
             want.extend(pixels(26..28, ys));
         }
@@ -1446,7 +1422,6 @@ mod tests {
     #[test]
     fn a_wide_box_drawing_character_centers_its_lines_on_both_cells() {
         let ui = ui(DEFAULTS, vec![], vec![cell("┼", 0), cell("", 0)]);
-        // The span is 20 x 20, so both bands start round(19 / 2) = 10 pixels in.
         let mut want = pixels(0..20, 10..11);
         want.extend(pixels(10..11, 0..20));
         assert_eq!(
@@ -1464,8 +1439,6 @@ mod tests {
             cursor_of(&mut ui),
             [
                 (Kind::Solid, [10.0, 0.0, 10.0, 20.0], rgba(0xff0000)),
-                // The right arm starts round(10 / 2) = 5 pixels in, round(19 / 2) = 10 pixels
-                // down.
                 (Kind::Solid, [15.0, 10.0, 5.0, 1.0], rgba(0x202020)),
             ]
         );
@@ -1493,9 +1466,6 @@ mod tests {
         ]);
         let ui = grid(red_bold_italic, &["╭╮╯╰"]);
         let frame = build(&ui, &metrics, &mut glyphs());
-        // Each cell is 13 x 33, so the vertical band starts round(12 / 2) = 6 pixels in, the
-        // horizontal band round(32 / 2) = 16 pixels down, and the square is floor(13 / 2) = 6
-        // pixels on a side. Bold and italic still take the regular image.
         assert_eq!(
             masks(&frame),
             [
@@ -1534,15 +1504,12 @@ mod tests {
         };
         let ui = ui(DEFAULTS, vec![], vec![cell("╭", 0), cell("", 0)]);
         let frame = build(&ui, &metrics, &mut glyphs());
-        // The span is 26 pixels wide, so the vertical band starts round(25 / 2) = 13 pixels in.
-        // The square stays floor(13 / 2) = 6 pixels on a side.
         assert_eq!(masks(&frame), [([13.0, 16.0, 6.0, 6.0], REGULAR_IMAGE)]);
         let mut want = pixels(19..26, 16..17);
         want.extend(pixels(13..14, 22..33));
         assert_eq!(solid_pixels(&frame, DEFAULTS.0), want);
     }
 
-    /// An atlas with no room for any image.
     struct NoImages;
 
     impl Glyphs for NoImages {
@@ -1559,8 +1526,6 @@ mod tests {
     fn an_arc_with_no_curve_image_draws_its_straight_parts() {
         let ui = grid(map(&[]), &["╯"]);
         let frame = build(&ui, &METRICS, &mut NoImages);
-        // In a 10 x 20 cell, the bands start round(9 / 2) = 5 pixels in and round(19 / 2) = 10
-        // pixels down, and the square is 5 pixels on a side.
         let mut want = pixels(0..1, 10..11);
         want.extend(pixels(5..6, 0..6));
         assert_eq!(solid_pixels(&frame, DEFAULTS.0), want);
@@ -1569,11 +1534,8 @@ mod tests {
 
     #[test]
     fn a_rounded_box_meets_its_curves_with_no_gap() {
-        // Columns are 8, 7, and 8 pixels wide, rows 17, 16, and 17 pixels high, and the squares 3
-        // pixels on a side.
         let ui = grid(map(&[]), &["╭─╮", "│ │", "╰─╯"]);
         let size = 3;
-        // The vertical bands of columns 0 and 2, and the horizontal bands of rows 0 and 2.
         for (t, [left, right], [top, bottom]) in [(1, [4, 19], [8, 41]), (2, [3, 18], [8, 41])] {
             let metrics = Metrics {
                 cell: (7.5, 16.5),

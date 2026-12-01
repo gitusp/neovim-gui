@@ -281,7 +281,7 @@ pub fn arc(corner: Corner, metrics: &Metrics) -> Option<Bitmap> {
     let size = metrics.arc_size();
     let (side, thickness) = (size as f64, f64::from(metrics.box_line));
     let radius = side - thickness / 2.0;
-    // CoreGraphics puts y = 0 at the bottom row. The bitmap clips the circle to a quarter.
+    // CoreGraphics puts y = 0 at the bottom row.
     let center = CGPoint::new(
         if corner.right { side } else { 0.0 },
         if corner.down { 0.0 } else { side },

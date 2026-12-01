@@ -317,7 +317,6 @@ mod tests {
         let font = menlo.rasterize("╭", false, false, 2.0).unwrap();
         assert_ne!((font.width, font.height), (size as usize, size as usize));
 
-        // A NaN cell leaves no bitmap for the curve, and a clear would not help.
         let mut nan = menlo.clone();
         nan.cell = (f64::NAN, f64::NAN);
         let mut atlas = new_atlas(&nan, 2.0);
