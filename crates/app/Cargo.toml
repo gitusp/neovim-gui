@@ -55,7 +55,6 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
 	"NSArray",
 	"NSAttributedString",
 	"NSDictionary",
-	"NSError",
 	"NSGeometry",
 	"NSNotification",
 	"NSObject",
@@ -66,7 +65,6 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
 ] }
 objc2-metal = { version = "0.3", default-features = false, features = [
 	"std",
-	"MTLAllocation",
 	"MTLBuffer",
 	"MTLCommandBuffer",
 	"MTLCommandEncoder",
@@ -94,13 +92,10 @@ objc2-quartz-core = { version = "0.3", default-features = false, features = [
 unicode-width = "0.2"
 
 [dev-dependencies]
-dispatch2 = { version = "0.3", default-features = false, features = ["std", "objc2"] }
+dispatch2 = { version = "0.3", default-features = false, features = ["objc2"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSGraphicsContext"] }
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["CGWindow"] }
-objc2-foundation = { version = "0.3", default-features = false, features = [
-	"NSNotification",
-	"NSProcessInfo",
-] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSProcessInfo"] }
 
 [[test]]
 name = "appkit"
