@@ -126,7 +126,74 @@ pub fn encode(id: u32, request: &Request) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
+    use std::process::Command;
+    use std::{env, thread};
+
     use super::*;
+
+    const CHILD: &str = "NEOVIM_GUI_CORE_TEST_CHILD";
+
+    /// A stack overflow aborts the whole test binary, so the decoding runs in a child process of
+    /// it, on a thread with the 8 MiB stack of the GUI's main thread.
+    #[test]
+    #[ignore = "fails until the decoder stops at 64 levels (D32)"]
+    fn a_value_past_64_levels_ends_in_nil_and_leaves_the_stack_alone() {
+        if env::var_os(CHILD).is_none() {
+            let name = "rpc::tests::a_value_past_64_levels_ends_in_nil_and_leaves_the_stack_alone";
+            let child = Command::new(env::current_exe().unwrap())
+                .args([name, "--exact", "--include-ignored"])
+                .env(CHILD, "1")
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&child.stdout);
+            assert!(
+                child.status.success() && stdout.contains("1 passed"),
+                "{}\n{stdout}{}",
+                child.status,
+                String::from_utf8_lossy(&child.stderr)
+            );
+            return;
+        }
+        let e_with_two_params = [0x93, 0x02, 0xa1, b'e', 0x92];
+        let arrays_of_one = vec![0x91; 100_000];
+        let map_k_to_v = [0x81, 0xa1, b'k', 0xa1, b'v'];
+        let seven = [0x07];
+        let g_with_one_param = [0x93, 0x02, 0xa1, b'g', 0x91];
+        let empty_array_in_62 = [&[0x91; 62][..], &[0x90]].concat();
+        let bytes = [
+            &e_with_two_params[..],
+            &arrays_of_one,
+            &map_k_to_v,
+            &seven,
+            &g_with_one_param,
+            &empty_array_in_62,
+        ]
+        .concat();
+        let decode = move || {
+            let mut decoder = Decoder::new();
+            decoder.push(&bytes);
+            let messages: Vec<Message> = decoder.collect();
+            // The notification and its params are levels 1 and 2, so 62 arrays stay.
+            let kept = (0..62).fold(Value::Nil, |inner, _| Value::Array(vec![inner]));
+            let notification = |method: &str, params| Message::Notification {
+                method: method.to_owned(),
+                params,
+            };
+            assert_eq!(
+                messages,
+                [
+                    notification("e", vec![kept.clone(), Value::Int(7)]),
+                    notification("g", vec![kept])
+                ]
+            );
+        };
+        thread::Builder::new()
+            .stack_size(8 << 20)
+            .spawn(decode)
+            .unwrap()
+            .join()
+            .unwrap();
+    }
 
     #[test]
     fn yields_only_the_three_message_shapes_however_the_bytes_are_split() {
