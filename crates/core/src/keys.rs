@@ -55,10 +55,10 @@ pub fn encode(ev: &KeyEvent) -> Option<String> {
     }
     let base = printable(&ev.chars_ignoring_mods)?;
     let mut chars = base.chars();
-    if let (Some(c), None, true) = (chars.next(), chars.next(), m.ctrl) {
-        if c.is_ascii_alphabetic() {
-            return Some(notation(m, m.shift, &c.to_ascii_uppercase().to_string()));
-        }
+    if let (Some(c), None, true) = (chars.next(), chars.next(), m.ctrl)
+        && c.is_ascii_alphabetic()
+    {
+        return Some(notation(m, m.shift, &c.to_ascii_uppercase().to_string()));
     }
     let name = match base {
         "<" => "lt",

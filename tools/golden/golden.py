@@ -24,7 +24,8 @@ GOLDEN = ROOT / "golden"
 REDRAW = GOLDEN / "redraw"
 CMDTYPE_HOOK = ROOT / "crates" / "core" / "src" / "cmdtype_hook.lua"
 NVIM = "nvim"
-NVIM_ARGS = ["--embed", "--clean", "-n", "-i", "NONE", "--cmd", "set shell=/bin/sh shortmess+=I"]
+CLEAN = ["--clean", "-n", "-i", "NONE"]
+NVIM_ARGS = ["--embed", *CLEAN, "--cmd", "set shell=/bin/sh shortmess+=I"]
 
 # A step is over once nvim has answered the step's request, has written only
 # whole messages, and then writes nothing for QUIET seconds. Measured on nvim
@@ -36,6 +37,13 @@ TIMEOUT = 10.0
 
 class Fail(Exception):
     pass
+
+
+def load_toml(path):
+    try:
+        return tomllib.loads(path.read_text())
+    except tomllib.TOMLDecodeError as e:
+        raise Fail(f"{path.relative_to(ROOT)}: {e}")
 
 
 # ---------------------------------------------------------------- msgpack
@@ -568,7 +576,7 @@ def check_probe(probe, replay):
 
 def record_scenario(name):
     """Run one scenario. Returns {file name: bytes}, or raises Fail."""
-    sc = tomllib.loads((REDRAW / name / "scenario.toml").read_text())
+    sc = load_toml(REDRAW / name / "scenario.toml")
     cols, rows = sc["size"]
     steps = [("startup", [cols, rows])] + [step_request(s) for s in sc.get("step", [])]
     probes = sc.get("probe", [])
@@ -685,9 +693,9 @@ def check_text(expect, original):
 
 
 def key_expectations():
-    keys = tomllib.loads((GOLDEN / "keys.toml").read_text())
+    keys = load_toml(GOLDEN / "keys.toml")
     found = [(f"keys.toml {k['name']}", k["expect"]) for k in keys.get("key", []) if "expect" in k]
-    cases = tomllib.loads((GOLDEN / "input.toml").read_text())
+    cases = load_toml(GOLDEN / "input.toml")
     for case in cases.get("case", []):
         for step in case.get("step", []):
             for effect in step.get("expect", []):
@@ -705,7 +713,7 @@ def scenario_names():
 
 
 def nvim_version():
-    out = subprocess.run([NVIM, "--version"], capture_output=True, text=True, check=True).stdout
+    out = subprocess.run([NVIM, *CLEAN, "--version"], capture_output=True, text=True, check=True).stdout
     return out.splitlines()[0].strip()
 
 
@@ -815,6 +823,10 @@ def main():
     except Fail as e:
         sys.stdout.flush()
         print(f"golden.py {args.command}: {e}", file=sys.stderr)
+        return 1
+    except Exception as e:
+        sys.stdout.flush()
+        print(f"golden.py {args.command}: {type(e).__name__}: {e}", file=sys.stderr)
         return 1
     return 0
 

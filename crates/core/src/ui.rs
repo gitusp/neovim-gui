@@ -53,6 +53,7 @@ pub fn flushes(msg: &Message) -> bool {
     }
 }
 
+#[derive(Default)]
 pub struct Ui {
     grid: Grid,
     hl: Vec<HlAttr>,
@@ -71,21 +72,7 @@ pub struct Ui {
 
 impl Ui {
     pub fn new() -> Ui {
-        Ui {
-            grid: Grid::default(),
-            hl: Vec::new(),
-            default_colors: (0, 0, 0),
-            cursor: (0, 0),
-            busy: false,
-            mode: String::new(),
-            mode_idx: 0,
-            cmdtype: String::new(),
-            cursor_style_enabled: false,
-            mode_info: Vec::new(),
-            guifont: String::new(),
-            linespace: 0,
-            title: String::new(),
-        }
+        Ui::default()
     }
 
     /// Returns true when `msg` was a redraw notification that contained `flush`.
