@@ -17,7 +17,8 @@ pub const SIZE: usize = 2048;
 /// The empty pixels between images, so linear sampling never reaches a neighbor.
 const GAP: usize = 1;
 
-/// The most keys the atlas remembers, since a key with no image takes no room in it (D31).
+/// Past this many keys, the atlas remembers no new key with no image, since such a key takes no
+/// room in it (D31).
 const MAX_KEYS: usize = 65536;
 
 /// Glyph images for one font at one backing scale, packed into one BGRA8 texture.
@@ -35,8 +36,8 @@ pub struct Atlas {
     shelf: Shelf,
     /// The shelf as `clear` leaves it, with only the undercurl in it, if there is one.
     cleared: Shelf,
-    /// Set when an image that a cleared atlas holds did not fit, or a new key came past
-    /// `MAX_KEYS`, so the caller clears the atlas and builds the frame again.
+    /// Set when an image that a cleared atlas holds did not fit, or a new key with no image came
+    /// past `MAX_KEYS`, so the caller clears the atlas and builds the frame again.
     full: bool,
 }
 
@@ -153,10 +154,6 @@ impl Glyphs for Atlas {
         if let Some(glyph) = self.glyphs.get(&self.key) {
             return *glyph;
         }
-        if self.glyphs.len() == MAX_KEYS {
-            self.full = true;
-            return None;
-        }
         let glyph = match self.font.rasterize(text, bold, italic, self.scale) {
             None => None,
             Some(bitmap) => {
@@ -168,6 +165,10 @@ impl Glyphs for Atlas {
                 glyph
             }
         };
+        if glyph.is_none() && self.glyphs.len() >= MAX_KEYS {
+            self.full = true;
+            return None;
+        }
         self.glyphs.insert(self.key.clone(), glyph);
         glyph
     }
@@ -244,7 +245,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "fails until a glyph past 65536 keys still draws (D31)"]
     fn past_65536_keys_only_a_new_key_with_no_image_asks_for_a_clear() {
         let mut atlas = new_atlas(&Font::load("Menlo:h12", 0), 1.0);
         // A space and two of the 256 variation selectors draw nothing, so these 65536 keys take no
