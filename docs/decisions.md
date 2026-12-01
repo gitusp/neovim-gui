@@ -1176,6 +1176,48 @@ GUI が起動を `GetApiInfo` の返事で判断する規則 ([D29](#d29-csh-と
 - shell の stdout を `/dev/null` にする。pipe から外れるのは同じだが、ターミナルから起動した GUI でも、設定が stdout に書いたものを読めなくなる。
 - `/bin/sh -c 'exec 3<&0 4>&1 </dev/null >&2 "$SHELL" -lc …'` のように、別の shell で fd を移してから login shell を起動する。`pre_exec` はいらないが、起動のたびに shell をもう 1 つ起動する。`HOME`、`USER`、`SHELL`、`TERM`、`PATH` だけの環境で、`/bin/sh -c 'exec /usr/bin/true'` と `/usr/bin/true` を、先に 2 回捨ててから 15 回ずつ、2 組測った。組ごとの中央値は 3.96–4.01 ms と 1.68–1.81 ms で、約 2.2 ms 遅かった。すべての回の範囲は 3.70–4.19 ms と 1.47–1.93 ms だった。
 
+## D35 ブロック要素はフォントの字形でなく矩形で描く
+
+GitHub issue #53 で、`:terminal` の中の Claude Code のロゴが少し崩れていると報告があった。ロゴは `▐▛███▜▌`、`▝▜█████▛▘`、`▘▘ ▝▝` の 3 行で、どの文字も U+2580 から U+259F のブロック要素である。issue の画像では、列の境目に縦の筋が、行の境目に横の筋が見えた。
+
+2026-12-01 に、macOS 27.0.1 で調べた。`guifont` は `PlemolJP Console NF Medium:h12:w7`、`linespace` は 2 である。CoreText で測った大きさは次のとおりである。
+
+| | 幅 | 高さ |
+|---|---|---|
+| セル | 7 pt (`w7`) | 16.1 pt (ascent 11.4 + descent 2.7 + `linespace` 2) |
+| `█` の字形 | 6.336 pt | 15.144 pt (baseline の 4.08 pt 下から 11.064 pt 上まで) |
+
+- GUI の `Font::load`、`Font::rasterize`、`frame::place` を通して、3 × 3 個の `█` を表示倍率 2 で重ね、画素ごとに覆う割合を求めた。結果は実行で変わらないので、各条件 1 回とした。
+- 列の境目ごとに、覆う割合が 0% の画素と 67% の画素が 1 つずつできた。行の境目には、2 から 3 ピクセルの隙間ができた。
+- issue の画像では、列の周期が 14 ピクセルで、そのうち 12 ピクセルが前景色だった。行は、前景色が 30 ピクセル、隙間が 3 ピクセルだった。どちらも計算と合う。
+- 隙間からはセルの背景色が見える。Claude Code はロゴの背景を黒にするので、筋は黒く見えた。
+
+設定を変えても、隙間かはみ出しが残る。
+
+| 設定 | 列の境目 | 行の境目 |
+|---|---|---|
+| `w7`、`linespace` 2 | 0% の画素と 67% の画素 | 2 から 3 ピクセルの隙間 |
+| `linespace` 2 だけ | 一部の列の右端に 67% の画素が 1 つ | 2 から 3 ピクセルの隙間 |
+| `w7` だけ | 0% の画素と 67% の画素 | 隙間はない。字形は下のセルへ 3 ピクセルはみ出す |
+| どちらもなし | 一部の列の右端に 67% の画素が 1 つ | 隙間はない。字形は下のセルへ 3 ピクセルはみ出す |
+| 起動時のフォント (Menlo 12 pt) | 一部の列の右端に 76% の画素が 1 つ | 3 から 4 ピクセルの隙間 |
+
+- Menlo の `█` の高さは 12.23 pt で、行の高さ 13.97 pt より低い。設定がなくても、行の間に隙間ができる。
+- このマシンでは、CoreText は `SF Mono` という名前のフォントを見つけなかった。そのため、起動時のフォントは Menlo になる。
+- 字形の大きさはフォントの設計で決まる。セルの大きさは、`wN`、`0` の送り幅、ascent、descent、leading、`linespace` で決まる。両者が一致する保証はない。
+
+WezTerm は、`custom_block_glyphs` が既定で true である。このとき WezTerm は、ブロック要素と罫線を、フォントを使わずに自分で描く。
+
+そこで GUI も、ブロック要素を、セルを 8 等分した位置で区切った矩形で描く ([spec.md のブロック要素](spec.md#ブロック要素-r410))。
+
+- 辺の位置はピクセルに丸める。セルの境目もピクセルに揃っているので、隣のセルとの間に隙間も重なりもできない。
+- 字形を使わないので、フォントと `linespace` によらず、セルの高さ全体を埋める。
+- `░`、`▒`、`▓` は、前景色を不透明度 25%、50%、75% で重ねる。点の模様にはしない。模様の細かさを決める根拠がないからである。
+- bold と italic は形を変えない。矩形はすでにセルを埋めているので、太らせる余地がない。傾けると、隣のセルとの間に隙間ができる。
+- `ambiwidth=double` のときに 2 セルで送られる文字を、`strdisplaywidth()` で数えた。nvim 0.12.6 を `--clean -n -i NONE` で起動した (1 回)。U+2580 から U+258F と U+2592 から U+2595 の 20 文字が 2 セルだった。2 セルの文字は、2 セル分の横幅を 8 等分する。
+
+罫線 (U+2500 から U+257F) にも同じ問題がある。`w7` と `linespace` 2 では、`│` も行の境目ごとに 2 から 3 ピクセル途切れた。nvim 0.12.6 の縦分割線の既定の文字は `│` である (`--clean -n -i NONE` で 1 回確かめた)。罫線を矩形で描くには、線の太さ、二重線の間隔、破線の数を GUI が決める必要がある。弧と斜線は矩形では描けない。そのため、罫線はこの判断とは別に扱う。
+
 ## 出典
 
 - [winit PR #4374](https://github.com/rust-windowing/winit/pull/4374)
@@ -1197,3 +1239,4 @@ GUI が起動を `GetApiInfo` の返事で判断する規則 ([D29](#d29-csh-と
 - [WezTerm wezterm-font/src/parser.rs](https://github.com/wezterm/wezterm/blob/main/wezterm-font/src/parser.rs)
 - [WezTerm wezterm-font/src/lib.rs](https://github.com/wezterm/wezterm/blob/main/wezterm-font/src/lib.rs)
 - [vim-fugitive autoload/fugitive.vim (3b753cf)](https://github.com/tpope/vim-fugitive/blob/3b753cf8c6a4dcde6edee8827d464ba9b8c4a6f0/autoload/fugitive.vim)
+- [WezTerm custom_block_glyphs](https://wezterm.org/config/lua/config/custom_block_glyphs.html)
