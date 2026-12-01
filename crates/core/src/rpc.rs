@@ -136,12 +136,11 @@ mod tests {
     /// A stack overflow aborts the whole test binary, so the decoding runs in a child process of
     /// it, on a thread with the 8 MiB stack of the GUI's main thread.
     #[test]
-    #[ignore = "fails until the decoder stops at 64 levels (D32)"]
     fn a_value_past_64_levels_ends_in_nil_and_leaves_the_stack_alone() {
         if env::var_os(CHILD).is_none() {
             let name = "rpc::tests::a_value_past_64_levels_ends_in_nil_and_leaves_the_stack_alone";
             let child = Command::new(env::current_exe().unwrap())
-                .args([name, "--exact", "--include-ignored"])
+                .args([name, "--exact"])
                 .env(CHILD, "1")
                 .output()
                 .unwrap();
