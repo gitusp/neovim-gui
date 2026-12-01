@@ -41,6 +41,18 @@ struct ModeInfo {
     attr_id: u32,
 }
 
+/// Whether `msg` is a redraw notification that contains `flush`, which is what `Ui::handle`
+/// returns for it.
+pub fn flushes(msg: &Message) -> bool {
+    match msg {
+        Message::Notification { method, params } if method == "redraw" => params
+            .iter()
+            .filter_map(Value::as_array)
+            .any(|batch| matches!(batch.first(), Some(Value::Str(name)) if name == "flush")),
+        _ => false,
+    }
+}
+
 pub struct Ui {
     grid: Grid,
     hl: Vec<HlAttr>,
@@ -83,16 +95,14 @@ impl Ui {
         };
         match method.as_str() {
             "redraw" => {
-                let mut flush = false;
                 for batch in params.iter().filter_map(Value::as_array) {
                     if let [Value::Str(name), calls @ ..] = batch {
-                        flush |= name == "flush";
                         for args in calls.iter().filter_map(Value::as_array) {
                             self.apply(name, args);
                         }
                     }
                 }
-                flush
+                flushes(msg)
             }
             "neovim_gui_cmdtype" => {
                 if let Some(cmdtype) = params.first().and_then(Value::as_str) {
@@ -400,19 +410,26 @@ mod tests {
     }
 
     #[test]
-    fn handle_returns_true_only_for_a_redraw_with_flush() {
-        let mut ui = Ui::new();
-        assert!(ui.handle(&redraw(&["busy_start", "flush"])));
-        assert!(!ui.handle(&redraw(&["busy_start"])));
-        assert!(!ui.handle(&Message::Notification {
+    fn handle_and_flushes_are_true_only_for_a_redraw_with_flush() {
+        let cmdtype = Message::Notification {
             method: "neovim_gui_cmdtype".to_owned(),
             params: vec![Value::Str(":".to_owned())],
-        }));
-        assert_eq!(ui.cmdtype(), ":");
-        assert!(!ui.handle(&Message::Response {
+        };
+        let response = Message::Response {
             id: 1,
             error: Value::Nil,
             result: Value::Array(vec![Value::Str("flush".to_owned())]),
-        }));
+        };
+        let mut ui = Ui::new();
+        for (msg, flush) in [
+            (redraw(&["busy_stop", "busy_start", "flush"]), true),
+            (redraw(&["busy_start"]), false),
+            (cmdtype, false),
+            (response, false),
+        ] {
+            assert_eq!(flushes(&msg), flush, "{msg:?}");
+            assert_eq!(ui.handle(&msg), flush, "{msg:?}");
+        }
+        assert_eq!(ui.cmdtype(), ":");
     }
 }

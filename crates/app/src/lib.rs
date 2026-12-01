@@ -9,7 +9,8 @@ mod view;
 
 use std::cell::RefCell;
 use std::sync::mpsc::{self, Receiver};
-use std::{process, thread};
+use std::sync::{Arc, Mutex};
+use std::{mem, process, thread};
 
 use dispatch2::DispatchQueue;
 use neovim_gui_core::font::grid_size;
@@ -182,18 +183,49 @@ impl App {
     }
 }
 
-fn on_output(output: Output) {
-    let mtm = MainThreadMarker::new().expect("the main queue runs on the main thread");
-    let Output::Bytes(bytes) = output else {
+/// nvim's output that the reader has read and main has not taken yet (spec.md 「スレッド」, R2.7).
+#[derive(Default)]
+struct Inbox(Mutex<Vec<u8>>);
+
+impl Inbox {
+    /// Appends `bytes`, and returns true when main had taken every earlier byte.
+    fn put(&self, bytes: &[u8]) -> bool {
+        let mut waiting = self.0.lock().unwrap();
+        let taken = waiting.is_empty();
+        waiting.extend_from_slice(bytes);
+        taken
+    }
+
+    fn take(&self) -> Vec<u8> {
+        mem::take(&mut *self.0.lock().unwrap())
+    }
+}
+
+/// Runs on the reader thread. Main gets a new block only for bytes that no block will take yet.
+fn forward(inbox: &Arc<Inbox>, output: Output) {
+    match output {
+        Output::Bytes(bytes) => {
+            if inbox.put(&bytes) {
+                let inbox = Arc::clone(inbox);
+                DispatchQueue::main().exec_async(move || on_output(&inbox));
+            }
+        }
         // R1.4
-        with_app(|app| app.nvim_exited = true);
-        NSApplication::sharedApplication(mtm).terminate(None);
-        return;
-    };
+        Output::Exited => DispatchQueue::main().exec_async(|| {
+            let mtm = MainThreadMarker::new().expect("the main queue runs on the main thread");
+            with_app(|app| app.nvim_exited = true);
+            NSApplication::sharedApplication(mtm).terminate(None);
+        }),
+    }
+}
+
+fn on_output(inbox: &Inbox) {
+    let mtm = MainThreadMarker::new().expect("the main queue runs on the main thread");
+    let bytes = inbox.take();
     with_app(|app| app.session.push(&bytes));
     loop {
         let mut effects = Vec::new();
-        let flushed = with_app(|app| app.session.until_flush(&mut effects));
+        let flushed = with_app(|app| app.session.until_last_flush(&mut effects));
         run_effects(effects);
         if !flushed {
             return;
@@ -439,10 +471,9 @@ pub fn run_inactive(args: impl Iterator<Item = String>) {
 fn start(args: impl Iterator<Item = String>, activate: bool) {
     let (instance, nvim_args) = parse_args(args).unwrap_or_else(|err| fail(&err));
     // R1.2: nvim starts first, and the window is built while it boots.
-    let nvim = nvim::spawn(&nvim_args, |output| {
-        DispatchQueue::main().exec_async(move || on_output(output));
-    })
-    .unwrap_or_else(|err| fail(&format!("cannot start nvim: {err}")));
+    let inbox = Arc::new(Inbox::default());
+    let nvim = nvim::spawn(&nvim_args, move |output| forward(&inbox, output))
+        .unwrap_or_else(|err| fail(&format!("cannot start nvim: {err}")));
     // R7.1: the Metal objects are made off the main thread, which AppKit keeps busy until run.
     let (gpu_sender, gpu) = mpsc::sync_channel(1);
     thread::spawn(move || gpu_sender.send(Gpu::new()));

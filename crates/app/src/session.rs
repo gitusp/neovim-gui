@@ -1,12 +1,13 @@
 use neovim_gui_core::input::{Effect, Input};
 use neovim_gui_core::rpc::{Decoder, Message, Request, Value};
-use neovim_gui_core::ui::Ui;
+use neovim_gui_core::ui::{Ui, flushes};
 
 use crate::nvim::Nvim;
 
 pub struct Session {
     pub nvim: Nvim,
     decoder: Decoder,
+    unhandled: Vec<Message>,
     pub ui: Ui,
     /// Routes keys by the mode and cmdline type that `ui` holds after each message.
     pub input: Input,
@@ -27,6 +28,7 @@ impl Session {
         Session {
             nvim,
             decoder: Decoder::new(),
+            unhandled: Vec::new(),
             ui: Ui::new(),
             input: Input::new(),
             api_info,
@@ -52,36 +54,42 @@ impl Session {
         self.decoder.push(bytes);
     }
 
-    /// Handles decoded messages in order until one flushes, and returns true then, so the caller
-    /// sees the state as of that flush (R2.2). Returns false once the decoder runs dry. Input's
-    /// effects from the mode and cmdline type go to `effects`, for the caller to run.
-    pub fn until_flush(&mut self, effects: &mut Vec<Effect>) -> bool {
-        for msg in self.decoder.by_ref() {
-            match msg {
-                Message::Response { id, result, .. } if Some(id) == self.api_info => {
-                    self.api_info = None;
-                    if let Value::Array(info) = result
-                        && let Some(&Value::Int(channel)) = info.first()
-                    {
-                        self.nvim.send(&Request::InstallCmdtypeHook { channel });
-                    }
-                }
-                Message::Response { id, .. } if Some(id) == self.resize => self.resize = None,
-                msg => {
-                    let flushed = self.ui.handle(&msg);
-                    if matches!(&msg, Message::Notification { method, .. } if method == "redraw") {
-                        self.at_flush = flushed;
-                    }
-                    // spec.md 「スレッド」 step 4.
-                    effects.extend(self.input.set_mode(self.ui.mode()));
-                    effects.extend(self.input.set_cmdtype(self.ui.cmdtype()));
-                    if flushed {
-                        return true;
-                    }
+    /// Handles the decoded messages in order up to the last one that flushes, and returns true
+    /// then, so the caller draws the state as of that flush (R2.2, spec.md 「スレッド」). Returns
+    /// false after handling every message when none of them flushes. Input's effects from the
+    /// mode and cmdline type go to `effects`, for the caller to run.
+    pub fn until_last_flush(&mut self, effects: &mut Vec<Effect>) -> bool {
+        self.unhandled.extend(self.decoder.by_ref());
+        let last = self.unhandled.iter().rposition(flushes);
+        let upto = last.map_or(self.unhandled.len(), |i| i + 1);
+        let msgs: Vec<Message> = self.unhandled.drain(..upto).collect();
+        for msg in msgs {
+            self.handle(msg, effects);
+        }
+        last.is_some()
+    }
+
+    fn handle(&mut self, msg: Message, effects: &mut Vec<Effect>) {
+        match msg {
+            Message::Response { id, result, .. } if Some(id) == self.api_info => {
+                self.api_info = None;
+                if let Value::Array(info) = result
+                    && let Some(&Value::Int(channel)) = info.first()
+                {
+                    self.nvim.send(&Request::InstallCmdtypeHook { channel });
                 }
             }
+            Message::Response { id, .. } if Some(id) == self.resize => self.resize = None,
+            msg => {
+                let flushed = self.ui.handle(&msg);
+                if matches!(&msg, Message::Notification { method, .. } if method == "redraw") {
+                    self.at_flush = flushed;
+                }
+                // spec.md 「スレッド」 step 4.
+                effects.extend(self.input.set_mode(self.ui.mode()));
+                effects.extend(self.input.set_cmdtype(self.ui.cmdtype()));
+            }
         }
-        false
     }
 }
 
@@ -125,7 +133,7 @@ mod tests {
 
         fn next_flush(&mut self, what: &str, deadline: Instant) -> &Ui {
             let mut effects = Vec::new();
-            while !self.session.until_flush(&mut effects) {
+            while !self.session.until_last_flush(&mut effects) {
                 match self.recv(what, deadline) {
                     Output::Bytes(bytes) => self.session.push(&bytes),
                     Output::Exited => panic!("nvim exited while waiting for {what}"),
