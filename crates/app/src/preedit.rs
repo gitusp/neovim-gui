@@ -19,8 +19,8 @@ pub struct Preedit {
 /// What the preedit takes from the last frame built from a flush.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Anchor {
-    /// The cursor's cell, where the preedit starts.
-    pub cursor: (u16, u16),
+    /// The cursor's cell, where the preedit starts unless it moves left.
+    cursor: (u16, u16),
     size: (u16, u16),
     /// The default foreground and background.
     colors: (u32, u32),
@@ -56,9 +56,14 @@ struct Layout {
     pieces: Vec<Piece>,
     /// The cursor's column, or None past the right edge.
     cursor: Option<u16>,
+    /// The cell right of a preedit that moved left, painted so that the frame's cursor cannot
+    /// show there.
+    blank: Option<u16>,
 }
 
-/// Places `text` rightward from column `start` of a grid `cols` wide.
+/// Places `text` rightward from column `start` of a grid `cols` wide. If the preedit and the cell
+/// right of it, where the end cursor goes, pass the right edge, the preedit moves left until that
+/// cell is the last column, but not past column 0.
 fn layout(text: &str, cursor_utf16: usize, start: u16, cols: u16) -> Layout {
     let mut pieces: Vec<Piece> = Vec::new();
     let mut col = start;
@@ -84,12 +89,35 @@ fn layout(text: &str, cursor_utf16: usize, start: u16, cols: u16) -> Layout {
         }
         utf16 += c.len_utf16();
     }
-    let cursor = cursor.unwrap_or(col);
+    let shift = col.saturating_add(1).saturating_sub(cols).min(start);
+    for piece in &mut pieces {
+        piece.col -= shift;
+    }
+    let (cursor, end) = (cursor.unwrap_or(col) - shift, col - shift);
     pieces.retain(|piece| u32::from(piece.col) + u32::from(piece.width) <= u32::from(cols));
     Layout {
         pieces,
         cursor: (cursor < cols).then_some(cursor),
+        blank: (shift > 0 && end < cols).then_some(end),
     }
+}
+
+/// `preedit` laid out from the cursor's cell of the frame that `anchor` came from, or None if that
+/// cell is outside the grid.
+fn place(preedit: &Preedit, anchor: &Anchor) -> Option<Layout> {
+    let (row, col) = anchor.cursor;
+    let (cols, rows) = anchor.size;
+    (row < rows && col < cols).then(|| layout(&preedit.text, preedit.cursor_utf16, col, cols))
+}
+
+/// The cell of the preedit's first character over the frame that `anchor` came from, or the
+/// frame's cursor's cell without a preedit (spec.md 「NSTextInputClient」).
+pub fn start(preedit: Option<&Preedit>, anchor: &Anchor) -> (u16, u16) {
+    let (row, col) = anchor.cursor;
+    let first = preedit
+        .and_then(|preedit| place(preedit, anchor))
+        .and_then(|layout| layout.pieces.first().map(|piece| piece.col));
+    (row, first.unwrap_or(col))
 }
 
 /// The preedit's instances over the frame that `anchor` came from, in the frame's order:
@@ -100,12 +128,10 @@ pub fn overlay(
     metrics: &Metrics,
     glyphs: &mut impl Glyphs,
 ) -> Vec<Instance> {
-    let (row, start) = anchor.cursor;
-    let (cols, rows) = anchor.size;
-    if row >= rows || start >= cols {
+    let Some(layout) = place(preedit, anchor) else {
         return Vec::new();
-    }
-    let layout = layout(&preedit.text, preedit.cursor_utf16, start, cols);
+    };
+    let row = anchor.cursor.0;
     let (fg, bg) = anchor.colors;
     let mut instances = Vec::new();
     let mut texts = Vec::new();
@@ -122,6 +148,9 @@ pub fn overlay(
             metrics.thickness as f32,
         ];
         lines.push(Instance::solid(underline, fg));
+    }
+    if let Some(col) = layout.blank {
+        instances.push(Instance::solid(Cell::at(metrics, row, col).rect(false), bg));
     }
     instances.extend(texts);
     instances.extend(lines);
@@ -170,6 +199,7 @@ mod tests {
             Layout {
                 pieces: vec![piece(2, 1, "▽"), piece(3, 2, "か"), piece(5, 1, "a")],
                 cursor: Some(6),
+                blank: None,
             }
         );
     }
