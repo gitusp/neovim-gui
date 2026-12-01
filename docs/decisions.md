@@ -148,7 +148,7 @@ cmdline のモードで IME を通すのは、種類が `/`、`?`、`@` のと�
 - フックが入る前に入った cmdline は、検索でも生のキーで送る。以前は IME を通していた。
 - insert から `<C-o>:` や `<C-r>=` で入った cmdline を出ると、`mode_change insert` が届くまでのキーは生で届く。以前は IME を通していた。
 
-cmdline に入る前のモードの経路を `Input` が覚えれば、2 つ目の場面も正しくなる。その状態は足さない。経路を間違えたキーは、ascii の文字として nvim に届く。preedit になって破棄されることはない。
+cmdline に入る前のモードの経路を `Input` が覚えても、正しくなるのは `<C-r>=` だけである。`<C-r>=` は insert から直接 cmdline に入るので、覚える経路は IME になる。`<C-o>` を押すと、nvim は `:` より前に `mode_change normal` を送るので、覚える経路は生になる。nvim 0.12.6 で、`<C-r>=` のモードの並びを 3 回、`<C-o>:` の並びを 1 回確かめた。1 つの場面のために状態を足すことはしない。経路を間違えたキーは、ascii の文字として nvim に届く。preedit になって破棄されることはない。
 
 ## D8 見た目は init.lua の guifont と linespace で決める
 
