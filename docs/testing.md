@@ -316,6 +316,7 @@ cargo test -p neovim-gui
 - 起動引数に `--badflag` を足すと、nvim は stdout に何も書かずに終わる。`Output::Exited` は shell の終了コード 1 を伝える。その後には何も届かない。
 - `crates/app/tests/cannot_start.rs` は、GUI を `run_inactive` で子プロセスとして起動する。`run_inactive` は main スレッドで動くので、子プロセスはテスト自身の実行ファイルである。`SHELL=/bin/zsh` とし、`HOME` と `ZDOTDIR` を一時ディレクトリにする。`.zprofile` は `echo` で 1 行を書き、`PATH` を `/usr/bin:/bin` にする。その行が nvim の stdout に届いても、GUI は 10 秒以内に終了コード 1 で終わり、`exit status: 127` を標準エラーに書く ([起動できないとき](spec.md#起動できないとき-r19))。
 - `SHELL` の値の検査は、設定されていない、空、`/bin/csh`、`/bin/tcsh`、`tcsh` を失敗とし、`/bin/zsh` を通す。
+- alert に出すコマンドを `zsh -f` と `bash --noprofile --norc` で `printf` に渡すと、GUI が起動した shell のパス、`-lc`、スクリプトの 3 語に、バイト単位で同じに戻る。起動引数には、`0xff` などの UTF-8 でないバイトを含める。
 - テストが失敗しても nvim は残らない。`Nvim` は drop されるときに、動いている nvim を kill する。
 - 同じコマンドで、`guifont` の照合、文字のラスタライズ、atlas の棚の詰め方、フレームのインスタンスの列、preedit の並べ方、`NSEvent` から `KeyEvent` への変換、引数の引用、`--instance` の解釈の単体テストも動く。
 
