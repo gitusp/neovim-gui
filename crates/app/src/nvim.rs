@@ -47,7 +47,9 @@ pub fn spawn(
     };
     let [stdin_fd, stdout_fd] = NVIM_FDS;
     let mut script = script("exec nvim --embed", args);
-    script.push(format!(" <&{stdin_fd} >&{stdout_fd} {stdin_fd}<&- {stdout_fd}>&-"));
+    script.push(format!(
+        " <&{stdin_fd} >&{stdout_fd} {stdin_fd}<&- {stdout_fd}>&-"
+    ));
     let command = format!(
         "{} -lc {} {stdin_fd}<&0 {stdout_fd}>&1",
         quote(&shell).to_string_lossy(),
