@@ -20,6 +20,9 @@ pub enum KeyDown {
     AskIme,
 }
 
+/// kVK_Escape.
+const ESCAPE: u16 = 0x35;
+
 const NO_MODS: Mods = Mods {
     shift: false,
     ctrl: false,
@@ -84,7 +87,13 @@ impl Input {
     }
 
     pub fn key_down(&mut self, ev: &KeyEvent) -> KeyDown {
-        match route(&self.mode, &self.cmdtype, &ev.mods) {
+        let route = match route(&self.mode, &self.cmdtype, &ev.mods) {
+            // The ESC that macSKK commits with insertText never reaches the view, so an Esc with
+            // no preedit to cancel skips the IME (D22).
+            Route::Ime if ev.keycode == ESCAPE && !self.preedit => Route::Raw,
+            route => route,
+        };
+        match route {
             Route::Raw => KeyDown::Done(send_key(ev)),
             Route::Ime => {
                 self.disposition = Disposition::Untouched;

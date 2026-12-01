@@ -148,7 +148,7 @@ macSKK の issue に、terminal での失敗が記録されている。GUI は�
 | `l`、`q`、`C-j` でモードを切り替えると、その文字や改行が入る | Kitty、Alacritty、LINE。#119 | IME が callback を呼ばなければ何も送らない。R3.4 |
 | `C-j` で確定すると文字が消え、改行が入る | Ghostty 1.1.1 から 1.4.0 未満。#442 | Ctrl 付きのキーも先に IME に渡す。R3.1 |
 | marked text のない確定が落ちる | winit。D1 | `insertText` は常に送る。R3.5 |
-| `cancel` に割り当てていない `<Esc>` が落ちる | この GUI。issue #4、D20 | `insertText` の制御文字も送る。R3.5 |
+| `cancel` に割り当てていない `<Esc>` が落ちる | この GUI。issue #4、D20、D22 | preedit のない `<Esc>` は IME に通さない。R3.14 |
 
 WezTerm は `ImeDisposition` という 3 つの状態で同じ規則を実装している。`window/src/os/macos/window.rs` の 2761 行目付近で確認した。同じ箇所には、IME が b、f、j、m、p、q、v、x のキーリピートを飲み込むという記述がある。これらはアクセント候補のない文字なので、原因は長押しのアクセント入力だと推測している。GUI は `ApplePressAndHoldEnabled = NO` を登録する。
 

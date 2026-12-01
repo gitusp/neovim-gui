@@ -263,8 +263,8 @@ expect = []
 - かなモードの `l` と `q`、ascii モードの `C-j` は何も送らない。
 - ▽ の状態で `C-j` を押すと、確定した文字列だけが送られ、改行は送られない。
 - 確定の後に `doCommandBySelector` が呼ばれると、確定した文字列と元のキーの両方が送られる。
-- composition のない `<Esc>`、矢印、`C-c` は `doCommandBySelector` を経由して生のキーとして届く。
-- macSKK が `cancel` に割り当てていない `<Esc>` を `insertText` で確定すると、ESC がそのまま送られる。
+- composition のない矢印と `C-c` は `doCommandBySelector` を経由して生のキーとして届く。
+- preedit のない `<Esc>` は IME に通さず、生で送る。
 - ascii モードで `<` を打つと `<lt>` が送られる。
 - macSKK の互換モードが送る `"\x0c"` と `""` の marked text は、preedit を残さない。
 - preedit が残ったまま insert から normal に変わると、marked text を破棄し、preedit を消す。
@@ -342,7 +342,7 @@ cargo test -p neovim-gui --test appkit
 	10. `o` で、insert モードになる。`setMarkedText` に `▽か` を渡すと、`markedRange` が `(0, 2)` になる。`firstRectForCharacterRange` は、行 2、列 0 のセルの矩形をスクリーン座標で返す。
 	11. `insertText` に `漢字` を渡すと、行 2 が `漢字` になり、preedit は消える。preedit の `▽か` は nvim に届かない。
 	12. `setMarkedText` に `▽あ` を渡した後、Cmd+e の `<D-e>` を生で送る。`inoremap <D-e> <Esc>` でモードが `normal` になると、経路が生に変わるので、preedit は消える。行 2 は `漢字` のままで、行 0 は `11` のままである。
-	13. `A` で insert モードに入り、`a` を `sendEvent:` で送り、結果を表示する。前面にないアプリでは、入力ソースが macSKK でも、`a` は macSKK に届かない ([D20](decisions.md#前面にないアプリではキーは-macskk-に届かない))。その後、`insertText` に ESC を渡すと、モードが `normal` に戻る。macSKK は、`cancel` に割り当てていない `<Esc>` をこう送る。
+	13. `A` で insert モードに入り、`a` を `sendEvent:` で送り、結果を表示する。前面にないアプリでは、入力ソースが macSKK でも、`a` は macSKK に届かない ([D20](decisions.md#前面にないアプリではキーは-macskk-に届かない))。その後、`insertText` に ESC を渡すと、モードが `normal` に戻る。`insertText` の制御文字を取り除かないこと (R3.5) を確かめる。macSKK も `cancel` に割り当てていない `<Esc>` をこう送るが、実機ではこの ESC はビューに届かない ([D22](decisions.md#d22-preedit-のない-esc-は-ime-に通さない))。
 	14. `NSApp` の `terminate:` で、nvim が `confirm qa` の問い合わせを出し、GUI は終わらない。問い合わせの種類は `-` で生のキーを受けるので、テストは `c` のキーを `sendEvent:` で送って取り消す。
 	15. `:set nomod` で変更をなくした後、`terminate:` で nvim が終わり、GUI が終了コード 0 で終わる。
 - 最後の条件より前に GUI が終わると、`atexit` の処理が終了コードを 1 にする。条件を満たさなかったときも、終了コードは 1 である。
@@ -359,8 +359,8 @@ cargo test -p neovim-gui --test appkit
 | insert で、かなモードの `aiu` | 「あいう」が入力される | R3.5 |
 | insert で、`Kanji` からの変換と確定 | 候補ウィンドウがカーソルの下に出て、選んだ漢字が入る | R3.6, R3.9 |
 | ▽ の状態で `C-j` | 確定し、改行されない | R3.1 |
-| ▽ の状態で `<Esc>` | 今の WezTerm と同じ結果になる。今の macSKK の設定は `<Esc>` を `cancel` に割り当てていないので、macSKK は ESC を未確定の文字列に足し、insert のままになる ([D20](decisions.md#d20-inserttext-の制御文字は取り除かない)) | R3.6 |
-| 確定した後に `<Esc>`、すぐに `j` | normal に戻り、カーソルが下に動く | R3.2, R3.5 |
+| ▽ の状態で `<Esc>` | `<Esc>` は macSKK に渡る。今の macSKK の設定は `<Esc>` を `cancel` に割り当てていないので、macSKK は ESC を未確定の文字列に足し、insert のままになる ([D20](decisions.md#d20-inserttext-の制御文字は取り除かない)) | R3.6, R3.14 |
+| かなモードで「あ」を確定した後に `<Esc>`、すぐに `j` | normal に戻り、カーソルが下に動く ([D22](decisions.md#d22-preedit-のない-esc-は-ime-に通さない)) | R3.2, R3.14 |
 | normal で、かなモードのまま `j` を押し続ける | カーソルが下に動き続ける | R3.2, R1.6 |
 | insert のかなモードで `<C-o>l` の後に `a` | カーソルが右に動き、「あ」が入力される | R3.1, R3.11 |
 | かなモードのまま `:w<CR>` | 保存される | R3.1, R3.11 |

@@ -120,9 +120,9 @@ ime = [{ insert_text = "<" }]
 expect = [{ send_text = "<lt>" }]
 
 [[case]]
-name = "cancel に割り当てていない <Esc> を macSKK が insertText で確定すると、ESC をそのまま送る"
-req = ["R3.5"]
-source = "issue #4、decisions.md D20 (macSKK 2.18.3 の StateMachine.swift の handleNormalPrintable)"
+name = "preedit のない <Esc> は IME に通さず、生で送る"
+req = ["R3.1", "R3.14"]
+source = "issue #4、decisions.md D22。かなモードの macSKK は ESC を insertText で確定するが、ビューには何も届かない"
 
 [[case.step]]
 mode = "insert"
@@ -130,9 +130,36 @@ expect = []
 
 [[case.step]]
 key = { keycode = 0x35, chars = "\u001b", chars_ignoring_mods = "\u001b" }
+route = "raw"
+ime = []
+expect = [{ send_key = "<Esc>" }]
+
+[[case]]
+name = "確定して preedit が消えた後の <Esc> は、IME に通さず生で送る"
+req = ["R3.14"]
+source = "decisions.md D22"
+
+[[case.step]]
+mode = "insert"
+expect = []
+
+[[case.step]]
+key = { keycode = 0x28, chars = "k", chars_ignoring_mods = "k" }
 route = "ime"
-ime = [{ insert_text = "\u001b" }]
-expect = [{ send_text = "\u001b" }]
+ime = [{ set_marked_text = "k", selected = 9223372036854775807 }]
+expect = [{ preedit = "k", cursor = 1 }]
+
+[[case.step]]
+key = { keycode = 0x00, chars = "a", chars_ignoring_mods = "a" }
+route = "ime"
+ime = [{ insert_text = "か" }]
+expect = [{ clear_preedit = true }, { send_text = "か" }]
+
+[[case.step]]
+key = { keycode = 0x35, chars = "\u001b", chars_ignoring_mods = "\u001b" }
+route = "raw"
+ime = []
+expect = [{ send_key = "<Esc>" }]
 
 # ---------------------------------------------------------------- IME が何も呼ばない
 
@@ -378,20 +405,6 @@ ime = [{ set_marked_text = "\u000ck", selected = 9223372036854775807 }]
 expect = [{ preedit = "k", cursor = 1 }]
 
 # ---------------------------------------------------------------- composition のないキー
-
-[[case]]
-name = "composition のない <Esc> は doCommandBySelector を経由して生のキーとして届く"
-req = ["R3.7"]
-
-[[case.step]]
-mode = "insert"
-expect = []
-
-[[case.step]]
-key = { keycode = 0x35, chars = "\u001b", chars_ignoring_mods = "\u001b" }
-route = "ime"
-ime = [{ do_command = "cancelOperation:" }]
-expect = [{ send_key = "<Esc>" }]
 
 [[case]]
 name = "composition のない矢印は doCommandBySelector を経由して生のキーとして届く"
