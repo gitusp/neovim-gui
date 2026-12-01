@@ -151,7 +151,7 @@ impl App {
     /// The cell where the preedit starts, in the view's coordinates (spec.md 「NSTextInputClient」).
     fn preedit_rect(&self) -> NSRect {
         let start = match &self.drawing {
-            Drawing::Ready(renderer) => renderer.preedit_start(),
+            Drawing::Ready(renderer) => renderer.preedit_start(self.preedit.as_ref()),
             Drawing::Starting(_) => None,
         };
         let (row, col) = start.unwrap_or_else(|| self.session.ui.cursor());
@@ -425,7 +425,7 @@ fn grid_inside(content: (f64, f64), cell: (f64, f64)) -> (u16, u16) {
     grid_size((content.0 - 2.0 * PADDING, content.1 - 2.0 * PADDING), cell)
 }
 
-/// R1.3, D38.
+/// R1.3, D39.
 fn parse_instance(mut args: impl Iterator<Item = OsString>) -> Result<String, String> {
     let mut instance = "main".to_owned();
     while let Some(arg) = args.next() {

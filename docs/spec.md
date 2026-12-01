@@ -41,7 +41,7 @@ reader は kqueue で、stdout に読めるバイト列があることと、nvim
 
 ### 起動の順序 (R1.1, R1.2, R1.8, R1.9, R4.7)
 
-1. `$SHELL -lc 'exec nvim --embed <&3 >&4 3<&- 4>&-'` で nvim を起動する。GUI の起動引数は、このスクリプトに入れない (R1.3、[D38](decisions.md#d38-gui-の起動引数を-nvim-に渡さない))。テストが `run_inactive` に渡す引数だけは、`--embed` の後ろに入れる。各引数は `'` で囲み、引数の中の `'` は `'\''` と、`\` は `'\\'` と書く。単一引用符の中に `'` と `\` を残さないので、POSIX shell と fish は、引数を同じバイト列として読む。fish は、単一引用符の中でも `\\` と `\'` をエスケープとして読むからである ([D37](decisions.md#d37-fish-でも引数を変えずに渡す))。引数は UTF-8 でなくてもよい。GUI は引数のバイト列を変えずに渡す。`SHELL` が設定されていないか空なら、GUI は shell を推測せず、[起動できないとき](#起動できないとき-r19) の扱いで終わる。`SHELL` のパスの最後の要素が `csh` か `tcsh` なら、GUI は nvim を起動せず、同じ扱いで終わる。csh と tcsh は `-l` を `-c` と一緒に受け付けず、単一引用符の中の `!` と改行の扱いも POSIX shell と違うからである ([D29](decisions.md#d29-csh-と-tcsh-には対応しない))。GUI は、nvim の stdin と stdout にする pipe を 1 つずつ作る。shell は、stdin にする pipe を fd 3 で、stdout にする pipe を fd 4 で受け取る。`exec` の後ろのリダイレクトが、fd 3 と fd 4 を nvim の stdin と stdout に移し、nvim には fd 3 と fd 4 を残さない。shell 自身の stdin は `/dev/null` で、stdout は GUI の標準エラーである。そのため、login shell の設定が stdout に書いたバイト列は、GUI の標準エラーに出る。stdin を読む設定は、GUI の要求ではなく、stdin の終わりを読む ([D34](decisions.md#d34-nvim-との-pipe-は-shell-の-fd-3-と-fd-4-で渡す))。nvim と shell の標準エラーは、GUI の標準エラーをそのまま使う。nvim は GUI と同じ作業ディレクトリで起動する。ただし、GUI の作業ディレクトリが `/` なら、nvim は `HOME` のディレクトリで起動する (R1.8)。Dock、Finder、`open` は、アプリを `/` で起動するからである。`HOME` が設定されていないか空なら、`/` のままにする。GUI の作業ディレクトリが消えていて読めないときは、`/` と同じに扱う。
+1. `$SHELL -lc 'exec nvim --embed <&3 >&4 3<&- 4>&-'` で nvim を起動する。GUI の起動引数は、このスクリプトに入れない (R1.3、[D39](decisions.md#d39-gui-の起動引数を-nvim-に渡さない))。テストが `run_inactive` に渡す引数だけは、`--embed` の後ろに入れる。各引数は `'` で囲み、引数の中の `'` は `'\''` と、`\` は `'\\'` と書く。単一引用符の中に `'` と `\` を残さないので、POSIX shell と fish は、引数を同じバイト列として読む。fish は、単一引用符の中でも `\\` と `\'` をエスケープとして読むからである ([D38](decisions.md#d38-fish-でも引数を変えずに渡す))。引数は UTF-8 でなくてもよい。GUI は引数のバイト列を変えずに渡す。`SHELL` が設定されていないか空なら、GUI は shell を推測せず、[起動できないとき](#起動できないとき-r19) の扱いで終わる。`SHELL` のパスの最後の要素が `csh` か `tcsh` なら、GUI は nvim を起動せず、同じ扱いで終わる。csh と tcsh は `-l` を `-c` と一緒に受け付けず、単一引用符の中の `!` と改行の扱いも POSIX shell と違うからである ([D29](decisions.md#d29-csh-と-tcsh-には対応しない))。GUI は、nvim の stdin と stdout にする pipe を 1 つずつ作る。shell は、stdin にする pipe を fd 3 で、stdout にする pipe を fd 4 で受け取る。`exec` の後ろのリダイレクトが、fd 3 と fd 4 を nvim の stdin と stdout に移し、nvim には fd 3 と fd 4 を残さない。shell 自身の stdin は `/dev/null` で、stdout は GUI の標準エラーである。そのため、login shell の設定が stdout に書いたバイト列は、GUI の標準エラーに出る。stdin を読む設定は、GUI の要求ではなく、stdin の終わりを読む ([D34](decisions.md#d34-nvim-との-pipe-は-shell-の-fd-3-と-fd-4-で渡す))。nvim と shell の標準エラーは、GUI の標準エラーをそのまま使う。nvim は GUI と同じ作業ディレクトリで起動する。ただし、GUI の作業ディレクトリが `/` なら、nvim は `HOME` のディレクトリで起動する (R1.8)。Dock、Finder、`open` は、アプリを `/` で起動するからである。`HOME` が設定されていないか空なら、`/` のままにする。GUI の作業ディレクトリが消えていて読めないときは、`/` と同じに扱う。
 2. NSWindow を作り、保存されたフレームを読み込む。ウィンドウはまだ表示しない。[起動時のフォント](#guifont-の書式-r51) とウィンドウの内側の大きさから `cols` と `rows` を計算し、`SetClientInfo`、`UiAttach`、`GetApiInfo` を続けて送る。`SetClientInfo` を最初に送るのは、nvim が `nvim_ui_attach` を受け取るまでユーザーの設定を読まないからである。そのため、プラグインが GUI に要求を送る前に、チャンネルの種類が決まる ([メッセージの形](#メッセージの形-r23)、[D33](decisions.md#d33-gui-のチャンネルの種類は-msgpack-rpc-にする))。`GetApiInfo` の返事が届いたら、`result` の先頭の要素を自分のチャンネル番号とする。その番号で `InstallCmdtypeHook` を送り、[cmdline の種類のフック](#cmdline-の種類) を入れる。要求の中身は [nvim に送る要求](#nvim-に送る要求-r21) にある。
 3. nvim の起動を待つ間に、GPU スレッドが Metal の device、command queue、pipeline を作る。shader は起動のたびにソースからコンパイルする。main は手順 1 の直後に GPU スレッドを起動し、最初のフレームを描くときに結果を受け取る。main は手順 2 の AppKit の準備で止まっているので、GPU の準備を main に足さない (R1.2, R7.1)。CAMetalLayer は、手順 2 でウィンドウの内容のビューと一緒に main で作る。
 4. `Ui::handle` が true を返したとき、`Ui::guifont` か `Ui::linespace` が今のフォントを作った値と違えば、フォントを読み直し、grid の大きさを計算し直す。大きさが変われば `TryResize` を送る。nvim は attach の後の最初の redraw の通知で `guifont` と `linespace` を送るので、最初の `flush` の時点では両方の値が分かっている ([D8](decisions.md#d8-見た目は-initlua-の-guifont-と-linespace-で決める))。起動の後に値が変わったときも、同じ手順で扱う (R5.3)。
@@ -307,7 +307,7 @@ enum Disposition {
 
 macSKK は候補ウィンドウの位置を `attributes(forCharacterIndex: 0, lineHeightRectangle:)` で問い合わせる。範囲を無視して preedit の開始位置を返せば、候補は preedit の下に出る。
 
-preedit の開始位置は、最後に描いたフレームのカーソルのセルである ([preedit](#preedit-r43-r48-r49))。まだフレームを描いていなければ、`Ui::cursor` のセルを使う。
+preedit の開始位置は、preedit の最初の文字のセルである。ふつうは最後に描いたフレームのカーソルのセルで、preedit を左にずらしたときは、ずらした後のセルである ([preedit](#preedit-r43-r48-r49))。preedit がないときと、最後に描いたフレームのカーソルが grid の外で preedit を描かないときは、そのカーソルのセルを使う。まだフレームを描いていなければ、`Ui::cursor` のセルを使う。
 
 ### 生のキーの記法 (R3.3)
 
@@ -467,6 +467,10 @@ U+2580 から U+259F のブロック要素は、フォントの字形を使わ�
 ### preedit (R4.3, R4.8, R4.9)
 
 - preedit は、最後に描いたフレームのカーソルのセルから、右へ 1 文字ずつ並べる。
+- preedit と、その右隣の 1 セルが grid の右端を超えるなら、preedit 全体を左にずらす。右隣の 1 セルが grid の最後の列に来るまでずらす ([D37](decisions.md#d37-右端に収まらない-preedit-は左にずらす))。
+- 右隣の 1 セルは、preedit の末尾のカーソルを置く場所である。
+- grid の左端より左にはずらさない。左端から並べても収まらない preedit は、左端から並べる。
+- preedit を左にずらしたときは、preedit の右隣のセルも既定の背景色で塗る。カーソルが preedit の末尾にないときに、フレームの通常のカーソルが見えないようにするためである。
 - 各文字の幅は、`unicode-width` crate の `UnicodeWidthChar::width` で決める。2 なら 2 セル、1 なら 1 セルを使う。0 の文字は、直前の文字と同じセルに入れる。nvim は preedit を知らないので、grid の全角の規則は使えない。
 - 先頭の文字の幅が 0 なら、その文字は 1 セルを使う。
 - 文字の形は、grid と同じ atlas から、bold と italic なしで取る。ブロック要素は、grid と同じく矩形で描く。1 つのセルに入れた文字の並びを、1 つのセルの文字として扱う。
