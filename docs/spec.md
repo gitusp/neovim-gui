@@ -18,15 +18,19 @@ GUI は 2 つの crate からなる。
 | writer | main が `rpc::encode` で作ったバイト列を nvim の stdin に書く | なし |
 | GPU | 起動時に Metal の device、command queue、pipeline を作り、main に渡して終わる | なし |
 
-reader は読んだバイト列を加工せずに main へ渡す。main はそれを `rpc::Decoder` に渡し、出てきたメッセージを 1 つずつ次の順に扱う。
+reader は読んだバイト列を加工せずに main へ渡す。main がまだ受け取っていないバイト列があれば、reader は新しいバイト列をその後ろに足し、main へのブロックを増やさない。main はブロックを扱うとき、それまでに届いたバイト列をすべて受け取る。
+
+main は受け取ったバイト列を `rpc::Decoder` に渡し、出てきたメッセージを 1 つずつ次の順に扱う。
 
 1. `GetApiInfo` への返事なら、`InstallCmdtypeHook` を送る。
 2. 最後に送った `UiAttach` か `TryResize` への返事なら、返事が届いたことを覚える ([描く flush](#描く-flush-r47))。
 3. それ以外のメッセージは `Ui::handle` に渡す。
 4. `Ui::mode` と `Ui::cmdtype` を `Input::set_mode` と `Input::set_cmdtype` に渡し、返った効果を実行する。値が前と同じなら、どちらも効果を返さない。
-5. `Ui::handle` が true を返したら、[描く flush](#描く-flush-r47) の規則に従って描画する。
+5. そのメッセージが、手元のメッセージのうち `ui::flushes` が true になる最後のものなら、[描く flush](#描く-flush-r47) の規則に従って描画する。手元に後の `flush` があれば、描かない。
 
-状態を書き換えるのは main だけなので、ロックは使わない。
+main は `flush` のたびには描かない。nvim は、`jobwait()` で待つ間に 1 秒あたり約 870 回 `flush` を送る。1 回の描画は `nextDrawable` で待つので、すべての `flush` を描くと、main の遅れが溜まり続ける。その間、キーも画面も止まる ([D27](decisions.md#d27-手元の最後の-flush-だけを描く))。
+
+状態を書き換えるのは main だけである。reader とバイト列を受け渡すところだけにロックを使う。
 
 `Input` はメッセージの後の `Ui::mode` だけを見るので、1 つの通知に `mode_change` が 2 つ以上あると、途中のモードは `Input` に届かない。golden の記録には、そのような通知はなかった ([D13](decisions.md#d13-flush-は-redraw-の通知の最後に来る))。
 
@@ -93,7 +97,7 @@ nvim は `[2, "redraw", [[name, args…], …]]` の形で通知を送る。1 �
 | `option_set name value` | `guifont` と `linespace` を覚える。ほかは無視する。 |
 | `set_title title` | ウィンドウのタイトルを変える。 |
 | `busy_start`, `busy_stop` | カーソルを隠す、表示する。 |
-| `flush` | `Ui::handle` が true を返す。GUI はそれを受けて描画する。 |
+| `flush` | `Ui::handle` が true を返す。GUI は、手元の最後の `flush` を描く ([スレッド](#スレッド-r25-r26))。 |
 
 grid の番号は `ext_multigrid` を使わないので常に 1 である。ほかのイベントは無視する。
 
@@ -327,7 +331,7 @@ F1 から F12 の keycode は `0x7A`、`0x78`、`0x63`、`0x76`、`0x60`、`0x61
 - フレームは既定の背景色で塗ってから描く。背景色が既定の背景色と同じセルには、背景の矩形を出さない。
 - 文字の形は CoreText でラスタライズし、[atlas](#atlas) に入れる。合字は使わず、shaping もしない。
 - 全角文字は、`grid_line` で右側のセルが空文字列になっている場合に、2 セル分の幅で描く。
-- 最初は、`flush` のたびに全セル分のインスタンスを作り直す。差分だけを描く仕組みは、遅いと測れてから入れる。
+- 最初は、描く `flush` のたびに全セル分のインスタンスを作り直す。差分だけを描く仕組みは、遅いと測れてから入れる。
 - インスタンスの列は、`Ui`、フォントの大きさ、atlas から作る。Metal を呼ばないので、単体テストで確かめられる。
 - 最後に作ったインスタンスの列は、次に作るまで残す。preedit は、その列の後に preedit のインスタンスを足して描き直す。`flush` の間の `Ui` は通知の途中の状態かもしれないので、そこから列を作り直さない (R2.2)。
 - preedit は描画の最後にカーソル位置へ重ねて描き、下線を付ける。規則は [preedit](#preedit-r43-r48-r49) にある。
@@ -335,7 +339,7 @@ F1 から F12 の keycode は `0x7A`、`0x78`、`0x63`、`0x76`、`0x60`、`0x61
 
 ### 描く flush (R4.7)
 
-GUI は、大きさを伝える要求として最後に送った `UiAttach` か `TryResize` について、返事が届いたかどうかを覚える。`flush` を受け取ったとき、次のどちらかなら描く。
+GUI は、大きさを伝える要求として最後に送った `UiAttach` か `TryResize` について、返事が届いたかどうかを覚える。手元の最後の `flush` を扱ったとき、次のどちらかなら描く ([スレッド](#スレッド-r25-r26))。
 
 - `Ui::size` が、最後に送った大きさと一致する。
 - 最後に送った大きさの要求の返事が、すでに届いている。
@@ -582,6 +586,7 @@ pub mod ui {
 		pub reverse: bool,
 		pub dim: bool,
 	}
+	pub fn flushes(msg: &rpc::Message) -> bool;
 	impl Ui {
 		pub fn new() -> Ui;
 		pub fn handle(&mut self, msg: &rpc::Message) -> bool;
@@ -649,6 +654,7 @@ pub mod font {
 - `Value::Str` は、UTF-8 として読めないバイトを U+FFFD に置き換える。
 - `Ui::handle` は、redraw と `neovim_gui_cmdtype` の通知だけを扱い、ほかのメッセージは無視する。
 - `Ui::handle` は、`flush` を含む redraw の通知を適用したときに true を返し、それ以外では false を返す。nvim は `flush` を通知の最後に置くので、true が返ったときの状態は `flush` の時点の状態である ([D13](decisions.md#d13-flush-は-redraw-の通知の最後に来る))。
+- `ui::flushes` は、`Ui::handle` が同じメッセージに返す値を、状態を変えずに返す。main は、これで手元の最後の `flush` を探す ([スレッド](#スレッド-r25-r26))。
 - `Ui::size` は `(cols, rows)` を返す。
 - `Ui::cell` は、全角文字の右半分に空文字列を返す。
 - `Ui::hl` は、そのセルの `hl_attr_define` の内容を返す。色が指定されていなければ `None` になる。

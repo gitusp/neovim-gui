@@ -34,13 +34,16 @@ use objc2_foundation::{
 const WAIT: Duration = Duration::from_secs(10);
 
 /// A number for <C-a>, mappings and autocmds that show in the title or leave insert mode by a raw
-/// key, a mapping that flushes twice with a different cursor line each time, and two █ in the
-/// same colors, of which only the first is dim.
+/// key, a mapping that flushes twice with a different cursor line each time, two █ in the same
+/// colors, of which only the first is dim, and a mapping that waits 2 s on a job. nvim takes at
+/// most 10 `-c`, so the last mapping comes with `--cmd`.
 const NVIM_ARGS: &[&str] = &[
     "--clean",
     "-n",
     "-i",
     "NONE",
+    "--cmd",
+    "nnoremap <D-j> <Cmd>let j = jobstart(['sleep', '2']) <Bar> while jobwait([j], 1)[0] == -1 <Bar> endwhile <Bar> hi Normal guibg=#00fe00<CR>",
     "-c",
     "call setline(1, ['10', 'x', '██'])",
     "-c",
@@ -279,6 +282,21 @@ fn checks() {
         0x7f007f,
     );
 
+    // <D-j> waits 2 s on a job, and nvim flushes about 870 times a second meanwhile (D27).
+    let center = main_thread(|mtm| {
+        let size = grid_window(mtm).frame().size;
+        (size.width / 2.0, size.height / 2.0)
+    });
+    let pressed = Instant::now();
+    assert!(press(CMD_J), "performKeyEquivalent: takes Cmd+j");
+    wait_for_window_within(
+        "the window shows the background that <D-j> sets after its 2 s wait",
+        center,
+        0x00fe00,
+        pressed,
+        Duration::from_secs(4),
+    );
+
     // Quitting asks nvim first, and the GUI ends only when nvim does.
     terminate();
     wait("terminate: with changes shows nvim's prompt", |ui| {
@@ -354,30 +372,37 @@ const BLUE: u32 = 0x0000ff;
 
 /// Waits until the window server shows `color` at `point` in the GUI's window.
 fn wait_for_window(what: &str, point: (f64, f64), color: u32) {
-    let deadline = Instant::now() + WAIT;
+    wait_for_window_within(what, point, color, Instant::now(), WAIT);
+}
+
+/// `wait_for_window`, which fails unless the color shows within `limit` of `start`.
+fn wait_for_window_within(
+    what: &str,
+    point: (f64, f64),
+    color: u32,
+    start: Instant,
+    limit: Duration,
+) {
     loop {
-        let shown = window_color(point);
-        if shown == color {
+        let (number, width) = main_thread(|mtm| {
+            assert!(!NSApplication::sharedApplication(mtm).isActive());
+            let window = grid_window(mtm);
+            (window.windowNumber(), window.frame().size.width)
+        });
+        let shown = window_image(number, width).color(point);
+        let late = start.elapsed() > limit;
+        if shown == color && !late {
             break;
         }
-        if Instant::now() > deadline {
-            panic!("no {what} within {WAIT:?}. The window shows #{shown:06x} there");
+        if late {
+            panic!(
+                "no {what} within {limit:?}. After {:?} the window shows #{shown:06x} there",
+                start.elapsed()
+            );
         }
         thread::sleep(Duration::from_millis(20));
     }
     println!("ok: {what}");
-}
-
-/// The sRGB color, as 0xRRGGBB, that the window server shows at `(x, y)` in the GUI's window. The
-/// point is in points from the window's top left.
-fn window_color((x, y): (f64, f64)) -> u32 {
-    let (number, width) = main_thread(|mtm| {
-        assert!(!NSApplication::sharedApplication(mtm).isActive());
-        let window = grid_window(mtm);
-        (window.windowNumber(), window.frame().size.width)
-    });
-    let image = window_image(number, width);
-    image.color((x, y))
 }
 
 /// What the window server shows in a window, as BGRA rows.
@@ -528,6 +553,12 @@ const CMD_R: Key = Key {
     code: 0x0F,
     chars: "r",
     chars_ignoring_mods: "r",
+    flags: NSEventModifierFlags::Command,
+};
+const CMD_J: Key = Key {
+    code: 0x26,
+    chars: "j",
+    chars_ignoring_mods: "j",
     flags: NSEventModifierFlags::Command,
 };
 const CMD_E: Key = Key {
