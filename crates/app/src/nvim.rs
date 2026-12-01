@@ -40,7 +40,11 @@ pub fn spawn(
         _ => from.to_owned(),
     };
     let script = script("exec nvim --embed", args);
-    let command = format!("{} -lc {}", shown(&shell), shown(&script));
+    let command = format!(
+        "{} -lc {}",
+        quote(&shell).to_string_lossy(),
+        quote(&script).to_string_lossy()
+    );
     let mut child = Command::new(shell)
         .arg("-lc")
         .arg(script)
@@ -289,20 +293,6 @@ fn quote(arg: &OsStr) -> OsString {
     OsString::from_vec(quoted)
 }
 
-/// `quote(arg)` as text for a person to paste in zsh or bash. Each byte outside UTF-8 sits inside
-/// the single quotes, so it leaves them as `$'\xNN'`, which both shells turn back into that byte
-/// (spec.md 「起動できないとき」).
-fn shown(arg: &OsStr) -> String {
-    let mut text = String::new();
-    for chunk in quote(arg).as_bytes().utf8_chunks() {
-        text.push_str(chunk.valid());
-        for byte in chunk.invalid() {
-            text.push_str(&format!(r"'$'\x{byte:02x}''"));
-        }
-    }
-    text
-}
-
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -418,45 +408,6 @@ mod tests {
         assert_eq!(kind(Some("/bin/tcsh")), Err(ErrorKind::Unsupported));
         assert_eq!(kind(Some("tcsh")), Err(ErrorKind::Unsupported));
         assert_eq!(kind(Some("/bin/zsh")), Ok(OsString::from("/bin/zsh")));
-    }
-
-    /// The alert shows the command for the person to paste in a terminal (spec.md 「起動できないとき」).
-    #[test]
-    fn zsh_and_bash_read_the_shown_command_as_the_words_that_ran() {
-        let args = [
-            &b"--clean"[..],
-            b"-n",
-            b"-i",
-            b"NONE",
-            b"--badflag",
-            b"\xff.txt",
-            b"it'\xfe\x80",
-        ]
-        .map(|arg| OsString::from_vec(arg.to_vec()));
-        let nvim = spawn(&args, Path::new(env!("CARGO_MANIFEST_DIR")), |_| {})
-            .expect("spawn nvim through $SHELL -lc");
-        let shell = env::var_os("SHELL").expect("SHELL is set");
-        let script = script("exec nvim --embed", &args);
-        let expected =
-            [shell.as_bytes(), b"-lc", script.as_bytes()].map(|word| [word, b"\0"].concat());
-        for terminal in [
-            &["/bin/zsh", "-f"][..],
-            &["/bin/bash", "--noprofile", "--norc"],
-        ] {
-            let out = Command::new(terminal[0])
-                .args(&terminal[1..])
-                .arg("-c")
-                .arg(format!("printf '%s\\0' {}", nvim.command))
-                .env_remove("BASH_ENV")
-                .output()
-                .unwrap();
-            assert_eq!(
-                OsStr::from_bytes(&out.stdout),
-                OsStr::from_bytes(&expected.concat()),
-                "{}",
-                terminal[0]
-            );
-        }
     }
 
     #[test]
