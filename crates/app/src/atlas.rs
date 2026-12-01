@@ -26,7 +26,9 @@ pub struct Atlas {
     /// Keyed by a style digit and the cell text, so a lookup reuses `key` and allocates nothing.
     glyphs: HashMap<String, Option<Glyph>>,
     key: String,
-    undercurl: Glyph,
+    /// None when CoreGraphics cannot make it or even an empty atlas cannot hold it (spec.md
+    /// 「atlas」).
+    undercurl: Option<Glyph>,
     shelf: Shelf,
     /// Set when an image did not fit, so the caller clears the atlas and builds the frame again.
     full: bool,
@@ -62,12 +64,7 @@ impl Atlas {
             metrics: font.metrics(scale),
             glyphs: HashMap::new(),
             key: String::new(),
-            undercurl: Glyph {
-                atlas: [0.0; 4],
-                offset: (0, 0),
-                advance: 0.0,
-                color: false,
-            },
+            undercurl: None,
             shelf: Shelf::default(),
             full: false,
         };
@@ -96,9 +93,7 @@ impl Atlas {
         self.glyphs.clear();
         self.shelf = Shelf::default();
         self.full = false;
-        self.undercurl = self
-            .insert(&undercurl(&self.metrics))
-            .expect("an empty atlas holds the undercurl");
+        self.undercurl = undercurl(&self.metrics).and_then(|wave| self.insert(&wave));
     }
 
     pub fn full(&self) -> bool {
@@ -158,7 +153,7 @@ impl Glyphs for Atlas {
         glyph
     }
 
-    fn undercurl(&mut self) -> Glyph {
+    fn undercurl(&mut self) -> Option<Glyph> {
         self.undercurl
     }
 }
@@ -204,7 +199,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "Atlas::clear panics when it cannot make the undercurl"]
     fn an_undercurl_that_cannot_be_made_leaves_the_glyphs_working() {
         let device =
             objc2_metal::MTLCreateSystemDefaultDevice().expect("the Mac has a Metal device");
@@ -215,6 +209,7 @@ mod tests {
             let mut font = menlo.clone();
             font.cell = cell;
             let mut atlas = Atlas::new(&device, &font, 2.0);
+            assert_eq!(atlas.undercurl(), None, "cell {cell:?}");
             assert!(atlas.glyph("a", false, false).is_some(), "cell {cell:?}");
         }
     }

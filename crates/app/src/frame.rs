@@ -43,8 +43,8 @@ pub struct Glyph {
 pub trait Glyphs {
     /// The image of one cell's text, or None when it draws nothing, such as a space.
     fn glyph(&mut self, text: &str, bold: bool, italic: bool) -> Option<Glyph>;
-    /// One cell of the undercurl wave.
-    fn undercurl(&mut self) -> Glyph;
+    /// One cell of the undercurl wave, or None when it cannot be drawn.
+    fn undercurl(&mut self) -> Option<Glyph>;
 }
 
 /// The font measured in pixels at one backing scale.
@@ -87,8 +87,9 @@ pub fn build(ui: &Ui, metrics: &Metrics, glyphs: &mut impl Glyphs) -> Vec<Instan
             if hl.underline {
                 lines.push(Instance::solid(line(metrics.underline), colors.special));
             }
-            if hl.undercurl {
-                let wave = glyphs.undercurl();
+            if hl.undercurl
+                && let Some(wave) = glyphs.undercurl()
+            {
                 let y = cell.y0 + wave.offset.1 as f32;
                 let rect = [cell.x0, y, cell.x1 - cell.x0, wave.atlas[3]];
                 lines.push(Instance::image(rect, &wave, colors.special));
@@ -302,13 +303,13 @@ mod tests {
             })
         }
 
-        fn undercurl(&mut self) -> Glyph {
-            Glyph {
+        fn undercurl(&mut self) -> Option<Glyph> {
+            Some(Glyph {
                 atlas: [300.0, 0.0, 10.0, 4.0],
                 offset: (0, 16),
                 advance: 10.0,
                 color: false,
-            }
+            })
         }
     }
 

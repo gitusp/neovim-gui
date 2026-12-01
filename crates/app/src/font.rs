@@ -123,7 +123,8 @@ impl Font {
         }
     }
 
-    /// Rasterizes one cell's text, or returns None when it has no ink (spec.md 「書体と装飾」).
+    /// Rasterizes one cell's text, or returns None when it has no ink or CoreGraphics cannot make
+    /// its bitmap (spec.md 「書体と装飾」, 「atlas」).
     pub fn rasterize(&self, text: &str, bold: bool, italic: bool, scale: f64) -> Option<Bitmap> {
         let face = self.face(bold, italic);
         let (ct, glyphs) = face.glyphs(text);
@@ -206,7 +207,7 @@ impl Font {
                     context,
                 );
             }
-        });
+        })?;
         Some(Bitmap {
             width,
             height,
@@ -220,8 +221,9 @@ impl Font {
 
 /// One cell of the undercurl: a sine wave with one period per cell, a crest-to-trough height of a
 /// quarter of the cell width, and the underline's thickness (spec.md 「書体と装飾」). Its offset
-/// is from the cell's top left, and centers the wave on the underline.
-pub fn undercurl(metrics: &Metrics) -> Bitmap {
+/// is from the cell's top left, and centers the wave on the underline. None when CoreGraphics
+/// cannot make the bitmap.
+pub fn undercurl(metrics: &Metrics) -> Option<Bitmap> {
     let width = metrics.cell.0.round().max(1.0);
     let amplitude = metrics.cell.0 / 8.0;
     let thickness = f64::from(metrics.thickness);
@@ -242,20 +244,21 @@ pub fn undercurl(metrics: &Metrics) -> Bitmap {
             }
         }
         CGContext::stroke_path(context);
-    });
+    })?;
     let center = f64::from(metrics.underline) + thickness / 2.0;
-    Bitmap {
+    Some(Bitmap {
         width: width as usize,
         height: height as usize,
         pixels,
         offset: (0, (center - height / 2.0).round() as i32),
         advance: width,
         color: false,
-    }
+    })
 }
 
-/// Runs `paint` on a transparent sRGB bitmap and returns its pixels.
-fn draw(width: usize, height: usize, paint: impl FnOnce(&CGContext)) -> Vec<u8> {
+/// Runs `paint` on a transparent sRGB bitmap and returns its pixels, or None when CoreGraphics
+/// cannot make the bitmap, such as one 0 pixels high (spec.md 「atlas」).
+fn draw(width: usize, height: usize, paint: impl FnOnce(&CGContext)) -> Option<Vec<u8>> {
     let mut pixels = vec![0; width * height * 4];
     // SAFETY: kCGColorSpaceSRGB is a valid color space name.
     let srgb = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }));
@@ -272,11 +275,10 @@ fn draw(width: usize, height: usize, paint: impl FnOnce(&CGContext)) -> Vec<u8> 
             srgb.as_deref(),
             info,
         )
-    }
-    .expect("CoreGraphics makes an 8-bit BGRA context");
+    }?;
     paint(&context);
     drop(context);
-    pixels
+    Some(pixels)
 }
 
 impl Face {
@@ -507,7 +509,7 @@ mod tests {
         // The baseline is the top edge of the first pixel row below the text.
         assert!(m1.strikethrough < m1.baseline && m1.baseline <= m1.underline);
         assert!(m1.thickness >= 1);
-        let wave = undercurl(&m2);
+        let wave = undercurl(&m2).unwrap();
         assert_eq!(wave.width, m2.cell.0.round() as usize);
         assert!(wave.pixels.chunks(4).any(|px| px[3] > 0));
     }
