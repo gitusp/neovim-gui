@@ -153,8 +153,8 @@ impl Renderer {
         true
     }
 
-    /// Builds a frame from the flushed `ui` and shows it with `preedit` on top. If the atlas is
-    /// full afterwards, both are built again on a cleared one (spec.md 「atlas」).
+    /// Builds a frame from the flushed `ui` and shows it with `preedit` on top. If the grid fills
+    /// the atlas, the grid is built again on a cleared one before the preedit (spec.md 「atlas」).
     pub fn draw(&mut self, ui: &Ui, preedit: Option<&Preedit>) {
         let background = ui.default_colors().1;
         if background != self.background || self.last.is_none() {
@@ -164,17 +164,14 @@ impl Renderer {
                 .setBackgroundColor(Some(&CGColor::new_srgb(r, g, b, 1.0)));
         }
         let metrics = self.atlas.metrics;
-        let anchor = Anchor::of(ui);
         let mut instances = frame::build(ui, &metrics, &mut self.atlas);
-        let mut overlay = self.overlay(preedit, &anchor);
         if self.atlas.full() {
             self.wait();
             self.atlas.clear();
             instances = frame::build(ui, &metrics, &mut self.atlas);
-            overlay = self.overlay(preedit, &anchor);
         }
-        self.frame = Some((instances, anchor));
-        self.present(&overlay);
+        self.frame = Some((instances, Anchor::of(ui)));
+        self.show(preedit, Some(ui));
     }
 
     /// The cursor's cell in the last frame, where the preedit starts.
@@ -182,25 +179,41 @@ impl Renderer {
         self.frame.as_ref().map(|(_, anchor)| anchor.cursor)
     }
 
-    /// Shows the last frame again with `preedit` on top. If the atlas is full afterwards, the frame
-    /// is built again from `ui`. The caller passes None for a Ui that may be in the middle of a
-    /// batch, and then the preedit goes without the glyphs that found no room (R2.2).
+    /// Shows the last frame again with `preedit` on top. If the preedit fills the atlas, the frame
+    /// is built from `ui` on a new atlas, which takes over only if it holds every glyph. The
+    /// caller passes None for a Ui that may be in the middle of a batch (R2.2). Otherwise the
+    /// preedit goes without the glyphs that found no room, and the grid keeps its own (spec.md
+    /// 「atlas」).
     pub fn show(&mut self, preedit: Option<&Preedit>, ui: Option<&Ui>) {
         let Some(&(_, anchor)) = self.frame.as_ref() else {
             return;
         };
-        let overlay = self.overlay(preedit, &anchor);
-        match ui {
-            Some(ui) if self.atlas.full() => self.draw(ui, preedit),
-            _ => self.present(&overlay),
+        let metrics = self.atlas.metrics;
+        let was_full = self.atlas.full();
+        let overlay = preedit.map_or_else(Vec::new, |preedit| {
+            preedit::overlay(preedit, &anchor, &metrics, &mut self.atlas)
+        });
+        if !was_full
+            && self.atlas.full()
+            && let (Some(ui), Some(preedit)) = (ui, preedit)
+            && let Some(atlas) = self.atlas_for(ui, preedit)
+        {
+            // The new atlas holds every glyph, so draw finds them all and shows the frame.
+            self.atlas = atlas;
+            self.draw(ui, Some(preedit));
+        } else {
+            self.present(&overlay);
         }
     }
 
-    fn overlay(&mut self, preedit: Option<&Preedit>, anchor: &Anchor) -> Vec<Instance> {
-        let metrics = self.atlas.metrics;
-        preedit.map_or_else(Vec::new, |preedit| {
-            preedit::overlay(preedit, anchor, &metrics, &mut self.atlas)
-        })
+    /// A new atlas that holds every glyph of the frame built from `ui` with `preedit` on top, or
+    /// None if the frame fills it too. The last frame's atlas stays as it is.
+    fn atlas_for(&self, ui: &Ui, preedit: &Preedit) -> Option<Atlas> {
+        let mut atlas = Atlas::new(&self.gpu.device, self.atlas.font(), self.atlas.scale());
+        let metrics = atlas.metrics;
+        frame::build(ui, &metrics, &mut atlas);
+        preedit::overlay(preedit, &Anchor::of(ui), &metrics, &mut atlas);
+        (!atlas.full()).then_some(atlas)
     }
 
     fn present(&mut self, overlay: &[Instance]) {
@@ -341,7 +354,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "fails until a preedit that fills the atlas leaves it uncleared (spec.md 「atlas」)"]
     fn a_preedit_that_fills_the_atlas_costs_the_grid_none_of_its_glyphs() {
         // At 100 points and scale 2, these glyphs fill the atlas. Drawn from the shortest up, the
         // grid fills it up to the glyph the preedit shows, and redrawn in code point order, the
