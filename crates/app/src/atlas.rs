@@ -305,15 +305,13 @@ mod tests {
 
     #[test]
     fn an_undercurl_that_cannot_be_made_leaves_the_glyphs_working() {
-        let device =
-            objc2_metal::MTLCreateSystemDefaultDevice().expect("the Mac has a Metal device");
         let menlo = Font::load("Menlo", 0);
         let wider_than_the_atlas = (1100.0, menlo.cell.1);
         let no_bitmap = (f64::NAN, f64::NAN);
         for cell in [wider_than_the_atlas, no_bitmap] {
             let mut font = menlo.clone();
             font.cell = cell;
-            let mut atlas = Atlas::new(&device, &font, 2.0);
+            let mut atlas = new_atlas(&font, 2.0);
             assert_eq!(atlas.undercurl(), None, "cell {cell:?}");
             assert!(atlas.glyph("a", false, false).is_some(), "cell {cell:?}");
         }
