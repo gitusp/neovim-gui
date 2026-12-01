@@ -21,7 +21,8 @@ pub struct Instance {
     pub rect: [f32; 4],
     /// x, y, width, and height in atlas pixels. Solid ignores it.
     pub atlas: [f32; 4],
-    /// Opaque RGB in 0..=1, with alpha 1.
+    /// RGBA in 0..=1, with RGB premultiplied by alpha. Alpha is 1 except for the shades ░, ▒, and
+    /// ▓ (spec.md 「ブロック要素」).
     pub color: [f32; 4],
     pub kind: Kind,
     _pad: [u32; 3],
@@ -79,7 +80,15 @@ pub fn build(ui: &Ui, metrics: &Metrics, glyphs: &mut impl Glyphs) -> Vec<Instan
             if colors.bg != bg {
                 backgrounds.push(Instance::solid(cell.rect(false), colors.bg));
             }
-            texts.extend(text(ui, metrics, glyphs, (row, col), colors.fg));
+            text(
+                metrics,
+                glyphs,
+                ui.cell(row, col),
+                (hl.bold, hl.italic),
+                cell.rect(wide(ui, (row, col))),
+                colors.fg,
+                &mut texts,
+            );
             let line = |top: i32| {
                 let y = cell.y0 + top as f32;
                 [cell.x0, y, cell.x1 - cell.x0, metrics.thickness as f32]
@@ -114,7 +123,8 @@ fn cursor(ui: &Ui, metrics: &Metrics, glyphs: &mut impl Glyphs) -> Vec<Instance>
         return Vec::new();
     }
     let (fg, bg, _) = ui.default_colors();
-    let under = Colors::of(ui.hl(row, col), (fg, bg));
+    let hl = ui.hl(row, col);
+    let under = Colors::of(hl, (fg, bg));
     let (cursor_fg, cursor_bg) = match ui.cursor_hl() {
         None => (under.bg, under.fg),
         Some(hl) => {
@@ -124,10 +134,18 @@ fn cursor(ui: &Ui, metrics: &Metrics, glyphs: &mut impl Glyphs) -> Vec<Instance>
     };
     let cell = Cell::at(metrics, row, col);
     let shape = ui.cursor_shape();
-    let rect = cursor_rect(shape, &cell, wide(ui, (row, col)));
-    let mut instances = vec![Instance::solid(rect, cursor_bg)];
+    let wide = wide(ui, (row, col));
+    let mut instances = vec![Instance::solid(cursor_rect(shape, &cell, wide), cursor_bg)];
     if shape == CursorShape::Block {
-        instances.extend(text(ui, metrics, glyphs, (row, col), cursor_fg));
+        text(
+            metrics,
+            glyphs,
+            ui.cell(row, col),
+            (hl.bold, hl.italic),
+            cell.rect(wide),
+            cursor_fg,
+            &mut instances,
+        );
     }
     instances
 }
@@ -202,31 +220,89 @@ fn wide(ui: &Ui, (row, col): (u16, u16)) -> bool {
     col + 1 < ui.size().0 && ui.cell(row, col + 1).is_empty()
 }
 
-/// The cell's text, centered on the one or two cells it spans (spec.md 「セルの位置」). A space
-/// draws nothing and never reaches the atlas (spec.md 「描画」).
-fn text(
-    ui: &Ui,
+/// One cell's text in `color` over `span`, the rect of the one or two cells it takes. A space
+/// draws nothing (spec.md 「描画」), and a block element draws as rects that fill `span` (spec.md
+/// 「ブロック要素」).
+pub fn text(
     metrics: &Metrics,
     glyphs: &mut impl Glyphs,
-    (row, col): (u16, u16),
+    text: &str,
+    (bold, italic): (bool, bool),
+    span: [f32; 4],
     color: u32,
-) -> Option<Instance> {
-    let text = ui.cell(row, col);
+    out: &mut Vec<Instance>,
+) {
     if text.is_empty() || text == " " {
-        return None;
+        return;
     }
-    let hl = ui.hl(row, col);
-    let glyph = glyphs.glyph(text, hl.bold, hl.italic)?;
-    let cell = Cell::at(metrics, row, col);
-    Some(place(&glyph, metrics, &cell, wide(ui, (row, col)), color))
+    if let Some((rects, quarters)) = block_element(text) {
+        let [x, y, width, height] = span;
+        let edge = |start: f32, length: f32, n: u8| start + (length * f32::from(n) / 8.0).round();
+        let opacity = f32::from(quarters) / 4.0;
+        for &[left, top, right, bottom] in rects {
+            let [x0, x1] = [left, right].map(|n| edge(x, width, n));
+            let [y0, y1] = [top, bottom].map(|n| edge(y, height, n));
+            let solid = Instance::solid([x0, y0, x1 - x0, y1 - y0], color);
+            out.push(Instance {
+                color: solid.color.map(|c| c * opacity),
+                ..solid
+            });
+        }
+    } else if let Some(glyph) = glyphs.glyph(text, bold, italic) {
+        out.push(place(&glyph, metrics, span, color));
+    }
 }
 
-/// The glyph with its advance centered on the one or two cells it spans.
-pub fn place(glyph: &Glyph, metrics: &Metrics, cell: &Cell, wide: bool, color: u32) -> Instance {
-    let span = cell.rect(wide)[2];
-    let pen = cell.x0 + ((f64::from(span) - glyph.advance) / 2.0).round() as f32;
+/// The rects of a cell whose text is one block element, as `[left, top, right, bottom]` in
+/// eighths of the cell, and their opacity in quarters (spec.md 「ブロック要素」).
+fn block_element(text: &str) -> Option<(&'static [[u8; 4]], u8)> {
+    let mut chars = text.chars();
+    let (Some(c), None) = (chars.next(), chars.next()) else {
+        return None;
+    };
+    let element: (&[[u8; 4]], u8) = match c {
+        '▀' => (&[[0, 0, 8, 4]], 4),
+        '▁' => (&[[0, 7, 8, 8]], 4),
+        '▂' => (&[[0, 6, 8, 8]], 4),
+        '▃' => (&[[0, 5, 8, 8]], 4),
+        '▄' => (&[[0, 4, 8, 8]], 4),
+        '▅' => (&[[0, 3, 8, 8]], 4),
+        '▆' => (&[[0, 2, 8, 8]], 4),
+        '▇' => (&[[0, 1, 8, 8]], 4),
+        '█' => (&[[0, 0, 8, 8]], 4),
+        '▉' => (&[[0, 0, 7, 8]], 4),
+        '▊' => (&[[0, 0, 6, 8]], 4),
+        '▋' => (&[[0, 0, 5, 8]], 4),
+        '▌' => (&[[0, 0, 4, 8]], 4),
+        '▍' => (&[[0, 0, 3, 8]], 4),
+        '▎' => (&[[0, 0, 2, 8]], 4),
+        '▏' => (&[[0, 0, 1, 8]], 4),
+        '▐' => (&[[4, 0, 8, 8]], 4),
+        '░' => (&[[0, 0, 8, 8]], 1),
+        '▒' => (&[[0, 0, 8, 8]], 2),
+        '▓' => (&[[0, 0, 8, 8]], 3),
+        '▔' => (&[[0, 0, 8, 1]], 4),
+        '▕' => (&[[7, 0, 8, 8]], 4),
+        '▖' => (&[[0, 4, 4, 8]], 4),
+        '▗' => (&[[4, 4, 8, 8]], 4),
+        '▘' => (&[[0, 0, 4, 4]], 4),
+        '▙' => (&[[0, 0, 4, 8], [4, 4, 8, 8]], 4),
+        '▚' => (&[[0, 0, 4, 4], [4, 4, 8, 8]], 4),
+        '▛' => (&[[0, 0, 8, 4], [0, 4, 4, 8]], 4),
+        '▜' => (&[[0, 0, 8, 4], [4, 4, 8, 8]], 4),
+        '▝' => (&[[4, 0, 8, 4]], 4),
+        '▞' => (&[[4, 0, 8, 4], [0, 4, 4, 8]], 4),
+        '▟' => (&[[4, 0, 8, 8], [0, 4, 4, 8]], 4),
+        _ => return None,
+    };
+    Some(element)
+}
+
+/// The glyph with its advance centered on `span` (spec.md 「セルの位置」).
+fn place(glyph: &Glyph, metrics: &Metrics, [x, y, width, _]: [f32; 4], color: u32) -> Instance {
+    let pen = x + ((f64::from(width) - glyph.advance) / 2.0).round() as f32;
     let x = pen + glyph.offset.0 as f32;
-    let y = cell.y0 + (metrics.baseline + glyph.offset.1) as f32;
+    let y = y + (metrics.baseline + glyph.offset.1) as f32;
     Instance::image([x, y, glyph.atlas[2], glyph.atlas[3]], glyph, color)
 }
 
@@ -740,5 +816,118 @@ mod tests {
         // The cursor can sit past the grid between a grid_resize and the next grid_cursor_goto.
         cursor_at(&mut ui, (5, 9), 0);
         assert_eq!(build(&ui, &METRICS, &mut glyphs()), hidden);
+    }
+
+    fn kinds_rects_colors(frame: &[Instance]) -> Vec<(Kind, [f32; 4], [f32; 4])> {
+        frame.iter().map(|i| (i.kind, i.rect, i.color)).collect()
+    }
+
+    #[test]
+    fn a_block_element_fills_eighths_of_its_cell_in_the_foreground() {
+        let metrics = Metrics {
+            cell: (13.0, 33.0),
+            ..METRICS
+        };
+        let red_bold_italic = map(&[
+            ("foreground", int(0xff0000)),
+            ("bold", Value::Bool(true)),
+            ("italic", Value::Bool(true)),
+        ]);
+        let ui = ui(
+            DEFAULTS,
+            vec![(1, red_bold_italic)],
+            vec![cell("▙", 1), cell("▕", 1), cell("▌", 1), cell("", 1)],
+        );
+        let red = rgba(0xff0000);
+        assert_eq!(
+            kinds_rects_colors(&build(&ui, &metrics, &mut glyphs())),
+            [
+                (Kind::Solid, [0.0, 0.0, 7.0, 33.0], red),
+                (Kind::Solid, [7.0, 17.0, 6.0, 16.0], red),
+                (Kind::Solid, [24.0, 0.0, 2.0, 33.0], red),
+                (Kind::Solid, [26.0, 0.0, 13.0, 33.0], red),
+            ]
+        );
+    }
+
+    #[test]
+    fn block_elements_in_neighboring_cells_meet_with_no_gap_or_overlap() {
+        let metrics = Metrics {
+            cell: (7.5, 16.5),
+            ..METRICS
+        };
+        let mut ui = ui(
+            DEFAULTS,
+            vec![],
+            vec![cell("▐", 0), cell("▌", 0), cell("▄", 0)],
+        );
+        let below = Value::Array(vec![cell("▀", 0)]);
+        let line = vec![int(1), int(1), int(2), below, Value::Bool(false)];
+        ui.handle(&redraw(vec![
+            ("grid_line", vec![line]),
+            ("flush", vec![vec![]]),
+        ]));
+        let rects: Vec<_> = build(&ui, &metrics, &mut glyphs())
+            .iter()
+            .map(|i| i.rect)
+            .collect();
+        assert_eq!(
+            rects,
+            [
+                [4.0, 0.0, 4.0, 17.0],
+                [8.0, 0.0, 4.0, 17.0],
+                [15.0, 9.0, 8.0, 8.0],
+                [15.0, 17.0, 8.0, 8.0],
+            ]
+        );
+    }
+
+    #[test]
+    fn shades_cover_the_cell_in_the_foreground_at_their_opacity() {
+        let white = map(&[("foreground", int(0xffffff))]);
+        let ui = ui(
+            DEFAULTS,
+            vec![(1, white)],
+            vec![cell("░", 1), cell("▒", 1), cell("▓", 1)],
+        );
+        assert_eq!(
+            kinds_rects_colors(&build(&ui, &METRICS, &mut glyphs())),
+            [
+                (Kind::Solid, [0.0, 0.0, 10.0, 20.0], [0.25; 4]),
+                (Kind::Solid, [10.0, 0.0, 10.0, 20.0], [0.5; 4]),
+                (Kind::Solid, [20.0, 0.0, 10.0, 20.0], [0.75; 4]),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_block_cursor_redraws_a_block_element_in_its_foreground() {
+        let hls = vec![(1, map(&[("foreground", int(0xff0000))]))];
+        let mut ui = ui(DEFAULTS, hls, vec![cell("a", 1), cell("▞", 1)]);
+        cursor_at(&mut ui, (0, 1), 0);
+        assert_eq!(
+            cursor_of(&mut ui),
+            [
+                (Kind::Solid, [10.0, 0.0, 10.0, 20.0], rgba(0xff0000)),
+                (Kind::Solid, [15.0, 0.0, 5.0, 10.0], rgba(0x202020)),
+                (Kind::Solid, [10.0, 10.0, 5.0, 10.0], rgba(0x202020)),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_block_element_with_a_zero_width_character_draws_the_glyph() {
+        let ui = ui(DEFAULTS, vec![], vec![cell("█\u{301}", 0), cell("█", 0)]);
+        let drawn: Vec<_> = build(&ui, &METRICS, &mut glyphs())
+            .iter()
+            .map(|i| (i.kind, i.rect))
+            .collect();
+        assert_eq!(
+            drawn,
+            [
+                (Kind::Mask, [2.0, 3.0, 6.0, 14.0]),
+                (Kind::Solid, [10.0, 0.0, 10.0, 20.0]),
+            ]
+        );
     }
 }

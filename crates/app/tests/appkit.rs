@@ -254,31 +254,26 @@ fn checks() {
     });
 
     // Both █ are #fe0000 on #0000fe, and the dim one draws halfway to its background (D25).
-    let (plain, faint) = main_thread(|mtm| {
-        let size = grid_window(mtm).frame().size;
+    let r = main_thread(|_| {
         with_ui(|ui| {
-            let (cols, rows) = ui.size();
-            let r = (0..rows)
+            (0..ui.size().1)
                 .find(|&r| row(ui, r).starts_with("██"))
-                .expect("a row starts with ██");
-            // The grid sits inside 6 points of padding (spec.md 「レイアウト」).
-            let cell = (
-                (size.width - 12.0) / f64::from(cols),
-                (size.height - 12.0) / f64::from(rows),
-            );
-            let center = |col: f64| {
-                (
-                    6.0 + (col + 0.5) * cell.0,
-                    6.0 + (f64::from(r) + 0.5) * cell.1,
-                )
-            };
-            (center(1.0), center(0.0))
+                .expect("a row starts with ██")
         })
     });
-    wait_for_window("the plain █ shows its foreground", plain, 0xfe0000);
+    // The grid sits inside 6 points of padding (spec.md 「レイアウト」).
+    let top = 6.0 + f64::from(r) * cell.1;
+    let center = |col: f64| (6.0 + (col + 0.5) * cell.0, top + cell.1 / 2.0);
+    wait_for_window("the plain █ shows its foreground", center(1.0), 0xfe0000);
+    // Menlo's █ starts about 1.75 points below the cell's top edge. The rects fill the cell (R4.10).
+    wait_for_window(
+        "the plain █ fills its cell up to the top edge",
+        (center(1.0).0, top + 1.0),
+        0xfe0000,
+    );
     wait_for_window(
         "the dim █ shows the color halfway to its background",
-        faint,
+        center(0.0),
         0x7f007f,
     );
 
