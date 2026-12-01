@@ -153,7 +153,8 @@ impl Renderer {
         true
     }
 
-    /// Builds a frame from the flushed `ui` and shows it with `preedit` on top.
+    /// Builds a frame from the flushed `ui` and shows it with `preedit` on top. If the atlas is
+    /// full afterwards, both are built again on a cleared one (spec.md 「atlas」).
     pub fn draw(&mut self, ui: &Ui, preedit: Option<&Preedit>) {
         let background = ui.default_colors().1;
         if background != self.background || self.last.is_none() {
@@ -163,14 +164,17 @@ impl Renderer {
                 .setBackgroundColor(Some(&CGColor::new_srgb(r, g, b, 1.0)));
         }
         let metrics = self.atlas.metrics;
+        let anchor = Anchor::of(ui);
         let mut instances = frame::build(ui, &metrics, &mut self.atlas);
+        let mut overlay = self.overlay(preedit, &anchor);
         if self.atlas.full() {
             self.wait();
             self.atlas.clear();
             instances = frame::build(ui, &metrics, &mut self.atlas);
+            overlay = self.overlay(preedit, &anchor);
         }
-        self.frame = Some((instances, Anchor::of(ui)));
-        self.show(preedit);
+        self.frame = Some((instances, anchor));
+        self.present(&overlay);
     }
 
     /// The cursor's cell in the last frame, where the preedit starts.
@@ -178,17 +182,25 @@ impl Renderer {
         self.frame.as_ref().map(|(_, anchor)| anchor.cursor)
     }
 
-    /// Shows the last frame again with `preedit` on top. A preedit change comes this way, so it
-    /// never rebuilds the frame from a Ui in the middle of a batch (R2.2).
-    pub fn show(&mut self, preedit: Option<&Preedit>) {
+    /// Shows the last frame again with `preedit` on top. If the atlas is full afterwards, the frame
+    /// is built again from `ui`. The caller passes None for a Ui that may be in the middle of a
+    /// batch, and then the preedit goes without the glyphs that found no room (R2.2).
+    pub fn show(&mut self, preedit: Option<&Preedit>, ui: Option<&Ui>) {
         let Some(&(_, anchor)) = self.frame.as_ref() else {
             return;
         };
+        let overlay = self.overlay(preedit, &anchor);
+        match ui {
+            Some(ui) if self.atlas.full() => self.draw(ui, preedit),
+            _ => self.present(&overlay),
+        }
+    }
+
+    fn overlay(&mut self, preedit: Option<&Preedit>, anchor: &Anchor) -> Vec<Instance> {
         let metrics = self.atlas.metrics;
-        let overlay = preedit.map_or_else(Vec::new, |preedit| {
-            preedit::overlay(preedit, &anchor, &metrics, &mut self.atlas)
-        });
-        self.present(&overlay);
+        preedit.map_or_else(Vec::new, |preedit| {
+            preedit::overlay(preedit, anchor, &metrics, &mut self.atlas)
+        })
     }
 
     fn present(&mut self, overlay: &[Instance]) {
@@ -313,7 +325,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "fails until the preedit's glyphs take the full atlas's steps (issue #21)"]
     fn a_preedit_that_fills_the_atlas_is_drawn_whole() {
         // At 200 points and scale 1, the atlas holds 123 kanji, so the fourth of these preedits of
         // 40 new kanji fills it. The layer has no size, so nothing reaches the screen.
@@ -327,7 +338,7 @@ mod tests {
                 text: text.concat(),
                 cursor_utf16: 0,
             };
-            renderer.show(Some(&preedit));
+            renderer.show(Some(&preedit), Some(&ui));
         }
         assert!(!renderer.atlas.full());
         let last = &kanji[200..];
