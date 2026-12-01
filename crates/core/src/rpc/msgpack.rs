@@ -57,7 +57,7 @@ pub struct Decoder {
     buf: Vec<u8>,
     start: usize,
     scanned: usize,
-    open: Vec<usize>,
+    pending_items: usize,
 }
 
 impl Decoder {
@@ -66,17 +66,6 @@ impl Decoder {
         self.scanned -= self.start;
         self.start = 0;
         self.buf.extend_from_slice(bytes);
-    }
-
-    fn close_item(&mut self) -> bool {
-        while let Some(left) = self.open.last_mut() {
-            *left -= 1;
-            if *left > 0 {
-                return false;
-            }
-            self.open.pop();
-        }
-        true
     }
 }
 
@@ -91,15 +80,14 @@ impl Iterator for Decoder {
                 return None;
             }
             self.scanned = end;
-            match head.items() {
-                0 if self.close_item() => break,
-                0 => {}
-                n => self.open.push(n),
+            self.pending_items = self.pending_items.saturating_sub(1) + head.items();
+            if self.pending_items == 0 {
+                break;
             }
         }
         let mut whole = &self.buf[self.start..self.scanned];
         self.start = self.scanned;
-        Some(decode(&mut whole))
+        Some(decode(&mut whole, 1))
     }
 }
 
@@ -185,9 +173,18 @@ impl Head {
     }
 }
 
-fn decode(input: &mut &[u8]) -> Value {
+/// Arrays and maps nest this deep at most in a decoded value, so decoding and dropping one never
+/// recurse further (D32).
+const MAX_DEPTH: usize = 64;
+
+fn decode(input: &mut &[u8], depth: usize) -> Value {
     let (head, len) = Head::read(input).expect("the scanner saw the whole value");
     *input = &input[len..];
+    if depth > MAX_DEPTH && matches!(head, Head::Array(_) | Head::Map(_)) {
+        skip(input, head.items());
+        return Value::Nil;
+    }
+    let item = |input: &mut &[u8]| decode(input, depth + 1);
     match head {
         Head::Nil => Value::Nil,
         Head::Bool(b) => Value::Bool(b),
@@ -196,8 +193,16 @@ fn decode(input: &mut &[u8]) -> Value {
         Head::Str(n) => Value::Str(String::from_utf8_lossy(take(input, n)).into_owned()),
         Head::Bin(n) => Value::Bin(take(input, n).to_vec()),
         Head::Ext(kind, n) => Value::Ext(kind, take(input, n).to_vec()),
-        Head::Array(n) => Value::Array((0..n).map(|_| decode(input)).collect()),
-        Head::Map(n) => Value::Map((0..n).map(|_| (decode(input), decode(input))).collect()),
+        Head::Array(n) => Value::Array((0..n).map(|_| item(input)).collect()),
+        Head::Map(n) => Value::Map((0..n).map(|_| (item(input), item(input))).collect()),
+    }
+}
+
+fn skip(input: &mut &[u8], mut items: usize) {
+    while items > 0 {
+        let (head, len) = Head::read(input).expect("the scanner saw the whole value");
+        *input = &input[len + head.payload()..];
+        items = items - 1 + head.items();
     }
 }
 
