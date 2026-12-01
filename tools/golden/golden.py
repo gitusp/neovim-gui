@@ -231,7 +231,7 @@ class Nvim:
         self.stderr = open(home / "stderr", "w+b")
         argv = [NVIM, *NVIM_ARGS, *(["--headless"] if headless else []), *args]
         self.proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                     stderr=self.stderr, cwd="/", env=env)
+                                     stderr=self.stderr, cwd="/", env=env, bufsize=0)
         self.fd = self.proc.stdout.fileno()
         self.data = bytearray()
         self.sent = bytearray()
@@ -267,7 +267,6 @@ class Nvim:
         data = pack(msg)
         try:
             self.proc.stdin.write(data)
-            self.proc.stdin.flush()
         except BrokenPipeError:
             raise Fail(f"nvim exited: {self._stderr()}")
         self.sent += data
