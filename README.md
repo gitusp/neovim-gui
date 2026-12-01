@@ -29,3 +29,5 @@ python3 tools/bundle.py
 ## ライセンス
 
 [MIT License](LICENSE-MIT) と [Apache License 2.0](LICENSE-APACHE) のどちらかを選んで使える。
+
+ただし、`assets/icon/` のアイコンは、Jason Long による [Neovim のロゴ](https://neovim.io/) に基づき、[CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) で使う。詳しくは [assets/icon/README.md](assets/icon/README.md) にある。この GUI は Neovim の公式のものではない。

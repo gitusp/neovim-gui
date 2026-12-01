@@ -503,7 +503,21 @@ python3 tools/bundle.py
 
 - `cargo build --release -p neovim-gui` を実行し、実行ファイルを `target/release/neovim-gui.app/Contents/MacOS/neovim-gui` に置く。
 - `Contents/Info.plist` の `CFBundleIdentifier` は `io.github.gitusp.neovim-gui`、`CFBundleExecutable` は `neovim-gui`、`CFBundlePackageType` は `APPL` である。`NSHighResolutionCapable` は true にする。
+- `assets/icon/AppIcon.icns` を `Contents/Resources/AppIcon.icns` に写し、`CFBundleIconFile` を `AppIcon` にする。
+- `NSHumanReadableCopyright` は `App icon based on the Neovim logo by Jason Long, CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/).` にする。Finder の「情報を見る」に出る。
 - `.app` を `/Applications` などに置くのは、使う人が行う。`bundle.py` は `target/` の外に書かない。
+
+### アイコン (R1.7)
+
+アイコンは Neovim のロゴから作る。ロゴは Jason Long の作品で、CC BY 3.0 で使える ([D26](decisions.md#d26-アイコンは-neovim-のロゴを-cc-by-30-の表示つきで使う))。
+
+- `assets/icon/neovim-mark.svg` は、neovim.io の `static/logos/neovim-mark.svg` を変えずに写したものである。
+- `assets/icon/README.md` に、作者、ライセンス、元のファイル、手を加えた内容を書く。このディレクトリのファイルは、リポジトリの MIT と Apache-2.0 ではなく、CC BY 3.0 で使う。
+- `assets/icon/AppIcon.icns` は `swift tools/icon.swift` で作り、リポジトリに入れる。`bundle.py` は写すだけにして、Python の標準ライブラリだけで動くようにする。
+- 図は 1024 ポイント四方を基準にする。中央の 824 ポイント四方の角丸の正方形を白で塗る。角の半径は 185.4 ポイントである。角丸の正方形の下に、黒 30% の影を、下へ 10 ポイント、ぼかし 20 ポイントで付ける。
+- マークは、高さを 520 ポイントにして中央に描く。幅は SVG の縦横の比で決まる。
+- 16、32、128、256、512 ピクセルと、それぞれの 2 倍の画像を SVG から直接描き、`iconutil` で `.icns` にまとめる。SVG は AppKit の `NSImage` が描く。
+- 図を変えたら、`AppIcon.icns` を作り直し、同じコミットに入れる。
 
 ## core の公開 API
 

@@ -582,6 +582,37 @@ GUI は、preedit が変わると `flush` を待たずに描き直していた�
 - 空の `insertText`、空の `setMarkedText`、`unmarkText` では、nvim に何も送らないので、次の `flush` が来るとは限らない。これらでは、これまでどおりすぐに描き直す。
 - 確定した文字列と最後の preedit が違うとき、たとえば `k` の preedit が `か` で確定したときは、次の `flush` まで `k` が見える。
 
+## D26 アイコンは Neovim のロゴを CC BY 3.0 の表示つきで使う
+
+GitHub issue #6 で、アイコンの希望が出た。Neovim のアイコンを、ライセンスに配慮して使う。
+
+2026-12-01 に、ロゴのライセンスを確かめた。
+
+- neovim.io のトップページは、「Neovim logo by Jason Long, CC BY 3.0」と書いている。`neovim/neovim.github.io` の `layouts/home.html` の 131 行目と 132 行目である。
+- `neovim/neovim` の README には、今はロゴのライセンスの記述がない。
+- ロゴのファイルは、`neovim/neovim.github.io` の `static/logos/` にある。マークだけのものは `neovim-mark.svg` と `neovim-mark-flat.svg` である。
+
+CC BY 3.0 は、作り替えも配布も認める。条件は次のとおりである。
+
+- 作者の名前を示す。
+- ライセンスの名前と URL を添える。
+- 作り替えたものでは、元の作品に基づくことを示す。
+- 作者が推奨していると思わせない。
+
+GUI は次のように示す。
+
+- `assets/icon/README.md` に、作者、ライセンス、元のファイル、手を加えた内容を書く。
+- リポジトリの README のライセンスの節に、アイコンだけは CC BY 3.0 であることと、この GUI が Neovim の公式のものではないことを書く。
+- `.app` の `NSHumanReadableCopyright` に、作者、ライセンス、URL を書く。
+
+形は、白い角丸の正方形の中央に、`neovim-mark.svg` を変えずに描く。
+
+- macOS 26 以降の Dock は、角丸の正方形でないアイコンを、灰色の角丸の正方形に入れて表示する。そのため、マークだけでなく背景が要る。この Mac で、マークだけのアイコンは試していない。
+- マークの色の一部は半透明である。SVG のグラデーションの不透明度は 0.8 から 0.84 である。背景の色で見た目が変わる。
+- 透明、白、`#1e2127` の 3 つの背景で描き比べた。白の背景で、neovim.io のページと同じ色に見えた。
+- 角丸の正方形の大きさと角の半径は、macOS のアイコンの格子に合わせた。
+- macOS 27.0.1 で、作った `.app` のアイコンを `NSWorkspace.icon(forFile:)` で描かせた (1 回)。灰色の枠には入らず、システムの角丸の形と質感を重ねた白いアイコンになった。Dock の表示は確かめていない。
+
 ## 出典
 
 - [winit PR #4374](https://github.com/rust-windowing/winit/pull/4374)
