@@ -57,7 +57,7 @@ pub struct Decoder {
     buf: Vec<u8>,
     start: usize,
     scanned: usize,
-    open: Vec<usize>,
+    pending_items: usize,
 }
 
 impl Decoder {
@@ -66,17 +66,6 @@ impl Decoder {
         self.scanned -= self.start;
         self.start = 0;
         self.buf.extend_from_slice(bytes);
-    }
-
-    fn close_item(&mut self) -> bool {
-        while let Some(left) = self.open.last_mut() {
-            *left -= 1;
-            if *left > 0 {
-                return false;
-            }
-            self.open.pop();
-        }
-        true
     }
 }
 
@@ -91,10 +80,9 @@ impl Iterator for Decoder {
                 return None;
             }
             self.scanned = end;
-            match head.items() {
-                0 if self.close_item() => break,
-                0 => {}
-                n => self.open.push(n),
+            self.pending_items = self.pending_items.saturating_sub(1) + head.items();
+            if self.pending_items == 0 {
+                break;
             }
         }
         let mut whole = &self.buf[self.start..self.scanned];
