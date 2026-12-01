@@ -180,34 +180,25 @@ fn read_until_exit(
 ) -> io::Result<()> {
     let queue = Kqueue::new()?;
     queue.add(stdout.as_raw_fd() as usize, EVFILT_READ, 0, 0)?;
-    match queue.add(pid as usize, EVFILT_PROC, EV_ONESHOT, NOTE_EXIT) {
-        Err(err) if err.raw_os_error() == Some(ESRCH) => {}
+    let mut running = match queue.add(pid as usize, EVFILT_PROC, EV_ONESHOT, NOTE_EXIT) {
+        Err(err) if err.raw_os_error() == Some(ESRCH) => false,
         Err(err) => return Err(err),
-        Ok(()) => {
-            let mut buf = vec![0; 64 * 1024];
-            loop {
-                if queue
-                    .next(true)?
-                    .is_some_and(|event| event.filter == EVFILT_PROC)
-                {
-                    break;
-                }
-                match stdout.read(&mut buf) {
-                    Ok(0) => return Ok(()),
-                    Ok(n) => on_output(Output::Bytes(buf[..n].to_vec())),
-                    Err(err) if err.kind() == ErrorKind::Interrupted => {}
-                    Err(err) => return Err(err),
-                }
+        Ok(()) => true,
+    };
+    while let Some(event) = queue.next(running)? {
+        if event.filter == EVFILT_PROC {
+            running = false;
+        } else if event.data == 0 {
+            // A read event with no bytes is the end of stdout.
+            break;
+        } else {
+            let mut bytes = vec![0; event.data as usize];
+            stdout.read_exact(&mut bytes)?;
+            on_output(Output::Bytes(bytes));
+            if !running {
+                break;
             }
         }
-    }
-    if let Some(event) = queue.next(false)?
-        && event.filter == EVFILT_READ
-        && event.data > 0
-    {
-        let mut last = vec![0; event.data as usize];
-        stdout.read_exact(&mut last)?;
-        on_output(Output::Bytes(last));
     }
     Ok(())
 }
