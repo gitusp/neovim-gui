@@ -807,16 +807,23 @@ shell が `-lc` を受け付けないことや、`PATH` に nvim がないこと
 
 初めは、shell のプロセスが stdout に 1 バイトも書かずに終わったことで判断した。これでは、login shell の設定が stdout に何かを書くと、alert が出ない。2026-12-01 に、一時的な `HOME` と `ZDOTDIR` の `.zprofile` に `echo 'Welcome to this Mac'` と `PATH=/usr/bin:/bin` を書き、`SHELL=/bin/zsh` で GUI の実行ファイルを起動した。zsh は `command not found: nvim` を標準エラーに書いた。GUI は alert を出さずに、終了コード 0 で終わった (1 回)。`echo` の行が、nvim の stdout と同じ pipe に届いたからである。
 
-GUI が起動時に送る `UiAttach` と `GetApiInfo` に、動いた nvim は返事をする。nvim 0.12.6 を `--clean -n -i NONE` と次の引数で `nvim::spawn` から起動し、`UiAttach` (80x24) と `GetApiInfo` を送って、終わるまでに届いたバイト数と返事を調べた。各 10 回で、毎回同じ結果だった。
+GUI が起動時に送る要求に、動いた nvim は返事をする。nvim 0.12.6 を `--clean -n -i NONE` と次の引数で `nvim::spawn` から起動し、要求を送って、終わるまでに届いたバイト数と返事を調べた。測定は 2 回で、送った要求が違う。
 
-| 足した引数 | 届いたバイト数 | 届いた返事 |
-|---|---|---|
-| `-c qa!` | 37980 | `GetApiInfo`、`UiAttach` の順 |
-| `--cmd qa!` | 37997 | `GetApiInfo`、`UiAttach` の順 |
-| `-c cq` | 37996 | `GetApiInfo`、`UiAttach` の順 |
-| `--badflag` | 0 | なし |
-| `--version` | 0 | なし |
-| `--help` | 1582 | なし |
+- 測定 1 は 2026-12-01 に行った。`UiAttach` (80x24) と `GetApiInfo` を、この順に送った。GUI が `SetClientInfo` を送るようになる前である ([D33](#d33-gui-のチャンネルの種類は-msgpack-rpc-にする))。
+- 測定 2 も 2026-12-01 に行った。`Session::start` と同じく、`SetClientInfo`、`UiAttach` (80x24)、`GetApiInfo` を、この順に送った。macOS 27.0.1、`SHELL=/bin/zsh` (zsh 5.9) で、debug ビルドの一時的なテストから呼んだ。テストはコミットしていない。
+
+どちらの測定も、引数ごとに 10 回で、毎回同じ結果だった。
+
+| 足した引数 | 測定 1 のバイト数 | 測定 1 の返事 | 測定 2 のバイト数 | 測定 2 の返事 |
+|---|---|---|---|---|
+| `-c qa!` | 37980 | `GetApiInfo`、`UiAttach` の順 | 37985 | `GetApiInfo`、`SetClientInfo`、`UiAttach` の順 |
+| `--cmd qa!` | 37997 | `GetApiInfo`、`UiAttach` の順 | 38002 | `GetApiInfo`、`SetClientInfo`、`UiAttach` の順 |
+| `-c cq` | 37996 | `GetApiInfo`、`UiAttach` の順 | 38001 | `GetApiInfo`、`SetClientInfo`、`UiAttach` の順 |
+| `--badflag` | 0 | なし | 0 | なし |
+| `--version` | 0 | なし | 0 | なし |
+| `--help` | 1582 | なし | 1582 | なし |
+
+測定 2 で返事が届いた引数では、バイト数が測定 1 より 5 バイト多い。`SetClientInfo` への返事 `[1, 1, nil, nil]` は、msgpack で 5 バイトである。`SetClientInfo` を足しても、`GetApiInfo` の返事は最初に届いた。
 
 そのため、動いた nvim が終わったときに alert が出ることはない。`--badflag` では、nvim が理由を標準エラーに書いて終了状態 1 で終わるので、alert が出る。`--version` でも alert が出る。`--embed` の nvim は、版を stdout にも標準エラーにも書かずに、終了状態 0 で終わった (1 回)。`--help` でも alert が出る。説明を stdout に書くが、返事はせずに終了状態 0 で終わる。Dock から起動した GUI では、この説明も見えない。
 
