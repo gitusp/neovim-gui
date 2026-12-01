@@ -30,7 +30,7 @@ func render(_ pixels: Int) -> Data {
     let body = NSRect(x: 100, y: 100, width: 824, height: 824)
     NSBezierPath(roundedRect: body, xRadius: 185.4, yRadius: 185.4).fill()
     NSShadow().set()
-    let height: CGFloat = 520
+    let height: CGFloat = 600
     let width = height * mark.size.width / mark.size.height
     mark.draw(in: NSRect(x: (1024 - width) / 2, y: (1024 - height) / 2, width: width, height: height))
     NSGraphicsContext.restoreGraphicsState()
