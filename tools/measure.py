@@ -1,0 +1,247 @@
+#!/usr/bin/env python3
+"""Measures the nvim timings that docs/decisions.md records in D3, D6, and D9.
+
+    python3 tools/measure.py first-flush   # D3: from nvim_ui_attach to the first flush
+    python3 tools/measure.py mode-change   # D6: from nvim_input to its mode_change
+    python3 tools/measure.py macism        # D6: starting macism, next to starting /usr/bin/true
+    python3 tools/measure.py terminal      # D9: :terminal seq 1 3000000 at three scrollback values
+
+Every nvim runs as `nvim --embed --clean -n -i NONE` through golden.py's Nvim, attaches an
+80x24 UI with ext_linegrid and rgb, and quits at the end of its run. Each run waits until the
+1-minute load average is 3 or less, and prints the load it started at. Standard library only.
+"""
+
+import argparse
+import os
+import statistics
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent / "golden"))
+import golden  # noqa: E402
+
+golden.NVIM_ARGS = ["--embed", "--clean", "-n", "-i", "NONE"]
+ATTACH = ("nvim_ui_attach", 80, 24, {"ext_linegrid": True, "rgb": True})
+MAX_LOAD = 3.0
+
+
+def wait_for_load():
+    while (load := os.getloadavg()[0]) > MAX_LOAD:
+        print(f"  load {load:.2f} > {MAX_LOAD}, waiting", flush=True)
+        time.sleep(15)
+    return load
+
+
+def summary(name, values, unit):
+    print(f"{name}: median {statistics.median(values):.2f} {unit}, "
+          f"range {min(values):.2f}-{max(values):.2f} {unit}, {len(values)} runs", flush=True)
+
+
+def wait_for(nv, found, timeout):
+    """Reads until found(message) is true for a new message. Returns (message, perf_counter at arrival)."""
+    first = len(nv.msgs)
+    deadline = time.perf_counter() + timeout
+    while True:
+        for obj, _, _ in nv.msgs[first:]:
+            if found(obj):
+                return obj, time.perf_counter()
+        first = len(nv.msgs)
+        if time.perf_counter() >= deadline:
+            raise golden.Fail(f"nothing matched within {timeout}s")
+        nv._read(deadline - time.perf_counter())
+
+
+def wait_quiet(nv, seconds):
+    """Reads until nvim writes nothing for the given seconds."""
+    while nv._read(seconds):
+        pass
+
+
+def events(obj):
+    if obj[0] == 2 and obj[1] == "redraw":
+        for batch in obj[2]:
+            for args in batch[1:]:
+                yield batch[0], args
+
+
+def has_flush(obj):
+    return any(name == "flush" for name, _ in events(obj))
+
+
+def mode_change_to(mode):
+    return lambda obj: any(name == "mode_change" and args[0] == mode for name, args in events(obj))
+
+
+def attach(nv):
+    first = len(nv.msgs)
+    nv.wait_response(nv.request(*ATTACH), first)
+    wait_quiet(nv, golden.QUIET)
+
+
+# D3. "spawn": write nvim_ui_attach right after starting nvim, so the time includes nvim's own
+# start. "ready": first wait for the answer to nvim_get_api_info, so nvim has finished what it
+# does before it waits for a UI. Both count from writing nvim_ui_attach.
+def first_flush(runs, warmup):
+    results = {"spawn": [], "ready": []}
+    for i in range(warmup + runs):
+        for kind in results:
+            load = wait_for_load()
+            with golden.Nvim([]) as nv:
+                if kind == "ready":
+                    nv.wait_response(nv.request("nvim_get_api_info"), 0)
+                start = time.perf_counter()
+                nv.request(*ATTACH)
+                _, end = wait_for(nv, has_flush, golden.TIMEOUT)
+            ms = (end - start) * 1000
+            kept = i >= warmup
+            print(f"{kind} run {i + 1}{'' if kept else ' (warmup)'}: {ms:.2f} ms, load {load:.2f}", flush=True)
+            if kept:
+                results[kind].append(ms)
+    for kind, values in results.items():
+        summary(f"first flush, {kind}", values, "ms")
+
+
+# D6. Each start waits until nvim is quiet after the attach, then sends `i` once. Then it sends
+# `<Esc>` and `i` in turn, steady times each, waiting for quiet before every key.
+def mode_change(starts, steady):
+    first_i, esc, ins = [], [], []
+
+    def key(nv, keys, mode):
+        start = time.perf_counter()
+        nv.request("nvim_input", keys)
+        _, end = wait_for(nv, mode_change_to(mode), golden.TIMEOUT)
+        wait_quiet(nv, 0.1)
+        return (end - start) * 1000
+
+    for i in range(starts):
+        load = wait_for_load()
+        with golden.Nvim([]) as nv:
+            attach(nv)
+            first_i.append(key(nv, "i", "insert"))
+            for _ in range(steady):
+                esc.append(key(nv, "<Esc>", "normal"))
+                ins.append(key(nv, "i", "insert"))
+        print(f"start {i + 1}: first i {first_i[-1]:.2f} ms, <Esc> "
+              f"{' '.join(f'{v:.2f}' for v in esc[-steady:])}, i "
+              f"{' '.join(f'{v:.2f}' for v in ins[-steady:])}, load {load:.2f}", flush=True)
+    summary("first i after start", first_i, "ms")
+    summary("i, steady", ins, "ms")
+    summary("<Esc>, steady", esc, "ms")
+
+
+# D6. macism with no arguments prints the current input source and switches nothing. Each run
+# also starts /usr/bin/true the same way, which gives the cost of starting a process from Python.
+def macism(runs, warmup):
+    results = {"macism": [], "/usr/bin/true": []}
+    for i in range(warmup + runs):
+        load = wait_for_load()
+        for command, values in results.items():
+            start = time.perf_counter()
+            out = subprocess.run([command], capture_output=True, text=True, check=True).stdout.strip()
+            ms = (time.perf_counter() - start) * 1000
+            kept = i >= warmup
+            print(f"{command} run {i + 1}{'' if kept else ' (warmup)'}: {ms:.2f} ms, printed {out!r}, "
+                  f"load {load:.2f}", flush=True)
+            if kept:
+                values.append(ms)
+    for command, values in results.items():
+        summary(command, values, "ms")
+
+
+TERMINAL = """
+local chan, scrollback = ...
+vim.o.scrollback = scrollback
+local start = vim.uv.hrtime()
+vim.api.nvim_create_autocmd('TermClose', { once = true, callback = function()
+  vim.rpcnotify(chan, 'measure_term_close', (vim.uv.hrtime() - start) / 1e9, vim.v.event.status)
+end })
+vim.cmd('terminal seq 1 3000000')
+"""
+
+AFTER = """
+local lines = vim.api.nvim_buf_get_lines(0, 0, -1, false)
+local last = ''
+for _, line in ipairs(lines) do
+  if line ~= '' then last = line end
+end
+return { vim.bo.buftype, vim.bo.scrollback, #lines, last }
+"""
+
+
+def nvim_cpu_seconds(pid):
+    out = subprocess.run(["ps", "-o", "time=", "-p", str(pid)], capture_output=True, text=True).stdout.strip()
+    minutes, seconds = out.split(":")
+    return int(minutes) * 60 + float(seconds)
+
+
+# D9. Each run starts nvim, sets scrollback, and runs `:terminal seq 1 3000000`. The time runs
+# from writing the nvim_exec_lua request to the TermClose notification. The run then checks that
+# seq exited with 0 and that the buffer ends with seq's last line. macOS's /usr/bin/seq prints
+# 30666660 bytes in %g format, so its last line is 3e+06.
+def terminal(rounds, scrollbacks):
+    tail = subprocess.run(["sh", "-c", "seq 1 3000000 | tail -n 1"], capture_output=True, text=True,
+                          check=True).stdout.strip()
+    results = {sb: [] for sb in scrollbacks}
+    for r in range(rounds):
+        for sb in scrollbacks:
+            load = wait_for_load()
+            with golden.Nvim([]) as nv:
+                attach(nv)
+                first = len(nv.msgs)
+                channel = nv.msgs[nv.wait_response(nv.request("nvim_get_api_info"), first)][0][3][0]
+                cpu_before = nvim_cpu_seconds(nv.proc.pid)
+                python_before = time.process_time()
+                start = time.perf_counter()
+                nv.request("nvim_exec_lua", TERMINAL, [channel, sb])
+                note, end = wait_for(nv, lambda o: o[0] == 2 and o[1] == "measure_term_close", 600)
+                seconds = end - start
+                cpu = nvim_cpu_seconds(nv.proc.pid) - cpu_before
+                python_cpu = time.process_time() - python_before
+                wait_quiet(nv, 0.5)
+                first = len(nv.msgs)
+                buftype, buf_sb, lines, last = nv.msgs[nv.wait_response(nv.request("nvim_exec_lua", AFTER, []), first)][0][3]
+            status = note[2][1]
+            if (buftype, buf_sb, status, last) != ("terminal", sb, 0, tail):
+                raise golden.Fail(f"scrollback {sb}: buffer {buftype}, scrollback {buf_sb}, "
+                                  f"exit status {status}, last line {last!r}, seq's last line {tail!r}")
+            results[sb].append(seconds)
+            print(f"round {r + 1} scrollback {sb}: {seconds:.2f} s (nvim's own clock {note[2][0]:.2f} s), "
+                  f"nvim CPU {cpu:.1f} s, python CPU {python_cpu:.1f} s, {lines} lines, load {load:.2f}", flush=True)
+    for sb, values in results.items():
+        summary(f"scrollback {sb}", values, "s")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest="command", required=True)
+    p = sub.add_parser("first-flush")
+    p.add_argument("--runs", type=int, default=15)
+    p.add_argument("--warmup", type=int, default=2)
+    p = sub.add_parser("mode-change")
+    p.add_argument("--starts", type=int, default=12)
+    p.add_argument("--steady", type=int, default=5)
+    p = sub.add_parser("macism")
+    p.add_argument("--runs", type=int, default=10)
+    p.add_argument("--warmup", type=int, default=2)
+    p = sub.add_parser("terminal")
+    p.add_argument("--rounds", type=int, default=5)
+    p.add_argument("--scrollback", type=int, nargs="+", default=[1, 10000, 100000])
+    args = parser.parse_args()
+
+    version = golden.nvim_version()
+    print(f"{version}, load {' '.join(f'{x:.2f}' for x in os.getloadavg())}", flush=True)
+    if args.command == "first-flush":
+        first_flush(args.runs, args.warmup)
+    elif args.command == "mode-change":
+        mode_change(args.starts, args.steady)
+    elif args.command == "macism":
+        macism(args.runs, args.warmup)
+    else:
+        terminal(args.rounds, args.scrollback)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
