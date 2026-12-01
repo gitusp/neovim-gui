@@ -76,6 +76,7 @@ impl Iterator for Decoder {
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Request {
+    SetClientInfo,
     UiAttach { cols: u16, rows: u16 },
     GetApiInfo,
     InstallCmdtypeHook { channel: i64 },
@@ -89,6 +90,17 @@ pub fn encode(id: u32, request: &Request) -> Vec<u8> {
     let str = |s: &str| Value::Str(s.to_owned());
     let size = |n: u16| Value::Int(i64::from(n));
     let (method, params) = match request {
+        // nvim takes answers from a "msgpack-rpc" channel in any order (spec.md 「メッセージの形」).
+        Request::SetClientInfo => (
+            "nvim_set_client_info",
+            vec![
+                str("neovim-gui"),
+                Value::Map(vec![]),
+                str("msgpack-rpc"),
+                Value::Map(vec![]),
+                Value::Map(vec![]),
+            ],
+        ),
         Request::UiAttach { cols, rows } => (
             "nvim_ui_attach",
             vec![
