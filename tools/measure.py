@@ -258,9 +258,7 @@ def discard_flush(runs):
 
 OPEN_LUA = golden.OPEN.read_text()
 
-# init.lua first moves to its own directory, so a shell that ran $(touch pwned) would leave the
-# file next to it. vim.wait processes events, as a plugin manager in init.lua may.
-OPEN_INIT = """vim.fn.chdir(vim.fs.dirname(debug.getinfo(1, "S").source:sub(2)))
+OPEN_INIT = """vim.fn.chdir("{pwned_dir}")
 {wait}vim.api.nvim_create_autocmd("User", {{
 	pattern = "NeovimGuiOpen",{nested}
 	callback = function(ev)
@@ -283,15 +281,12 @@ OPEN_NAMES = ["a.lua", "it's a \"file\" $(touch pwned) | %#*.lua"]
 
 
 def gui_start(nv, cols=80):
-    """Sends the GUI's first three requests without waiting for answers (spec.md 「起動の順序」).
-    Returns the msgid of nvim_get_api_info."""
     nv.request("nvim_set_client_info", "neovim-gui", {}, "msgpack-rpc", {}, {})
     nv.request("nvim_ui_attach", cols, 24, {"ext_linegrid": True, "rgb": True})
     return nv.request("nvim_get_api_info")
 
 
 def read_for(nv, seconds):
-    """Reads whatever nvim writes for the given seconds."""
     end = time.monotonic() + seconds
     while (left := end - time.monotonic()) > 0:
         nv._read(left)
@@ -302,9 +297,7 @@ def tally(name, results, loads):
     print(f"{name}: {counts}, load {min(loads):.2f}-{max(loads):.2f}", flush=True)
 
 
-# D41. Each run starts nvim with an init.lua that defines the NeovimGuiOpen autocmd, and sends the
-# GUI's first three requests. "right after": the next request follows nvim_get_api_info at once,
-# as Open does when AppKit hands the GUI a file at launch. "1 s after": the GUI was running.
+# D41.
 def open_files(runs):
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(os.path.realpath(tmp))
@@ -316,7 +309,7 @@ def open_files(runs):
         for label, wait, nested in [("flat", "", ""), ("nested", "", " nested = true,"),
                                     ("wait", "vim.wait(300, function() return false end)\n", "")]:
             inits[label] = tmp / f"init_{label}.lua"
-            inits[label].write_text(OPEN_INIT.format(wait=wait, nested=nested))
+            inits[label].write_text(OPEN_INIT.format(pwned_dir=tmp, wait=wait, nested=nested))
 
         print("[vim_did_enter, autocmds] when nvim_exec_lua runs, by when the GUI sends it:", flush=True)
         for name, init, answered in [("right after nvim_get_api_info", "flat", False),

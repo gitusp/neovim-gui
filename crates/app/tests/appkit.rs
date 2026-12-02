@@ -36,11 +36,8 @@ use objc2_foundation::{
 
 const WAIT: Duration = Duration::from_secs(10);
 
-/// A number for <C-a>, mappings and autocmds that show in the title or leave insert mode by a raw
-/// key, a mapping that flushes twice with a different cursor line each time, two █ in the same
-/// colors, of which only the first is dim, a mapping that waits 2 s on a job, and a NeovimGuiOpen
-/// autocmd that shows the names of the files it gets in the title. nvim takes at most 10 `-c`, so
-/// the last mapping and the NeovimGuiOpen autocmd come with `--cmd`.
+/// nvim takes at most 10 `-c`, so the <D-j> mapping and the NeovimGuiOpen autocmd come with
+/// `--cmd`.
 const NVIM_ARGS: &[&str] = &[
     "--clean",
     "-n",
@@ -332,7 +329,6 @@ fn checks() {
         |ui| ui.title() == "resized" && ui.size() == window,
     );
 
-    // Finder sends this Apple Event to open files. Two Opens would leave only b.txt in the title.
     let dir = env::temp_dir().join(format!("neovim-gui-appkit-{}", process::id()));
     fs::create_dir_all(&dir).unwrap();
     let files = ["a.txt", "b.txt"].map(|name| {
@@ -368,15 +364,12 @@ fn checks() {
     process::exit(1);
 }
 
-/// Sends this process the `kAEOpenDocuments` Apple Event that Finder sends, with the file URLs of
-/// `files` as its direct object. AppKit hands them to the delegate's `application:openURLs:`.
 fn open_documents(files: &[PathBuf]) {
-    // The four-character codes kCoreEventClass, kAEOpenDocuments and keyDirectObject.
-    const CORE_EVENT_CLASS: u32 = u32::from_be_bytes(*b"aevt");
-    const OPEN_DOCUMENTS: u32 = u32::from_be_bytes(*b"odoc");
-    const DIRECT_OBJECT: u32 = u32::from_be_bytes(*b"----");
-    const AUTO_GENERATE_RETURN_ID: i16 = -1;
-    const ANY_TRANSACTION_ID: i32 = 0;
+    const K_CORE_EVENT_CLASS: u32 = u32::from_be_bytes(*b"aevt");
+    const K_AE_OPEN_DOCUMENTS: u32 = u32::from_be_bytes(*b"odoc");
+    const KEY_DIRECT_OBJECT: u32 = u32::from_be_bytes(*b"----");
+    const K_AUTO_GENERATE_RETURN_ID: i16 = -1;
+    const K_ANY_TRANSACTION_ID: i32 = 0;
     // The Apple Event Manager runs the handler of an event that a process sends itself on the
     // sending thread, so the event goes out from the main thread.
     main_thread(|_| {
@@ -393,10 +386,10 @@ fn open_documents(files: &[PathBuf]) {
         // transactionID: and setParamDescriptor:forKeyword:, whose bindings need
         // objc2-core-services.
         let event: Retained<NSAppleEventDescriptor> = unsafe {
-            msg_send![NSAppleEventDescriptor::class(), appleEventWithEventClass: CORE_EVENT_CLASS, eventID: OPEN_DOCUMENTS, targetDescriptor: &*target, returnID: AUTO_GENERATE_RETURN_ID, transactionID: ANY_TRANSACTION_ID]
+            msg_send![NSAppleEventDescriptor::class(), appleEventWithEventClass: K_CORE_EVENT_CLASS, eventID: K_AE_OPEN_DOCUMENTS, targetDescriptor: &*target, returnID: K_AUTO_GENERATE_RETURN_ID, transactionID: K_ANY_TRANSACTION_ID]
         };
         let () =
-            unsafe { msg_send![&event, setParamDescriptor: &*urls, forKeyword: DIRECT_OBJECT] };
+            unsafe { msg_send![&event, setParamDescriptor: &*urls, forKeyword: KEY_DIRECT_OBJECT] };
         // The send returns errAETimeout within milliseconds, and AppKit still calls
         // application:openURLs: on the main thread. The title that the caller waits for is the
         // check.

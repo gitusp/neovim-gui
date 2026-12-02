@@ -189,7 +189,6 @@ mod tests {
             Harness::start_with(&[], size)
         }
 
-        /// `start`, with `extra` after `--clean -n -i NONE`.
         fn start_with(extra: &[&str], size: (u16, u16)) -> Harness {
             let (nvim, output) = nvim::spawn_clean(extra, Path::new(env!("CARGO_MANIFEST_DIR")));
             Harness {
@@ -438,8 +437,7 @@ mod tests {
         }
     }
 
-    /// R8.3: a GUI that Finder starts gets the files inside `run`, so Open follows the first
-    /// requests at once. nvim runs it before `-c` defines the autocmd (D41).
+    /// R8.3, D41.
     #[test]
     fn open_at_launch_reaches_the_autocmd_that_init_defines_later() {
         let define = "lua vim.api.nvim_create_autocmd('User', { pattern = 'NeovimGuiOpen', \

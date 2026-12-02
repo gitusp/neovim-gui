@@ -1,8 +1,8 @@
 description = "NeovimGuiOpen の autocmd がないときの警告。autocmd を定義した後は、パスが変わらずに data.paths に届く"
 requirements = ["R8.2", "R8.4"]
+# 40 列では警告が 1 行に収まらず、hit-enter の問い合わせで止まる
 size = [80, 8]
 
-# 40 列では警告が 1 行に収まらず、hit-enter の問い合わせで止まる
 [[step]]
 open = ["/tmp/a.txt"]
 

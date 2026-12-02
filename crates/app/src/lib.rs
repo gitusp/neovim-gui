@@ -342,9 +342,7 @@ define_class!(
             })
         }
 
-        /// Finder and the Dock hand files over here. A GUI that they start gets them inside `run`,
-        /// right after its first requests to nvim (D41). The GUI opens none of them, and init.lua
-        /// decides how (spec.md 「ファイルを開く」).
+        /// R8.2, D41.
         // SAFETY: the signature matches application:openURLs:.
         #[unsafe(method(application:openURLs:))]
         fn application_open_urls(&self, _application: &NSApplication, urls: &NSArray<NSURL>) {

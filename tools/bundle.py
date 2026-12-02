@@ -27,8 +27,7 @@ INFO = {
         "App icon based on the Neovim logo by Jason Long, CC BY 3.0 "
         "(https://creativecommons.org/licenses/by/3.0/)."
     ),
-    # Finder offers the GUI in Open With for every file but not for folders, and keeps each
-    # file's default app (R8.1).
+    # R8.1, D41.
     "CFBundleDocumentTypes": [
         {
             "CFBundleTypeName": "File",
