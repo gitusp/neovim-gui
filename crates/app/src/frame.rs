@@ -701,9 +701,10 @@ mod tests {
         box_line: 1,
     };
 
-    /// Hands out a 6x14 image per text, even for a space, so a frame that asks for one shows it.
-    /// The advance comes from the table, or 10 (one cell). The undercurl and the images that the
-    /// GUI draws are the real ones for `metrics`, at a made-up place in the atlas.
+    /// Hands out a 6x14 image per text, in an atlas row for its style, even for a space, so a
+    /// frame that asks for one shows it. The advance comes from the table, or 10 (one cell). The
+    /// undercurl and the images that the GUI draws are the real ones for `metrics`, at a made-up
+    /// place in the atlas.
     struct FakeGlyphs {
         advances: Vec<(&'static str, f64)>,
         metrics: Metrics,
@@ -717,9 +718,9 @@ mod tests {
                 .iter()
                 .find(|(t, _)| *t == text)
                 .map_or(10.0, |(_, advance)| *advance);
-            let row = if bold || italic { 300.0 } else { 200.0 };
+            let style = u8::from(bold) + 2 * u8::from(italic);
             Some(Glyph {
-                atlas: [100.0, row, 6.0, 14.0],
+                atlas: [100.0, 200.0 + 100.0 * f32::from(style), 6.0, 14.0],
                 offset: (2, -12),
                 advance,
                 color: text == "😀",
@@ -1052,6 +1053,30 @@ mod tests {
                 ([30.0, 17.0, 10.0, 1.0], rgba(0x00ff00)),
             ]
         );
+    }
+
+    #[test]
+    fn bold_and_italic_of_the_cells_hl_pick_the_glyph() {
+        let on = Value::Bool(true);
+        let hls = vec![
+            (1, map(&[("bold", on.clone())])),
+            (2, map(&[("italic", on.clone())])),
+            (3, map(&[("bold", on.clone()), ("italic", on)])),
+            (5, map(&[("foreground", int(0x111111))])),
+        ];
+        let cells = vec![cell("a", 0), cell("b", 1), cell("c", 2), cell("d", 3)];
+        let mut ui = ui(DEFAULTS, hls, cells);
+        let atlas_rows = |ui: &Ui| -> Vec<f32> {
+            let frame = build(ui, &METRICS, &mut glyphs(METRICS));
+            of_kind(&frame, Kind::Mask)
+                .iter()
+                .map(|i| i.atlas[1])
+                .collect()
+        };
+        assert_eq!(atlas_rows(&ui), [200.0, 300.0, 400.0, 500.0]);
+        // The Block cursor redraws d in the cell's style. cursor_hl is neither bold nor italic.
+        cursor_at(&mut ui, (0, 3), 3);
+        assert_eq!(atlas_rows(&ui), [200.0, 300.0, 400.0, 500.0, 500.0]);
     }
 
     #[test]
