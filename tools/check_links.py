@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Checks the relative links in the repository's Markdown files.
+"""Checks the repository's Markdown files.
 
     python3 tools/check_links.py
 
 A relative link must name a file that exists. A link that starts with / names a path from the
 repository root, as on GitHub. Its #anchor must match a heading of that file, turned into an id
 the way GitHub does it. Links with a scheme, such as https:, are not checked.
-Prints every broken link and exits 1 if there is one. Standard library only.
+The k-th "## D<n>" heading of docs/decisions.md must be D<k>, so a repeated number, a gap, and a
+number out of order all fail.
+Prints every problem and exits 1 if there is one. Standard library only.
 """
 
 import re
@@ -61,7 +63,7 @@ def anchors(path):
 
 
 def main():
-    broken, checked, cache = [], 0, {}
+    problems, checked, cache = [], 0, {}
     for path in markdown_files():
         for number, line in prose_lines(path.read_text()):
             for target in LINK.findall(re.sub(r"`[^`]*`", "", line)):
@@ -73,17 +75,23 @@ def main():
                 base = ROOT if file_part.startswith("/") else path.parent
                 dest = (base / file_part.lstrip("/")).resolve() if file_part else path
                 if not dest.exists():
-                    broken.append(f"{where}: {target}: no such file")
+                    problems.append(f"{where}: {target}: no such file")
                     continue
                 if anchor:
                     if dest not in cache:
                         cache[dest] = anchors(dest) if dest.suffix == ".md" else set()
                     if anchor not in cache[dest]:
-                        broken.append(f"{where}: {target}: no heading with id {anchor!r}")
-    for line in broken:
+                        problems.append(f"{where}: {target}: no heading with id {anchor!r}")
+    k = 0
+    for number, line in prose_lines((ROOT / "docs/decisions.md").read_text()):
+        if match := re.match(r"##\s+D(\d+)\b", line):
+            k += 1
+            if match[1] != str(k):
+                problems.append(f"docs/decisions.md:{number}: D{match[1]} should be D{k}")
+    for line in problems:
         print(line)
-    print(f"{checked} relative links, {len(broken)} broken")
-    return 1 if broken else 0
+    print(f"{checked} relative links, {len(problems)} problems")
+    return 1 if problems else 0
 
 
 if __name__ == "__main__":
