@@ -283,8 +283,7 @@ mod tests {
     const FG: u32 = 0xe0e0e0;
     const BG: u32 = 0x202020;
 
-    /// Hands out a 6x14 image per text that advances by 10 pixels per cell it takes, and no image
-    /// of a drawn shape.
+    /// Hands out a 6x14 image per text that advances by 10 pixels per cell it takes.
     struct FakeGlyphs;
 
     impl Glyphs for FakeGlyphs {

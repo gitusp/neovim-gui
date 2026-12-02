@@ -41,6 +41,8 @@ pub struct Atlas {
     full: bool,
 }
 
+struct Full;
+
 /// The shelf packer's cursor: images go left to right along the current shelf.
 #[derive(Clone, Copy, Default)]
 struct Shelf {
@@ -112,16 +114,14 @@ impl Atlas {
         shelf.place(bitmap.width, bitmap.height).is_some()
     }
 
-    /// What to remember for a new key whose image is `bitmap`, or None when the atlas is full and
-    /// must not remember the key (spec.md 「atlas」).
-    fn pack(&mut self, bitmap: Option<Bitmap>) -> Option<Option<Glyph>> {
+    fn pack(&mut self, bitmap: Option<Bitmap>) -> Result<Option<Glyph>, Full> {
         let glyph = match bitmap {
             None => None,
             Some(bitmap) => {
                 let glyph = self.insert(&bitmap);
                 if glyph.is_none() && self.fits_cleared(&bitmap) {
                     self.full = true;
-                    return None;
+                    return Err(Full);
                 }
                 glyph
             }
@@ -129,9 +129,9 @@ impl Atlas {
         let keys = self.glyphs.iter().map(HashMap::len).sum::<usize>() + self.drawn.len();
         if glyph.is_none() && keys >= MAX_KEYS {
             self.full = true;
-            return None;
+            return Err(Full);
         }
-        Some(glyph)
+        Ok(glyph)
     }
 
     fn insert(&mut self, bitmap: &Bitmap) -> Option<Glyph> {
@@ -170,7 +170,9 @@ impl Glyphs for Atlas {
         if let Some(glyph) = self.glyphs[style].get(text) {
             return *glyph;
         }
-        let glyph = self.pack(self.font.rasterize(text, bold, italic, self.scale))?;
+        let glyph = self
+            .pack(self.font.rasterize(text, bold, italic, self.scale))
+            .ok()?;
         self.glyphs[style].insert(text.to_owned(), glyph);
         glyph
     }
@@ -181,9 +183,9 @@ impl Glyphs for Atlas {
         }
         let bitmap = match shape {
             Drawn::Curve(corner) => arc(corner, &self.metrics),
-            Drawn::Diagonal(kind, width) => diagonal(kind, width, &self.metrics),
+            Drawn::Diagonal { lines, width } => diagonal(lines, width, &self.metrics),
         };
-        let glyph = self.pack(bitmap)?;
+        let glyph = self.pack(bitmap).ok()?;
         self.drawn.insert(shape, glyph);
         glyph
     }
@@ -354,7 +356,10 @@ mod tests {
         assert_eq!((atlas.metrics.cell, atlas.metrics.box_line), ((14, 28), 2));
         for (width, size, offset) in [(14, [14.0, 34.0], (0, -3)), (28, [28.0, 32.0], (0, -2))] {
             let line = atlas
-                .drawn(Drawn::Diagonal(Diagonal::Rising, width))
+                .drawn(Drawn::Diagonal {
+                    lines: Diagonal::Rising,
+                    width,
+                })
                 .expect("the diagonal fits");
             assert_eq!(line.atlas[2..], size, "{width} pixels wide");
             assert_eq!(line.offset, offset, "{width} pixels wide");

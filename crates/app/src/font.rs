@@ -307,39 +307,35 @@ pub fn arc(corner: Corner, metrics: &Metrics) -> Option<Bitmap> {
     })
 }
 
-/// The lines of `diagonal` across a span `width` pixels wide, in an image that reaches `e` pixels
-/// past the cell's top and bottom edges (spec.md 「罫線」). Its offset is from the span's top left.
-/// None when CoreGraphics cannot make the bitmap.
+/// The lines of `diagonal` across a span `width` pixels wide (spec.md 「罫線」).
 pub fn diagonal(diagonal: Diagonal, width: u32, metrics: &Metrics) -> Option<Bitmap> {
     let (w, h) = (f64::from(width), f64::from(metrics.cell.1));
     let thickness = f64::from(metrics.box_line);
     let e = (thickness * w.hypot(h) / (2.0 * w)).ceil();
-    // Each line as its y at the span's left and right edges. CoreGraphics puts y = 0 at the bottom
-    // row.
+    // CoreGraphics puts y = 0 at the bottom row.
     let (bottom, top) = (e, e + h);
     let lines: &[(f64, f64)] = match diagonal {
         Diagonal::Rising => &[(bottom, top)],
         Diagonal::Falling => &[(top, bottom)],
         Diagonal::Cross => &[(bottom, top), (top, bottom)],
     };
-    let height = (h + 2.0 * e) as usize;
-    let pixels = draw(width as usize, height, |context| {
+    let height = h + 2.0 * e;
+    let pixels = draw(width as usize, height as usize, |context| {
         let context = Some(context);
         CGContext::set_rgb_stroke_color(context, 1.0, 1.0, 1.0, 1.0);
         CGContext::set_line_width(context, thickness);
         CGContext::set_line_cap(context, CGLineCap::Butt);
-        // A butt cap reaches less than thickness / 2 along x, so both caps fall outside the image.
-        let past = thickness;
-        for &(left, right) in lines {
-            let slope = (right - left) / w;
-            CGContext::move_to_point(context, -past, left - slope * past);
-            CGContext::add_line_to_point(context, w + past, right + slope * past);
+        let reach = w + height;
+        for &(left_y, right_y) in lines {
+            let slope = (right_y - left_y) / w;
+            CGContext::move_to_point(context, -reach, left_y - slope * reach);
+            CGContext::add_line_to_point(context, w + reach, right_y + slope * reach);
         }
         CGContext::stroke_path(context);
     })?;
     Some(Bitmap {
         width: width as usize,
-        height,
+        height: height as usize,
         pixels,
         offset: (0, -(e as i32)),
         advance: w,
@@ -673,16 +669,14 @@ mod tests {
     #[test]
     fn diagonals_in_diagonal_neighbors_meet_with_even_ink_at_the_row_boundary() {
         let menlo = Font::load("Menlo:h12", 0);
-        for (scale, cells) in [(2.0, 1), (1.0, 1), (2.0, 2)] {
+        for (scale, span_cells) in [(2.0, 1), (1.0, 1), (2.0, 2)] {
             let metrics = menlo.metrics(scale);
-            let (w, h) = (metrics.cell.0 * cells, metrics.cell.1);
+            let (w, h) = (metrics.cell.0 * span_cells, metrics.cell.1);
             let t = f64::from(metrics.box_line);
             let length = f64::from(w).hypot(f64::from(h));
             let e = (t * length / (2.0 * f64::from(w))).ceil() as usize;
             let (w, h) = (w as usize, h as usize);
-            // The cells as (row, column): ╱ in the bottom left and the top right, and ╲ in the top
-            // left and the bottom right.
-            for (kind, cells) in [
+            for (kind, neighbors) in [
                 (Diagonal::Rising, [(1, 0), (0, 1)]),
                 (Diagonal::Falling, [(0, 0), (1, 1)]),
             ] {
@@ -693,9 +687,8 @@ mod tests {
                     (w, h + 2 * e, (0, -(e as i32))),
                     "{case}"
                 );
-                // From e rows above the top cell to e rows below the bottom cell.
                 let mut canvas = vec![vec![0.0; 2 * w]; 2 * h + 2 * e];
-                for (row, col) in cells {
+                for (row, col) in neighbors {
                     for y in 0..line.height {
                         for x in 0..w {
                             canvas[row * h + y][col * w + x] += alpha(&line, x, y);
