@@ -632,8 +632,6 @@ mod tests {
         for (right, down) in [(true, true), (false, true), (false, false), (true, false)] {
             let curve = arc(Corner { right, down }, metrics.cell.0, &metrics).unwrap();
             assert_eq!((curve.width, curve.height), (size, size));
-            let alpha =
-                |x: usize, y: usize| f64::from(curve.pixels[(y * size + x) * 4 + 3]) / 255.0;
             // The column that meets the horizontal arm, and the row that meets the vertical one.
             let (column, row) = (
                 if right { size - 1 } else { 0 },
@@ -641,8 +639,8 @@ mod tests {
             );
             for i in 0..size {
                 for (covered, inside) in [
-                    (alpha(column, i), band(down).contains(&i)),
-                    (alpha(i, row), band(right).contains(&i)),
+                    (alpha(&curve, column, i), band(down).contains(&i)),
+                    (alpha(&curve, i, row), band(right).contains(&i)),
                 ] {
                     assert!(
                         if inside { covered > 0.9 } else { covered < 0.1 },
@@ -651,7 +649,7 @@ mod tests {
                 }
             }
             assert_eq!(
-                alpha(size - 1 - column, size - 1 - row),
+                alpha(&curve, size - 1 - column, size - 1 - row),
                 0.0,
                 "the far corner"
             );
