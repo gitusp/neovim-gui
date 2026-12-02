@@ -271,7 +271,7 @@ mod tests {
     }
 
     const METRICS: Metrics = Metrics {
-        cell: (10.0, 20.0),
+        cell: (10, 20),
         padding: 0.0,
         baseline: 15,
         underline: 17,
