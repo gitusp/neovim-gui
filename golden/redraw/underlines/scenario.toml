@@ -1,0 +1,59 @@
+description = "underdouble、underdotted、underdashed を underline として読む"
+requirements = ["R4.4"]
+size = [40, 6]
+
+[[step]]
+lua = '''
+vim.api.nvim_set_hl(0, 'GoldenDouble', { underdouble = true })
+vim.api.nvim_set_hl(0, 'GoldenDotted', { underdotted = true })
+vim.api.nvim_set_hl(0, 'GoldenDashed', { underdashed = true, sp = 0x0000ff })
+vim.api.nvim_set_hl(0, 'GoldenMixed', { underline = true, undercurl = true, underdouble = true })
+vim.api.nvim_buf_set_lines(0, 0, -1, false, { 'double dotted dashed mixed plain' })
+local ns = vim.api.nvim_create_namespace('golden')
+for _, m in ipairs({
+  { 0, 6, 'GoldenDouble' }, { 7, 13, 'GoldenDotted' }, { 14, 20, 'GoldenDashed' }, { 21, 26, 'GoldenMixed' },
+}) do
+  vim.api.nvim_buf_set_extmark(0, ns, 0, m[1], { end_col = m[2], hl_group = m[3] })
+end
+'''
+
+# double
+[[probe]]
+step = 1
+row = 0
+col = 0
+underline = true
+undercurl = false
+
+# dotted
+[[probe]]
+step = 1
+row = 0
+col = 7
+underline = true
+undercurl = false
+
+# dashed keeps its special color
+[[probe]]
+step = 1
+row = 0
+col = 14
+underline = true
+undercurl = false
+special = 0x0000ff
+
+# mixed: nvim keeps only underdouble of the three styles (D43)
+[[probe]]
+step = 1
+row = 0
+col = 21
+underline = true
+undercurl = false
+
+# plain
+[[probe]]
+step = 1
+row = 0
+col = 27
+underline = false
+undercurl = false

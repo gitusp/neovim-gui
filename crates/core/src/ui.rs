@@ -14,6 +14,9 @@ pub struct HlAttr {
     pub strikethrough: bool,
     pub reverse: bool,
     pub dim: bool,
+    pub conceal: bool,
+    pub overline: bool,
+    pub blend: u8,
 }
 
 const PLAIN: HlAttr = HlAttr {
@@ -27,6 +30,9 @@ const PLAIN: HlAttr = HlAttr {
     strikethrough: false,
     reverse: false,
     dim: false,
+    conceal: false,
+    overline: false,
+    blend: 0,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -228,11 +234,19 @@ fn hl_attr(rgb_attr: &[(Value, Value)]) -> Option<HlAttr> {
             "special" => attr.special = Some(value.as_int()?),
             "bold" => attr.bold = value.as_bool()?,
             "italic" => attr.italic = value.as_bool()?,
-            "underline" => attr.underline = value.as_bool()?,
+            // The TUI draws these as underline on a terminal without extended underlines (spec.md
+            // 「core の公開 API」).
+            "underline" | "underdouble" | "underdotted" | "underdashed" => {
+                attr.underline |= value.as_bool()?;
+            }
             "undercurl" => attr.undercurl = value.as_bool()?,
             "strikethrough" => attr.strikethrough = value.as_bool()?,
-            "reverse" => attr.reverse = value.as_bool()?,
+            // The TUI's terminfo sends both as SGR 7 (spec.md 「core の公開 API」).
+            "reverse" | "standout" => attr.reverse |= value.as_bool()?,
             "dim" => attr.dim = value.as_bool()?,
+            "conceal" => attr.conceal = value.as_bool()?,
+            "overline" => attr.overline = value.as_bool()?,
+            "blend" => attr.blend = value.as_int()?,
             _ => {}
         }
     }
