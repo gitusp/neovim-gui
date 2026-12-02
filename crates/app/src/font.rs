@@ -15,7 +15,7 @@ use objc2_core_text::{
     CTFont, CTFontDescriptor, CTFontOrientation, CTFontSymbolicTraits, kCTFontNameAttribute,
 };
 
-use crate::frame::{Corner, Diagonal, Metrics};
+use crate::frame::{Corner, Diagonal, Metrics, band};
 
 /// nvim 0.12.6's default `guifont`. It sizes the first grid, before nvim reports its own value.
 pub const STARTUP_GUIFONT: &str = "SF Mono,Menlo,Monaco,Courier New,monospace";
@@ -239,8 +239,7 @@ impl Font {
 
 /// One cell of the undercurl: a sine wave with one period per cell, a crest-to-trough height of a
 /// quarter of the cell width, and the underline's thickness (spec.md 「書体と装飾」). Its offset
-/// is from the cell's top left, and centers the wave on the underline. None when CoreGraphics
-/// cannot make the bitmap.
+/// centers the wave on the underline. None when CoreGraphics cannot make the bitmap.
 pub fn undercurl(metrics: &Metrics) -> Option<Bitmap> {
     let width = f64::from(metrics.cell.0);
     let amplitude = width / 8.0;
@@ -268,17 +267,17 @@ pub fn undercurl(metrics: &Metrics) -> Option<Bitmap> {
         width: width as usize,
         height: height as usize,
         pixels,
-        offset: (0, (center - height / 2.0).round() as i32),
+        offset: (0, (center - height / 2.0).round() as i32 - metrics.baseline),
         advance: width,
         color: false,
     })
 }
 
 /// The curve of the arc whose arms point toward `corner`, in a square `Metrics::arc_size` pixels
-/// on a side. The curve is a quarter circle around the square's corner toward the arms, of radius
-/// `arc_size - box_line / 2` and `box_line` thick (spec.md 「罫線」). None when CoreGraphics cannot
-/// make the bitmap.
-pub fn arc(corner: Corner, metrics: &Metrics) -> Option<Bitmap> {
+/// on a side, placed for a span `width` pixels wide. The curve is a quarter circle around the
+/// square's corner toward the arms, of radius `arc_size - box_line / 2` and `box_line` thick
+/// (spec.md 「罫線」). None when CoreGraphics cannot make the bitmap.
+pub fn arc(corner: Corner, width: u32, metrics: &Metrics) -> Option<Bitmap> {
     let size = metrics.arc_size();
     let (side, thickness) = (size as f64, f64::from(metrics.box_line));
     let radius = side - thickness / 2.0;
@@ -297,12 +296,17 @@ pub fn arc(corner: Corner, metrics: &Metrics) -> Option<Bitmap> {
         );
         CGContext::stroke_ellipse_in_rect(context, circle);
     })?;
+    let t = metrics.box_line as f32;
+    let [x0, x1] = band(0.0, width as f32, t);
+    let [y0, y1] = band(0.0, metrics.cell.1 as f32, t);
+    let left = if corner.right { x0 } else { x1 - size as f32 };
+    let top = if corner.down { y0 } else { y1 - size as f32 };
     Some(Bitmap {
         width: size,
         height: size,
         pixels,
-        offset: (0, 0),
-        advance: side,
+        offset: (left as i32, top as i32 - metrics.baseline),
+        advance: f64::from(width),
         color: false,
     })
 }
@@ -337,7 +341,7 @@ pub fn diagonal(diagonal: Diagonal, width: u32, metrics: &Metrics) -> Option<Bit
         width: width as usize,
         height: height as usize,
         pixels,
-        offset: (0, -(e as i32)),
+        offset: (0, -(e as i32) - metrics.baseline),
         advance: w,
         color: false,
     })
@@ -634,7 +638,7 @@ mod tests {
         assert_eq!((metrics.arc_size(), metrics.box_line), (size, t as i32));
         let band = |from_start: bool| if from_start { 0..t } else { size - t..size };
         for (right, down) in [(true, true), (false, true), (false, false), (true, false)] {
-            let curve = arc(Corner { right, down }, &metrics).unwrap();
+            let curve = arc(Corner { right, down }, metrics.cell.0, &metrics).unwrap();
             assert_eq!((curve.width, curve.height), (size, size));
             let alpha =
                 |x: usize, y: usize| f64::from(curve.pixels[(y * size + x) * 4 + 3]) / 255.0;
@@ -662,6 +666,39 @@ mod tests {
         }
     }
 
+    #[test]
+    fn an_arc_puts_its_square_on_the_bands_of_a_narrow_and_a_wide_span() {
+        let menlo = Font::load("Menlo:h12", 0);
+        let (m1, m2) = (menlo.metrics(1.0), menlo.metrics(2.0));
+        assert_eq!((m1.cell, m1.box_line, m1.arc_size()), ((7, 14), 1, 3));
+        assert_eq!((m2.cell, m2.box_line, m2.arc_size()), ((14, 28), 2, 7));
+        // The square's left edge from the span's, for arms right and left, and its top edge from
+        // the cell's, for arms down and up. A thin band ends t past where it starts, and the
+        // square ends r past where it starts.
+        for (metrics, width, [x_right, x_left], [y_down, y_up]) in [
+            // The bands start at round((14 - 2) / 2) = 6 across and round((28 - 2) / 2) = 13 down.
+            (m2, 14, [6, 8 - 7], [13, 15 - 7]),
+            (m2, 28, [13, 15 - 7], [13, 15 - 7]),
+            // Across 7 and 14 pixels, round(6 / 2) = 3 and round(13 / 2) = 7.
+            (m1, 7, [3, 4 - 3], [7, 8 - 3]),
+            (m1, 14, [7, 8 - 3], [7, 8 - 3]),
+        ] {
+            for (right, down) in [(true, true), (false, true), (false, false), (true, false)] {
+                let curve = arc(Corner { right, down }, width, &metrics).unwrap();
+                let pen = ((f64::from(width) - curve.advance) / 2.0).round() as i32;
+                let square = (pen + curve.offset.0, metrics.baseline + curve.offset.1);
+                assert_eq!(
+                    square,
+                    (
+                        if right { x_right } else { x_left },
+                        if down { y_down } else { y_up }
+                    ),
+                    "{width} pixels wide, right {right}, down {down}"
+                );
+            }
+        }
+    }
+
     fn alpha(bitmap: &Bitmap, x: usize, y: usize) -> f64 {
         f64::from(bitmap.pixels[(y * bitmap.width + x) * 4 + 3]) / 255.0
     }
@@ -684,7 +721,7 @@ mod tests {
                 let line = diagonal(kind, w as u32, &metrics).unwrap();
                 assert_eq!(
                     (line.width, line.height, line.offset),
-                    (w, h + 2 * e, (0, -(e as i32))),
+                    (w, h + 2 * e, (0, -(e as i32) - metrics.baseline)),
                     "{case}"
                 );
                 let mut canvas = vec![vec![0.0; 2 * w]; 2 * h + 2 * e];

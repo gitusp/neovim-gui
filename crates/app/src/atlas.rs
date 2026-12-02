@@ -182,7 +182,7 @@ impl Glyphs for Atlas {
             return *glyph;
         }
         let bitmap = match shape {
-            Drawn::Curve(corner) => arc(corner, &self.metrics),
+            Drawn::Curve { corner, width } => arc(corner, width, &self.metrics),
             Drawn::Diagonal { lines, width } => diagonal(lines, width, &self.metrics),
         };
         let glyph = self.pack(bitmap).ok()?;
@@ -335,10 +335,13 @@ mod tests {
         let menlo = Font::load("Menlo", 0);
         let mut atlas = new_atlas(&menlo, 2.0);
         let size = atlas.metrics.arc_size() as f32;
-        let corner = Drawn::Curve(Corner {
-            right: true,
-            down: true,
-        });
+        let corner = Drawn::Curve {
+            corner: Corner {
+                right: true,
+                down: true,
+            },
+            width: atlas.metrics.cell.0,
+        };
         let curve = atlas.drawn(corner).expect("the curve fits");
         assert_eq!(curve.atlas[2..], [size, size]);
 
@@ -354,7 +357,11 @@ mod tests {
     fn a_narrow_and_a_wide_diagonal_get_images_as_wide_as_their_spans() {
         let mut atlas = new_atlas(&Font::load("Menlo:h12", 0), 2.0);
         assert_eq!((atlas.metrics.cell, atlas.metrics.box_line), ((14, 28), 2));
-        for (width, size, offset) in [(14, [14.0, 34.0], (0, -3)), (28, [28.0, 32.0], (0, -2))] {
+        let baseline = atlas.metrics.baseline;
+        for (width, size, offset) in [
+            (14, [14.0, 34.0], (0, -3 - baseline)),
+            (28, [28.0, 32.0], (0, -2 - baseline)),
+        ] {
             let line = atlas
                 .drawn(Drawn::Diagonal {
                     lines: Diagonal::Rising,

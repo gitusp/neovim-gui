@@ -33,9 +33,7 @@ pub struct Instance {
 pub struct Glyph {
     /// x, y, width, and height in atlas pixels.
     pub atlas: [f32; 4],
-    /// From the pen on the baseline to the image's top left, in pixels. The undercurl's and a
-    /// diagonal's offsets are from the cell's top left instead, and an arc's curve has none, since
-    /// its square places it.
+    /// From the pen on the baseline to the image's top left, in pixels.
     pub offset: (i32, i32),
     /// The advance in pixels.
     pub advance: f64,
@@ -111,9 +109,7 @@ pub fn build(ui: &Ui, metrics: &Metrics, glyphs: &mut impl Glyphs) -> Vec<Instan
             if hl.undercurl
                 && let Some(wave) = glyphs.undercurl()
             {
-                let y = cell.y0 + wave.offset.1 as f32;
-                let rect = [cell.x0, y, wave.atlas[2], wave.atlas[3]];
-                lines.push(Instance::image(rect, &wave, colors.special));
+                lines.push(place(&wave, metrics, cell.rect(false), colors.special));
             }
             if hl.strikethrough {
                 lines.push(Instance::solid(line(metrics.strikethrough), colors.fg));
@@ -349,7 +345,7 @@ pub enum Diagonal {
 /// 「atlas」).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Drawn {
-    Curve(Corner),
+    Curve { corner: Corner, width: u32 },
     Diagonal { lines: Diagonal, width: u32 },
 }
 
@@ -547,10 +543,6 @@ fn box_lines(
 ) {
     let [x, y, width, height] = span;
     let t = metrics.box_line as f32;
-    let band = |start: f32, length: f32, s: f32| {
-        let from = start + ((length - s) / 2.0).round();
-        [from, from + s]
-    };
     let mut fill = |[x0, x1]: [f32; 2], [y0, y1]: [f32; 2]| {
         out.push(Instance::solid([x0, y0, x1 - x0, y1 - y0], color));
     };
@@ -616,8 +608,12 @@ fn box_lines(
             };
             fill(across, [y0, y1]);
             fill([x0, x1], along);
-            if let Some(curve) = glyphs.drawn(Drawn::Curve(corner)) {
-                out.push(Instance::image([left, top, size, size], &curve, color));
+            let shape = Drawn::Curve {
+                corner,
+                width: width as u32,
+            };
+            if let Some(curve) = glyphs.drawn(shape) {
+                out.push(place(&curve, metrics, span, color));
             }
         }
         BoxDrawing::Diagonal(diagonal) => {
@@ -626,11 +622,17 @@ fn box_lines(
                 width: width as u32,
             };
             if let Some(line) = glyphs.drawn(shape) {
-                let rect = [x, y + line.offset.1 as f32, width, line.atlas[3]];
-                out.push(Instance::image(rect, &line, color));
+                out.push(place(&line, metrics, span, color));
             }
         }
     }
+}
+
+/// The band `s` pixels thick through the middle of the `length` pixels from `start` (spec.md
+/// 「罫線」).
+pub fn band(start: f32, length: f32, s: f32) -> [f32; 2] {
+    let from = start + ((length - s) / 2.0).round();
+    [from, from + s]
 }
 
 /// The glyph with its advance centered on `span` (spec.md 「セルの位置」).
@@ -685,6 +687,7 @@ mod tests {
     use neovim_gui_core::rpc::{Message, Value};
 
     use super::*;
+    use crate::font::{self, Bitmap};
 
     const METRICS: Metrics = Metrics {
         cell: (10, 20),
@@ -696,9 +699,12 @@ mod tests {
         box_line: 1,
     };
 
-    /// Hands out a 6x14 image per text. The advance comes from the table, or 10 (one cell).
+    /// Hands out a 6x14 image per text. The advance comes from the table, or 10 (one cell). The
+    /// undercurl and the images that the GUI draws are the real ones for `metrics`, at a made-up
+    /// place in the atlas.
     struct FakeGlyphs {
         advances: Vec<(&'static str, f64)>,
+        metrics: Metrics,
         drawn_images: bool,
     }
 
@@ -722,47 +728,56 @@ mod tests {
         }
 
         fn drawn(&mut self, shape: Drawn) -> Option<Glyph> {
-            self.drawn_images.then(|| drawn_image(shape))
+            self.drawn_images.then(|| drawn_image(&self.metrics, shape))
         }
 
         fn undercurl(&mut self) -> Option<Glyph> {
-            Some(Glyph {
-                atlas: [300.0, 0.0, 10.0, 4.0],
-                offset: (0, 16),
-                advance: 10.0,
-                color: false,
-            })
+            font::undercurl(&self.metrics).map(|wave| image(wave, [300.0, 0.0]))
         }
     }
 
-    fn glyphs() -> FakeGlyphs {
+    fn glyphs(metrics: Metrics) -> FakeGlyphs {
         FakeGlyphs {
             advances: vec![("あ", 16.0), ("😀", 22.0)],
+            metrics,
             drawn_images: true,
         }
     }
 
-    fn drawn_image(shape: Drawn) -> Glyph {
-        let (spot, (width, height), top) = match shape {
-            Drawn::Curve(Corner { right, down }) => {
-                (2 * u8::from(right) + u8::from(down), (6, 6), 0)
-            }
-            Drawn::Diagonal { lines, width } => (4 + lines as u8, (width, 24), -2),
-        };
+    fn image(bitmap: Bitmap, [x, y]: [f32; 2]) -> Glyph {
         Glyph {
-            atlas: [100.0 * f32::from(spot), 500.0, width as f32, height as f32],
-            offset: (0, top),
-            advance: 0.0,
+            atlas: [x, y, bitmap.width as f32, bitmap.height as f32],
+            offset: bitmap.offset,
+            advance: bitmap.advance,
             color: false,
         }
     }
 
-    fn curve(right: bool, down: bool) -> [f32; 4] {
-        drawn_image(Drawn::Curve(Corner { right, down })).atlas
+    /// The real image of `shape`, at an atlas x for its shape and an atlas y for its width.
+    fn drawn_image(metrics: &Metrics, shape: Drawn) -> Glyph {
+        let (spot, width, bitmap) = match shape {
+            Drawn::Curve { corner, width } => (
+                2 * u8::from(corner.right) + u8::from(corner.down),
+                width,
+                font::arc(corner, width, metrics),
+            ),
+            Drawn::Diagonal { lines, width } => (
+                4 + lines as u8,
+                width,
+                font::diagonal(lines, width, metrics),
+            ),
+        };
+        let bitmap = bitmap.expect("CoreGraphics draws the image");
+        image(bitmap, [100.0 * f32::from(spot), width as f32])
     }
 
-    fn diagonal(kind: Diagonal, width: u32) -> [f32; 4] {
-        drawn_image(Drawn::Diagonal { lines: kind, width }).atlas
+    fn curve(metrics: &Metrics, width: u32, right: bool, down: bool) -> [f32; 4] {
+        let corner = Corner { right, down };
+        drawn_image(metrics, Drawn::Curve { corner, width }).atlas
+    }
+
+    fn diagonal(metrics: &Metrics, lines: Diagonal, width: u32) -> [f32; 4] {
+        drawn_image(metrics, Drawn::Diagonal { lines, width }).atlas
     }
 
     fn str(s: &str) -> Value {
@@ -856,12 +871,12 @@ mod tests {
 
     /// What the cursor adds to the frame: the frame minus the same frame under busy_start.
     fn cursor_of(ui: &mut Ui) -> Vec<(Kind, [f32; 4], [f32; 4])> {
-        let shown = build(ui, &METRICS, &mut glyphs());
+        let shown = build(ui, &METRICS, &mut glyphs(METRICS));
         ui.handle(&redraw(vec![
             ("busy_start", vec![vec![]]),
             ("flush", vec![vec![]]),
         ]));
-        let hidden = build(ui, &METRICS, &mut glyphs());
+        let hidden = build(ui, &METRICS, &mut glyphs(METRICS));
         ui.handle(&redraw(vec![
             ("busy_stop", vec![vec![]]),
             ("flush", vec![vec![]]),
@@ -904,7 +919,7 @@ mod tests {
             ],
             vec![cell("a", 1), cell("b", 2), cell("c", 3), cell("d", 0)],
         );
-        let frame = build(&ui, &METRICS, &mut glyphs());
+        let frame = build(&ui, &METRICS, &mut glyphs(METRICS));
 
         // Only cells whose background differs from the default get a rect (R4.6).
         let backgrounds: Vec<_> = of_kind(&frame, Kind::Solid)
@@ -953,7 +968,7 @@ mod tests {
             ],
             vec![cell("a", 1), cell("b", 2), cell("c", 3), cell("d", 4)],
         );
-        let frame = build(&ui, &METRICS, &mut glyphs());
+        let frame = build(&ui, &METRICS, &mut glyphs(METRICS));
 
         let lines: Vec<_> = frame
             .iter()
@@ -965,7 +980,8 @@ mod tests {
             [
                 // The default special color (0xff00ff) never shows.
                 (Kind::Solid, [0.0, 17.0, 10.0, 1.0], rgba(0xff0000)),
-                (Kind::Mask, [10.0, 16.0, 10.0, 4.0], rgba(0x0000ff)),
+                // The wave's image is 6 pixels high, centered on the underline at 17.5.
+                (Kind::Mask, [10.0, 15.0, 10.0, 6.0], rgba(0x0000ff)),
                 (Kind::Solid, [20.0, 17.0, 10.0, 1.0], rgba(0x202020)),
                 // Strikethrough takes the foreground, not special.
                 (Kind::Solid, [30.0, 11.0, 10.0, 1.0], rgba(0xe0e0e0)),
@@ -1005,7 +1021,7 @@ mod tests {
             ],
             vec![cell("a", 1), cell("b", 2), cell("c", 3), cell("d", 4)],
         );
-        let frame = build(&ui, &METRICS, &mut glyphs());
+        let frame = build(&ui, &METRICS, &mut glyphs(METRICS));
 
         let glyphs: Vec<_> = of_kind(&frame, Kind::Mask)
             .iter()
@@ -1046,7 +1062,7 @@ mod tests {
             vec![],
             vec![cell("あ", 0), cell("", 0), cell("😀", 0), cell("", 0)],
         );
-        let frame = build(&ui, &METRICS, &mut glyphs());
+        let frame = build(&ui, &METRICS, &mut glyphs(METRICS));
 
         let glyphs: Vec<_> = frame.iter().map(|i| (i.kind, i.rect)).collect();
         assert_eq!(
@@ -1068,7 +1084,7 @@ mod tests {
             ..METRICS
         };
         let ui = grid(map(&[("background", int(0x00ff00))]), &["   ", "   "]);
-        let rects: Vec<_> = build(&ui, &metrics, &mut glyphs())
+        let rects: Vec<_> = build(&ui, &metrics, &mut glyphs(metrics))
             .iter()
             .map(|i| i.rect)
             .collect();
@@ -1172,12 +1188,15 @@ mod tests {
     #[test]
     fn busy_and_an_outside_position_hide_the_cursor() {
         let mut ui = ui(DEFAULTS, vec![], vec![cell("a", 0)]);
-        let hidden = build(&ui, &METRICS, &mut glyphs());
+        let hidden = build(&ui, &METRICS, &mut glyphs(METRICS));
         cursor_at(&mut ui, (0, 0), 0);
-        assert_eq!(build(&ui, &METRICS, &mut glyphs()).len(), hidden.len() + 2);
+        assert_eq!(
+            build(&ui, &METRICS, &mut glyphs(METRICS)).len(),
+            hidden.len() + 2
+        );
         // The cursor can sit past the grid between a grid_resize and the next grid_cursor_goto.
         cursor_at(&mut ui, (5, 9), 0);
-        assert_eq!(build(&ui, &METRICS, &mut glyphs()), hidden);
+        assert_eq!(build(&ui, &METRICS, &mut glyphs(METRICS)), hidden);
     }
 
     fn kinds_rects_colors(frame: &[Instance]) -> Vec<(Kind, [f32; 4], [f32; 4])> {
@@ -1202,7 +1221,7 @@ mod tests {
         );
         let red = rgba(0xff0000);
         assert_eq!(
-            kinds_rects_colors(&build(&ui, &metrics, &mut glyphs())),
+            kinds_rects_colors(&build(&ui, &metrics, &mut glyphs(metrics))),
             [
                 (Kind::Solid, [0.0, 0.0, 7.0, 33.0], red),
                 (Kind::Solid, [7.0, 17.0, 6.0, 16.0], red),
@@ -1229,7 +1248,7 @@ mod tests {
             ("grid_line", vec![line]),
             ("flush", vec![vec![]]),
         ]));
-        let rects: Vec<_> = build(&ui, &metrics, &mut glyphs())
+        let rects: Vec<_> = build(&ui, &metrics, &mut glyphs(metrics))
             .iter()
             .map(|i| i.rect)
             .collect();
@@ -1253,7 +1272,7 @@ mod tests {
             vec![cell("░", 1), cell("▒", 1), cell("▓", 1)],
         );
         assert_eq!(
-            kinds_rects_colors(&build(&ui, &METRICS, &mut glyphs())),
+            kinds_rects_colors(&build(&ui, &METRICS, &mut glyphs(METRICS))),
             [
                 (Kind::Solid, [0.0, 0.0, 10.0, 20.0], [0.25; 4]),
                 (Kind::Solid, [10.0, 0.0, 10.0, 20.0], [0.5; 4]),
@@ -1280,7 +1299,7 @@ mod tests {
     #[test]
     fn a_block_element_with_a_zero_width_character_draws_the_glyph() {
         let ui = ui(DEFAULTS, vec![], vec![cell("█\u{301}", 0), cell("█", 0)]);
-        let drawn: Vec<_> = build(&ui, &METRICS, &mut glyphs())
+        let drawn: Vec<_> = build(&ui, &METRICS, &mut glyphs(METRICS))
             .iter()
             .map(|i| (i.kind, i.rect))
             .collect();
@@ -1352,7 +1371,7 @@ mod tests {
                 box_line: t,
                 ..METRICS
             };
-            let frame = build(&ui, &metrics, &mut glyphs());
+            let frame = build(&ui, &metrics, &mut glyphs(metrics));
             assert_eq!(
                 solid_pixels(&frame, 0xff0000),
                 pixels(band, 0..66),
@@ -1413,7 +1432,7 @@ mod tests {
                 for entry in ARMS.split_whitespace().collect::<Vec<_>>().chunks(2) {
                     let &[c, kinds] = entry else { unreachable!() };
                     let ui = grid(map(&[]), &[c]);
-                    let frame = build(&ui, &metrics, &mut glyphs());
+                    let frame = build(&ui, &metrics, &mut glyphs(metrics));
                     let mut covered = solid_pixels(&frame, DEFAULTS.0);
                     // An arc's straight part can be 0 pixels long. Its square then reaches the
                     // edge, where the curve covers the band (spec.md 「罫線」).
@@ -1450,7 +1469,7 @@ mod tests {
             let mut want = pixels(0..14, across);
             want.extend(pixels(down, 0..34));
             assert_eq!(
-                solid_pixels(&build(&ui, &metrics, &mut glyphs()), DEFAULTS.0),
+                solid_pixels(&build(&ui, &metrics, &mut glyphs(metrics)), DEFAULTS.0),
                 want,
                 "t = {t}"
             );
@@ -1472,7 +1491,7 @@ mod tests {
             want.extend(pixels(26..28, ys));
         }
         assert_eq!(
-            solid_pixels(&build(&ui, &metrics, &mut glyphs()), DEFAULTS.0),
+            solid_pixels(&build(&ui, &metrics, &mut glyphs(metrics)), DEFAULTS.0),
             want
         );
     }
@@ -1483,7 +1502,7 @@ mod tests {
         let mut want = pixels(0..20, 10..11);
         want.extend(pixels(10..11, 0..20));
         assert_eq!(
-            solid_pixels(&build(&ui, &METRICS, &mut glyphs()), DEFAULTS.0),
+            solid_pixels(&build(&ui, &METRICS, &mut glyphs(METRICS)), DEFAULTS.0),
             want
         );
     }
@@ -1521,14 +1540,14 @@ mod tests {
             ("italic", Value::Bool(true)),
         ]);
         let ui = grid(red_bold_italic, &["╭╮╯╰"]);
-        let frame = build(&ui, &metrics, &mut glyphs());
+        let frame = build(&ui, &metrics, &mut glyphs(metrics));
         assert_eq!(
             masks(&frame),
             [
-                ([6.0, 16.0, 6.0, 6.0], curve(true, true)),
-                ([14.0, 16.0, 6.0, 6.0], curve(false, true)),
-                ([27.0, 11.0, 6.0, 6.0], curve(false, false)),
-                ([45.0, 11.0, 6.0, 6.0], curve(true, false)),
+                ([6.0, 16.0, 6.0, 6.0], curve(&metrics, 13, true, true)),
+                ([14.0, 16.0, 6.0, 6.0], curve(&metrics, 13, false, true)),
+                ([27.0, 11.0, 6.0, 6.0], curve(&metrics, 13, false, false)),
+                ([45.0, 11.0, 6.0, 6.0], curve(&metrics, 13, true, false)),
             ]
         );
         assert!(
@@ -1559,8 +1578,11 @@ mod tests {
             ..METRICS
         };
         let ui = ui(DEFAULTS, vec![], vec![cell("╭", 0), cell("", 0)]);
-        let frame = build(&ui, &metrics, &mut glyphs());
-        assert_eq!(masks(&frame), [([13.0, 16.0, 6.0, 6.0], curve(true, true))]);
+        let frame = build(&ui, &metrics, &mut glyphs(metrics));
+        assert_eq!(
+            masks(&frame),
+            [([13.0, 16.0, 6.0, 6.0], curve(&metrics, 26, true, true))]
+        );
         let mut want = pixels(19..26, 16..17);
         want.extend(pixels(13..14, 22..33));
         assert_eq!(solid_pixels(&frame, DEFAULTS.0), want);
@@ -1569,7 +1591,7 @@ mod tests {
     fn no_drawn_images() -> FakeGlyphs {
         FakeGlyphs {
             drawn_images: false,
-            ..glyphs()
+            ..glyphs(METRICS)
         }
     }
 
@@ -1593,7 +1615,7 @@ mod tests {
                 box_line: t,
                 ..METRICS
             };
-            let frame = build(&ui, &metrics, &mut glyphs());
+            let frame = build(&ui, &metrics, &mut glyphs(metrics));
             let (right_end, bottom_end) = (right + t, bottom + t);
             let across = left + size..right_end - size;
             let along = top + size..bottom_end - size;
@@ -1625,13 +1647,27 @@ mod tests {
             ..METRICS
         };
         let ui = grid(map(&[]), &["╱╲╳", " ╱"]);
+        // e = ceil(√(13² + 33²) / 26) = 2, so each image starts 2 pixels above its cell and is
+        // 33 + 2e pixels high.
         assert_eq!(
-            masks(&build(&ui, &metrics, &mut glyphs())),
+            masks(&build(&ui, &metrics, &mut glyphs(metrics))),
             [
-                ([12.0, 10.0, 13.0, 24.0], diagonal(Diagonal::Rising, 13)),
-                ([25.0, 10.0, 13.0, 24.0], diagonal(Diagonal::Falling, 13)),
-                ([38.0, 10.0, 13.0, 24.0], diagonal(Diagonal::Cross, 13)),
-                ([25.0, 43.0, 13.0, 24.0], diagonal(Diagonal::Rising, 13)),
+                (
+                    [12.0, 10.0, 13.0, 37.0],
+                    diagonal(&metrics, Diagonal::Rising, 13)
+                ),
+                (
+                    [25.0, 10.0, 13.0, 37.0],
+                    diagonal(&metrics, Diagonal::Falling, 13)
+                ),
+                (
+                    [38.0, 10.0, 13.0, 37.0],
+                    diagonal(&metrics, Diagonal::Cross, 13)
+                ),
+                (
+                    [25.0, 43.0, 13.0, 37.0],
+                    diagonal(&metrics, Diagonal::Rising, 13)
+                ),
             ]
         );
     }
@@ -1640,11 +1676,18 @@ mod tests {
     fn a_wide_diagonal_is_its_image_for_both_cells_width() {
         let cells = vec![cell("╲", 0), cell("", 0), cell("╲", 0)];
         let ui = ui(DEFAULTS, vec![], cells);
+        // Across 20 x 20 pixels, e = ceil(√(20² + 20²) / 40) = 1. Across 10 x 20, e = 2.
         assert_eq!(
-            masks(&build(&ui, &METRICS, &mut glyphs())),
+            masks(&build(&ui, &METRICS, &mut glyphs(METRICS))),
             [
-                ([0.0, -2.0, 20.0, 24.0], diagonal(Diagonal::Falling, 20)),
-                ([20.0, -2.0, 10.0, 24.0], diagonal(Diagonal::Falling, 10)),
+                (
+                    [0.0, -1.0, 20.0, 22.0],
+                    diagonal(&METRICS, Diagonal::Falling, 20)
+                ),
+                (
+                    [20.0, -2.0, 10.0, 24.0],
+                    diagonal(&METRICS, Diagonal::Falling, 10)
+                ),
             ]
         );
     }
@@ -1661,11 +1704,11 @@ mod tests {
             (2, green_bold_italic),
         ];
         let ui = ui(DEFAULTS, hls, vec![cell("╳", 1), cell("╳", 2)]);
-        let drawn: Vec<_> = build(&ui, &METRICS, &mut glyphs())
+        let drawn: Vec<_> = build(&ui, &METRICS, &mut glyphs(METRICS))
             .iter()
             .map(|i| (i.kind, i.atlas, i.color))
             .collect();
-        let cross = diagonal(Diagonal::Cross, 10);
+        let cross = diagonal(&METRICS, Diagonal::Cross, 10);
         assert_eq!(
             drawn,
             [
@@ -1704,7 +1747,7 @@ mod tests {
             cell("╱", 0),
         ];
         let ui = ui(DEFAULTS, vec![], cells);
-        let drawn: Vec<_> = build(&ui, &METRICS, &mut glyphs())
+        let drawn: Vec<_> = build(&ui, &METRICS, &mut glyphs(METRICS))
             .iter()
             .map(|i| (i.kind, i.rect))
             .collect();
