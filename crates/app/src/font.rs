@@ -14,6 +14,7 @@ use objc2_core_graphics::{
 use objc2_core_text::{
     CTFont, CTFontDescriptor, CTFontOrientation, CTFontSymbolicTraits, kCTFontNameAttribute,
 };
+use objc2_foundation::NSString;
 
 use crate::frame::{Corner, Diagonal, Metrics, band};
 
@@ -399,9 +400,17 @@ impl Face {
             })
     }
 
-    /// The glyphs for `text` in this face, or else in the font CoreText picks for it. Glyph 0 is
-    /// dropped, because CoreText puts it after the first half of a surrogate pair.
+    /// The glyphs for `text` in this face, or else in the font CoreText picks for it. Text of more
+    /// than one character is composed first (spec.md 「書体と装飾」). Glyph 0 is dropped, because
+    /// CoreText puts it after the first half of a surrogate pair.
     fn glyphs(&self, text: &str) -> (CFRetained<CTFont>, Vec<u16>) {
+        let text = match text.chars().nth(1) {
+            // NFC would turn a compatibility ideograph such as U+FA19 into another character.
+            None => text.to_owned(),
+            Some(_) => NSString::from_str(text)
+                .precomposedStringWithCanonicalMapping()
+                .to_string(),
+        };
         let chars: Vec<u16> = text.encode_utf16().collect();
         let mut glyphs = vec![0; chars.len()];
         let lookup = |ct: &CTFont, glyphs: &mut Vec<u16>| {
@@ -420,7 +429,7 @@ impl Face {
         } else {
             let range = CFRange::new(0, chars.len() as _);
             // SAFETY: `range` covers the string.
-            let fallback = unsafe { self.ct.for_string(&CFString::from_str(text), range) };
+            let fallback = unsafe { self.ct.for_string(&CFString::from_str(&text), range) };
             lookup(&fallback, &mut glyphs);
             fallback
         };
@@ -585,6 +594,36 @@ mod tests {
         assert!(emoji.color);
 
         assert!(font.rasterize(" ", false, false, 1.0).is_none());
+    }
+
+    #[test]
+    fn a_character_and_its_marks_draw_as_the_composed_character() {
+        // macOS can keep a file name's dakuten apart from its kana, and nvim sends both in one
+        // cell (D47).
+        let font = Font::load("Menlo:h12", 0);
+        let image = |text: &str| {
+            let bitmap = font.rasterize(text, false, false, 2.0).unwrap();
+            (
+                bitmap.width,
+                bitmap.height,
+                bitmap.offset,
+                bitmap.advance,
+                bitmap.pixels,
+            )
+        };
+        for (apart, composed) in [
+            ("か\u{3099}", "が"),
+            ("e\u{301}", "é"),
+            ("\u{1112}\u{1161}\u{11AB}", "한"),
+        ] {
+            assert!(
+                image(apart) == image(composed),
+                "{apart:?} draws as {composed}"
+            );
+        }
+        // One character stays as it is. NFC would turn the compatibility ideograph U+FA19 into
+        // U+795E, which has another shape.
+        assert!(image("\u{FA19}") != image("\u{795E}"));
     }
 
     #[test]
