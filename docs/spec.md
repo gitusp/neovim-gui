@@ -25,9 +25,11 @@ main は受け取ったバイト列を `rpc::Decoder` に渡し、出てきた�
 1. `GetApiInfo` への返事なら、`InstallCmdtypeHook` を送る。
 2. 最後に送った `UiAttach` か `TryResize` への返事なら、返事が届いたことを覚える ([描く flush](#描く-flush-r47))。
 3. nvim からの要求なら、エラーで返事をする ([メッセージの形](#メッセージの形-r23))。それ以外のメッセージは `Ui::handle` に渡す。
-4. `Ui::mode` と `Ui::cmdtype` を `Input::set_mode` と `Input::set_cmdtype` に渡し、返った効果を実行する。値が前と同じなら、どちらも効果を返さない。
+4. `Ui::mode` と `Ui::cmdtype` を `Input::set_mode` と `Input::set_cmdtype` に渡し、返った効果を溜める。値が前と同じなら、どちらも効果を返さない。
 5. `Ui::handle` が true を返したら、[nvim が変えた大きさを戻す](#nvim-が変えた大きさを戻す-r65) の規則で、`TryResize` を送り直すかどうかを決める。描かない `flush` でも決める。
 6. そのメッセージが、手元のメッセージのうち `ui::flushes` が true になる最後のものなら、[描く flush](#描く-flush-r47) の規則に従って描画する。手元に後の `flush` があれば、描かない。
+
+手元の最後の `flush` では、main は手順 6 の前に、溜めた効果を起きた順に実行する。その `flush` より後のメッセージの効果は、それらをすべて扱った後に実行する。手元に `flush` がなければ、すべてのメッセージを扱った後に実行する。
 
 main は `flush` のたびには描かない。nvim は、`jobwait()` で待つ間に 1 秒あたり約 870 回 `flush` を送る。1 回の描画は `nextDrawable` で待つので、すべての `flush` を描くと、main の遅れが溜まり続ける。その間、キーも画面も止まる ([D27](decisions.md#d27-手元の最後の-flush-だけを描く))。
 
