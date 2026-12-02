@@ -28,8 +28,8 @@ use objc2_app_kit::{
     NSWindowStyleMask, NSWindowTitleVisibility,
 };
 use objc2_foundation::{
-    NSDictionary, NSNotification, NSNumber, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize,
-    NSString, NSUserDefaults,
+    NSArray, NSDictionary, NSNotification, NSNumber, NSObject, NSObjectProtocol, NSPoint, NSRect,
+    NSSize, NSString, NSURL, NSUserDefaults,
 };
 
 use crate::font::{Font, STARTUP_GUIFONT};
@@ -344,6 +344,21 @@ define_class!(
                     NSApplicationTerminateReply::TerminateCancel
                 }
             })
+        }
+
+        /// R8.2, D42.
+        // SAFETY: the signature matches application:openURLs:.
+        #[unsafe(method(application:openURLs:))]
+        fn application_open_urls(&self, _application: &NSApplication, urls: &NSArray<NSURL>) {
+            let paths: Vec<String> = urls
+                .iter()
+                .filter(|url| url.isFileURL())
+                .filter_map(|url| url.path())
+                .map(|path| path.to_string())
+                .collect();
+            if !paths.is_empty() {
+                with_app(|app| app.session.nvim.send(&Request::Open(paths)));
+            }
         }
     }
 );

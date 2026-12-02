@@ -9,15 +9,16 @@
 use std::ffi::{OsString, c_int, c_void};
 use std::ops::Range;
 use std::panic::AssertUnwindSafe;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
-use std::{panic, process, thread};
+use std::{env, fs, panic, process, thread};
 
 use dispatch2::run_on_main;
 use neovim_gui::with_ui;
 use neovim_gui_core::ui::Ui;
 use objc2::rc::Retained;
-use objc2::{MainThreadMarker, msg_send, sel};
+use objc2::{ClassType, MainThreadMarker, msg_send, sel};
 use objc2_app_kit::{
     NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSView, NSWindow,
     NSWindowDidBecomeKeyNotification, NSWindowDidResignKeyNotification,
@@ -28,16 +29,15 @@ use objc2_core_graphics::{
     CGImageByteOrderInfo, CGWindowImageOption, CGWindowListOption, kCGColorSpaceSRGB,
 };
 use objc2_foundation::{
-    NSAttributedString, NSNotFound, NSNotificationCenter, NSNumber, NSObjectProtocol, NSPoint,
-    NSProcessInfo, NSRange, NSRect, NSRegistrationDomain, NSString, NSUInteger, NSUserDefaults,
+    NSAppleEventDescriptor, NSAppleEventSendOptions, NSAttributedString, NSNotFound,
+    NSNotificationCenter, NSNumber, NSObjectProtocol, NSPoint, NSProcessInfo, NSRange, NSRect,
+    NSRegistrationDomain, NSString, NSUInteger, NSURL, NSUserDefaults,
 };
 
 const WAIT: Duration = Duration::from_secs(10);
 
-/// A number for <C-a>, mappings and autocmds that show in the title or leave insert mode by a raw
-/// key, a mapping that flushes twice with a different cursor line each time, two █ in the same
-/// colors, of which only the first is dim, and a mapping that waits 2 s on a job. nvim takes at
-/// most 10 `-c`, so the last mapping comes with `--cmd`.
+/// nvim takes at most 10 `-c`, so the <D-j> mapping and the NeovimGuiOpen autocmd come with
+/// `--cmd`.
 const NVIM_ARGS: &[&str] = &[
     "--clean",
     "-n",
@@ -45,6 +45,8 @@ const NVIM_ARGS: &[&str] = &[
     "NONE",
     "--cmd",
     "nnoremap <D-j> <Cmd>let j = jobstart(['sleep', '2']) <Bar> while jobwait([j], 1)[0] == -1 <Bar> endwhile <Bar> hi Normal guibg=#00fe00<CR>",
+    "--cmd",
+    "lua vim.api.nvim_create_autocmd('User', { pattern = 'NeovimGuiOpen', callback = function(ev) vim.o.title = true vim.o.titlestring = 'open ' .. table.concat(vim.tbl_map(vim.fs.basename, ev.data.paths), ' ') end })",
     "-c",
     "call setline(1, ['10', 'x', '██'])",
     "-c",
@@ -324,6 +326,19 @@ fn checks() {
         |ui| ui.title() == "resized" && ui.size() == window,
     );
 
+    let dir = env::temp_dir().join(format!("neovim-gui-appkit-{}", process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let files = ["a.txt", "b.txt"].map(|name| {
+        let file = dir.join(name);
+        fs::write(&file, "").unwrap();
+        file
+    });
+    open_documents(&files);
+    wait("one Open brings both files to NeovimGuiOpen", |ui| {
+        ui.title() == "open a.txt b.txt"
+    });
+    fs::remove_dir_all(&dir).unwrap();
+
     // Quitting asks nvim first, and the GUI ends only when nvim does.
     terminate();
     wait("terminate: with changes shows nvim's prompt", |ui| {
@@ -344,6 +359,39 @@ fn checks() {
     thread::sleep(WAIT);
     eprintln!("appkit: the GUI did not exit within {WAIT:?} of terminate: without changes");
     process::exit(1);
+}
+
+fn open_documents(files: &[PathBuf]) {
+    const K_CORE_EVENT_CLASS: u32 = u32::from_be_bytes(*b"aevt");
+    const K_AE_OPEN_DOCUMENTS: u32 = u32::from_be_bytes(*b"odoc");
+    const KEY_DIRECT_OBJECT: u32 = u32::from_be_bytes(*b"----");
+    const K_AUTO_GENERATE_RETURN_ID: i16 = -1;
+    const K_ANY_TRANSACTION_ID: i32 = 0;
+    // The Apple Event Manager runs the handler of an event that a process sends itself on the
+    // sending thread, so the event goes out from the main thread.
+    main_thread(|_| {
+        let urls = NSAppleEventDescriptor::listDescriptor();
+        for (index, file) in (1..).zip(files) {
+            let url = NSURL::fileURLWithPath(&NSString::from_str(file.to_str().unwrap()));
+            urls.insertDescriptor_atIndex(
+                &NSAppleEventDescriptor::descriptorWithFileURL(&url),
+                index,
+            );
+        }
+        let target = NSAppleEventDescriptor::currentProcessDescriptor();
+        // SAFETY: the arguments match appleEventWithEventClass:eventID:targetDescriptor:returnID:
+        // transactionID: and setParamDescriptor:forKeyword:, whose bindings need
+        // objc2-core-services.
+        let event: Retained<NSAppleEventDescriptor> = unsafe {
+            msg_send![NSAppleEventDescriptor::class(), appleEventWithEventClass: K_CORE_EVENT_CLASS, eventID: K_AE_OPEN_DOCUMENTS, targetDescriptor: &*target, returnID: K_AUTO_GENERATE_RETURN_ID, transactionID: K_ANY_TRANSACTION_ID]
+        };
+        let () =
+            unsafe { msg_send![&event, setParamDescriptor: &*urls, forKeyword: KEY_DIRECT_OBJECT] };
+        // The send returns errAETimeout within milliseconds, and AppKit still calls
+        // application:openURLs: on the main thread. The title that the caller waits for is the
+        // check.
+        let _ = event.sendEventWithOptions_timeout_error(NSAppleEventSendOptions::NoReply, 10.0);
+    });
 }
 
 /// Asks the app to quit, as the Dock's Quit does.

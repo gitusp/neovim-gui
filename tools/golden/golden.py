@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parents[2]
 GOLDEN = ROOT / "golden"
 REDRAW = GOLDEN / "redraw"
 CMDTYPE_HOOK = ROOT / "crates" / "core" / "src" / "cmdtype_hook.lua"
+OPEN = ROOT / "crates" / "core" / "src" / "open.lua"
 NVIM = "nvim"
 CLEAN = ["--clean", "-n", "-i", "NONE"]
 NVIM_ARGS = ["--embed", *CLEAN, "--cmd", "set shell=/bin/sh shortmess+=I"]
@@ -495,7 +496,8 @@ MODE_LETTERS = {
 }
 # During a :confirm query the last mode_change is cmdline_normal, and nvim_get_mode() gives "r?".
 CONFIRM_MODES = ("cmdline_normal", "r?")
-STEP_KINDS = {"input": "nvim_input", "command": "nvim_command", "lua": "nvim_exec_lua", "resize": "nvim_ui_try_resize"}
+STEP_KINDS = {"input": "nvim_input", "command": "nvim_command", "lua": "nvim_exec_lua", "resize": "nvim_ui_try_resize",
+              "open": "nvim_exec_lua"}
 COLOR_FIELDS = ("foreground", "background", "special")
 FLAG_FIELDS = ("bold", "italic", "underline", "undercurl", "strikethrough", "reverse", "dim")
 
@@ -516,6 +518,8 @@ def step_request(step):
         return STEP_KINDS[kind], [value, []]
     if kind == "resize":
         return STEP_KINDS[kind], list(value)
+    if kind == "open":
+        return STEP_KINDS[kind], [OPEN.read_text(), [value]]
     return STEP_KINDS[kind], [value]
 
 

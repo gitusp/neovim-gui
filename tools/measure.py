@@ -1,22 +1,26 @@
 #!/usr/bin/env python3
-"""Measures the nvim timings that docs/decisions.md records in D3, D6, D9, and D36.
+"""Measures what docs/decisions.md records about nvim in D3, D6, D9, D36, and D42.
 
     python3 tools/measure.py first-flush   # D3: from nvim_ui_attach to the first flush
     python3 tools/measure.py mode-change   # D6: from nvim_input to its mode_change
     python3 tools/measure.py macism        # D6: starting macism, next to starting /usr/bin/true
     python3 tools/measure.py terminal      # D9: :terminal /usr/bin/seq 1 3000000 at three scrollback values
     python3 tools/measure.py discard-flush # D36: from the message that turns the route raw to the next flush
+    python3 tools/measure.py open          # D42: what a request at launch finds, and nested
 
 Every nvim runs as `nvim --embed --clean -n -i NONE` through golden.py's Nvim, attaches an
-80x24 UI with ext_linegrid and rgb, and quits at the end of its run. Each run waits until the
-1-minute load average is 3 or less, and prints the load it started at. Standard library only.
+80x24 UI with ext_linegrid and rgb, and quits at the end of its run. open gives nvim `-u` with an
+init.lua that it writes. Each run waits until the 1-minute load average is 3 or less, and prints
+the load it started at. Standard library only.
 """
 
 import argparse
+import collections
 import os
 import statistics
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -252,6 +256,97 @@ def discard_flush(runs):
               f"load {min(loads):.2f}-{max(loads):.2f}", flush=True)
 
 
+OPEN_LUA = golden.OPEN.read_text()
+
+OPEN_INIT = """vim.fn.chdir("{pwned_dir}")
+{wait}vim.api.nvim_create_autocmd("User", {{
+	pattern = "NeovimGuiOpen",{nested}
+	callback = function(ev)
+		for _, path in ipairs(ev.data.paths) do
+			vim.cmd("tabedit " .. vim.fn.fnameescape(path))
+		end
+	end,
+}})
+"""
+OPEN_FOUND = 'return { vim.v.vim_did_enter, #vim.api.nvim_get_autocmds({ event = "User", pattern = "NeovimGuiOpen" }) }'
+OPEN_TABS = """
+local tabs = {}
+for _, tab in ipairs(vim.api.nvim_list_tabpages()) do
+	local buf = vim.api.nvim_win_get_buf(vim.api.nvim_tabpage_get_win(tab))
+	tabs[#tabs + 1] = { vim.api.nvim_buf_get_name(buf), vim.bo[buf].filetype }
+end
+return { vim.v.vim_did_enter, tabs, vim.api.nvim_get_mode().mode }
+"""
+OPEN_NAMES = ["a.lua", "it's a \"file\" $(touch pwned) | %#*.lua"]
+
+
+def gui_start(nv):
+    nv.request("nvim_set_client_info", "neovim-gui", {}, "msgpack-rpc", {}, {})
+    nv.request(*ATTACH)
+    return nv.request("nvim_get_api_info")
+
+
+def read_for(nv, seconds):
+    end = time.monotonic() + seconds
+    while (left := end - time.monotonic()) > 0:
+        nv._read(left)
+
+
+def tally(name, results, loads):
+    counts = ", ".join(f"{result} {n} of {len(loads)}" for result, n in collections.Counter(results).items())
+    print(f"{name}: {counts}, load {min(loads):.2f}-{max(loads):.2f}", flush=True)
+
+
+# D42.
+def open_files(runs):
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(os.path.realpath(tmp))
+        paths = []
+        for name in OPEN_NAMES:
+            (tmp / name).write_text("local x = 1\n")
+            paths.append(str(tmp / name))
+        inits = {}
+        for label, wait, nested in [("flat", "", ""), ("nested", "", " nested = true,"),
+                                    ("wait", "vim.wait(300, function() return false end)\n", "")]:
+            inits[label] = tmp / f"init_{label}.lua"
+            inits[label].write_text(OPEN_INIT.format(pwned_dir=tmp, wait=wait, nested=nested))
+
+        print("[vim_did_enter, autocmds] when nvim_exec_lua runs, by when the GUI sends it:", flush=True)
+        for name, init, answered in [("right after nvim_get_api_info", "flat", False),
+                                     ("after the nvim_get_api_info response", "flat", True),
+                                     ("after the response, init.lua runs vim.wait(300) first", "wait", True)]:
+            results, loads = [], []
+            for _ in range(runs):
+                loads.append(wait_for_load())
+                with golden.Nvim(["-u", str(inits[init])]) as nv:
+                    api_info = gui_start(nv)
+                    if answered:
+                        nv.wait_response(api_info, 0)
+                    index = nv.wait_response(nv.request("nvim_exec_lua", OPEN_FOUND, []), 0)
+                    results.append(str(nv.msgs[index][0][3]))
+            tally(f"  {name}", results, loads)
+
+        print("open.lua with two .lua paths, and init.lua's autocmd runs :tabedit on each; "
+              "[vim_did_enter, paths unchanged, filetypes, mode]:", flush=True)
+        for init in ["nested", "flat"]:
+            for name, wait in [("right after nvim_get_api_info", 0.0), ("1 s after", 1.0)]:
+                results, loads = [], []
+                for _ in range(runs):
+                    loads.append(wait_for_load())
+                    with golden.Nvim(["-u", str(inits[init])]) as nv:
+                        gui_start(nv)
+                        read_for(nv, wait)
+                        nv.request("nvim_exec_lua", OPEN_LUA, [paths])
+                        read_for(nv, 0.5)
+                        index = nv.wait_response(nv.request("nvim_exec_lua", OPEN_TABS, []), 0)
+                        entered, tabs, mode = nv.msgs[index][0][3]
+                    opened = tabs[1:]
+                    results.append(str([entered, [t[0] for t in opened] == paths, [t[1] for t in opened], mode]))
+                tally(f"  {init}, {name}", results, loads)
+        made = [str(p) for p in (tmp / "pwned", Path("/pwned")) if p.exists()]
+        print(f"pwned: {', '.join(made) or 'not made'}", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -269,6 +364,8 @@ def main():
     p.add_argument("--scrollback", type=int, nargs="+", default=[1, 10000, 100000])
     p = sub.add_parser("discard-flush")
     p.add_argument("--runs", type=int, default=10)
+    p = sub.add_parser("open")
+    p.add_argument("--runs", type=int, default=10)
     args = parser.parse_args()
 
     version = golden.nvim_version()
@@ -281,6 +378,8 @@ def main():
         macism(args.runs, args.warmup)
     elif args.command == "discard-flush":
         discard_flush(args.runs)
+    elif args.command == "open":
+        open_files(args.runs)
     else:
         terminal(args.rounds, args.scrollback)
     return 0

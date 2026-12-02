@@ -88,8 +88,8 @@ bold = true
 ```
 
 - nvim は `nvim --embed --clean -n -i NONE --cmd "set shell=/bin/sh shortmess+=I"` と `args` で起動する。
-- 手順 0 は GUI の起動と同じ要求を送る。`nvim_set_client_info` でチャンネルの種類を `msgpack-rpc` にし、`size` の大きさで `nvim_ui_attach` を送り、`nvim_get_api_info` でチャンネル番号を得て、`crates/core/src/cmdtype_hook.lua` を `nvim_exec_lua` で入れる。フックの Lua はこのファイルだけに置き、Rust と `golden.py` の両方がこのファイルを読む。
-- 手順の種類は `input` (`nvim_input`)、`command` (`nvim_command`)、`lua` (`nvim_exec_lua`)、`resize` (`nvim_ui_try_resize`) のどれか 1 つである。手順の番号は、起動が 0、最初の `[[step]]` が 1 である。
+- 手順 0 は GUI の起動と同じ要求を送る。`nvim_set_client_info` でチャンネルの種類を `msgpack-rpc` にし、`size` の大きさで `nvim_ui_attach` を送り、`nvim_get_api_info` でチャンネル番号を得て、`crates/core/src/cmdtype_hook.lua` を `nvim_exec_lua` で入れる。フックの Lua はこのファイルだけに置き、Rust と `golden.py` の両方がこのファイルを読む。`crates/core/src/open.lua` も同じである。
+- 手順の種類は `input` (`nvim_input`)、`command` (`nvim_command`)、`lua` (`nvim_exec_lua`)、`resize` (`nvim_ui_try_resize`)、`open` のどれか 1 つである。`open` にはパスの配列を書く。`golden.py` は、`crates/core/src/open.lua` とその配列を `nvim_exec_lua` で送る。手順の番号は、起動が 0、最初の `[[step]]` が 1 である。
 - nvim は、作業ディレクトリを `/`、`LANG` と `LC_ALL` を `en_US.UTF-8`、XDG のディレクトリと `NVIM_LOG_FILE` を一時ディレクトリにして動かす。
 - 手順は、要求への返事が届き、その後 nvim が 200 ms 何も書かなくなったら終わる。手順 0 は、`nvim_ui_attach` と `nvim_exec_lua` のそれぞれでこれを待つ。`nvim_set_client_info` と `nvim_get_api_info` では返事だけを待つ。`nvim_ui_attach` が届くまで、nvim は要求への返事のほかに何も書かない。nvim 0.12.6 を、各シナリオの起動引数で 3 回ずつ、合わせて 33 回起動して確かめた。`nvim_set_client_info` の返事の後、attach せずに 1 秒待つと、nvim が書いたバイトは 33 回とも 0 だった。全シナリオを 5 回記録したとき、要求から最初の出力までは最大 30.3 ms、手順の中の出力の間隔は最大 18.6 ms だった。200 ms はその 6 倍以上である。
 - `probe` は、その手順の後の状態について、期待値を要件から手で書いたものである。書いた項目だけを比べる。
@@ -132,7 +132,7 @@ linespace 0
 
 - テストは `NN.sent.msgpack` を `rpc::Decoder` で読み、各要求の msgid を取り出す。`golden.py` は期待値の問い合わせにも msgid を使うので、msgid は手順の番号からは決まらない。
 - 手順 0 では、`SetClientInfo`、`UiAttach`、`GetApiInfo`、`InstallCmdtypeHook` を `rpc::encode` で作り、つなげたものと比べる。`UiAttach` の大きさは `scenario.toml` の `size` である。チャンネル番号は、`00.msgpack` の中の `GetApiInfo` への返事から取る。GUI の起動と同じ手順で取るので、返事の扱いも確かめられる。
-- `input`、`command`、`resize` の手順では、`Input`、`Command`、`TryResize` を作って比べる。
+- `input`、`command`、`resize`、`open` の手順では、`Input`、`Command`、`TryResize`、`Open` を作って比べる。
 - `lua` の手順は比べない。GUI は任意の Lua を送らないからである。
 
 ### 期待値の出どころ
@@ -165,6 +165,7 @@ linespace 0
 | `terminal` | `:terminal cat` で terminal モードに入る | R2.4, R3.1 |
 | `title` | `set title titlestring=…` で `set_title` を通す | R6.3 |
 | `confirm` | 変更のあるバッファで `:confirm qa` を実行すると、問い合わせの種類が `-` になる。`c` で取り消す | R3.1, R3.13, R6.4 |
+| `open` | `NeovimGuiOpen` の autocmd がないとき、画面は変わらない。autocmd を定義した後は、`'`、`"`、`$(…)`、`\|`、`%`、`#`、`*`、日本語、空白を含むパスが、変わらずに `data.paths` に届く。autocmd は届いたパスをバッファの行にする | R8.2, R8.4 |
 
 ## 表で書くゴールデン
 
@@ -317,6 +318,7 @@ cargo test -p neovim-gui
 - 人が打ったコマンドで回数が 0 に戻ることも、別のテストで確かめる。40x8 で起動した nvim で、`nvim_command` で `set columns=30` を 3 回実行する。GUI は 2 回まで 40x8 を送り直し、3 回目の 30x8 は残る。その後に、`Session::send_keys` で `:set columns=20` を 3 回打つと、GUI はどれにも 40x8 を送り直す (R6.5、[D30](decisions.md#送り直す回数))。
 - ウィンドウがフォーカスを得たときに回数が 0 に戻ることも、別のテストで確かめる。40x8 で起動した nvim で、`nvim_command` で `set columns=30` を 3 回実行する。GUI は 2 回まで 40x8 を送り直し、3 回目の 30x8 は残る。その後に、`Session::set_focus` で false と true を送ってから、`nvim_command` で `set columns=20` を実行する。これを 3 回繰り返す。GUI はどれにも 40x8 を送り直す。1 回ごとに送り直しを 1 回使うので、最初のフォーカスでしか回数を戻さない GUI は、3 回目で送り直さない (R6.5、[D30](decisions.md#フォーカスで数え直す))。
 - `nvim::spawn` に GUI の作業ディレクトリとして `/` を渡すと、nvim の `getcwd()` は `HOME` になる。`crates/app/src` を渡すと、`getcwd()` はそのディレクトリになる。
+- 起動していない GUI でファイルを開いたときの順も、別のテストで確かめる。nvim は `-c` で、pattern が `NeovimGuiOpen` の User autocmd を定義する。autocmd は `data.paths` をバッファの行にする。テストは、`Session::start` の直後に `Open` で 2 つのパスを送る。nvim はこの要求を `-c` より前に実行するので、`open.lua` が `VimEnter` まで待たなければ、そのときには autocmd がなく、何も起こらない。行 0 と行 1 が 2 つのパスになる (R8.3、[D42](decisions.md#initlua-より先に届く要求))。
 - `call rpcnotify(0, 'bye') | qa!` を送ると、`bye` の通知が `Output::Exited` より先に届く。nvim が終わる前に書いたバイト列は、終了の知らせより先に main に届く。
 - 起動引数に `--badflag` を足すと、nvim は stdout に何も書かずに終わる。`Output::Exited` は shell の終了コード 1 を伝える。その後には何も届かない。
 - `crates/app/tests/login_shell.rs` は、GUI を `run_inactive` で子プロセスとして起動する。`run_inactive` は main スレッドで動くので、子プロセスはテスト自身の実行ファイルである。`SHELL=/bin/zsh` とし、`HOME` と `ZDOTDIR` を一時ディレクトリにする。GUI の標準エラーは、一時ディレクトリのファイルに書かせる。`.zprofile` と nvim の起動引数を変えて、次の 4 つを確かめる。どれも、GUI が 10 秒以内に終わらなければ失敗とする。GUI は、nvim が返事をする前に終わると終了コード 1 で終わるので、終了コード 0 は nvim が動いたことも示す。
@@ -366,8 +368,9 @@ cargo test -p neovim-gui --test appkit
 	15. `██` の 2 つの `█` は、どちらも前景色が `#fe0000`、背景色が `#0000fe` で、左だけが dim である。ウィンドウで、右のセルの中央は `#fe0000` になり、左のセルの中央は `#7f007f` になる ([D25](decisions.md#d25-dim-は前景色と背景色を半分ずつ混ぜて描く))。右のセルでは、`█` がセルの中央を覆い、前景色がそのまま見えることを確かめる。右のセルの上端から 1 ポイント下も `#fe0000` になる。`█` はセルを埋める矩形で描くからである ([ブロック要素](spec.md#ブロック要素-r410))。起動時のフォントの Menlo では、`█` の字形はセルの上端に届かないので、字形で描くとこの位置に背景色が見える ([D35](decisions.md#d35-ブロック要素はフォントの字形でなく矩形で描く))。セルの位置は、10 で `firstRectForCharacterRange` が返した矩形の大きさから求める。
 	16. Cmd+j を `performKeyEquivalent:` が受ける。`<D-j>` の対応付けは、`sleep 2` の job を `jobwait()` で 1 ms ずつ待ち、終わったら既定の背景色を `#00fe00` にする。vim-fugitive の `:Git push` も、同じ形で git を待つ。nvim は待つ間に 1 秒あたり約 870 回 `flush` を送る。Cmd+j を送ってから 4 秒以内に、ウィンドウの中央が `#00fe00` になる ([D27](decisions.md#d27-手元の最後の-flush-だけを描く))。テストはウィンドウを撮るたびに main のキューも通るので、画面の遅れと main の遅れの両方が時間に入る。
 	17. Cmd+g を `performKeyEquivalent:` が受ける。`<D-g>` の対応付けは、`columns=300`、`lines=100`、`titlestring=resized` を設定する。modeline の `columns` と `lines` も、同じように nvim の大きさを変える。タイトルが `resized` になり、`Ui::size` は Cmd+g の前の大きさに戻る (R6.5)。
-	18. `NSApp` の `terminate:` で、nvim が `confirm qa` の問い合わせを出し、GUI は終わらない。問い合わせの種類は `-` で生のキーを受けるので、テストは `c` のキーを `sendEvent:` で送って取り消す。
-	19. `:set nomod` で変更をなくした後、`terminate:` で nvim が終わり、GUI が終了コード 0 で終わる。
+	18. テストは、自分のプロセスに `kAEOpenDocuments` の Apple Event を送る。直接の引数は、一時ディレクトリの `a.txt` と `b.txt` のファイルの URL の並びである。`--cmd` で定義した `NeovimGuiOpen` の autocmd は、届いたパスのファイル名をつなげて、タイトルを `open a.txt b.txt` にする。AppKit が `application:openURLs:` を呼び、GUI が 2 つのパスを 1 つの `Open` で送ったことが、これで分かる (R8.2)。
+	19. `NSApp` の `terminate:` で、nvim が `confirm qa` の問い合わせを出し、GUI は終わらない。問い合わせの種類は `-` で生のキーを受けるので、テストは `c` のキーを `sendEvent:` で送って取り消す。
+	20. `:set nomod` で変更をなくした後、`terminate:` で nvim が終わり、GUI が終了コード 0 で終わる。
 - 最後の条件より前に GUI が終わると、`atexit` の処理が終了コードを 1 にする。条件を満たさなかったときも、終了コードは 1 である。
 
 ## 手動で確認すること
@@ -395,6 +398,11 @@ cargo test -p neovim-gui --test appkit
 | Dock から起動して `:pwd` | `HOME` のディレクトリが表示される | R1.8 |
 | `SHELL=/bin/tcsh` で `.app` の実行ファイルを起動 | csh と tcsh に対応しないことを示す alert が出る。閉じると終了コード 1 で終わる | R1.9 |
 | login shell の `PATH` に nvim がない状態で起動 | shell のコマンドと `exit status: 127` を示す alert が出る | R1.9 |
+| `.rs`、`.txt`、`.gitignore` のファイルを Finder で Control キーを押しながらクリックし、「このアプリケーションで開く」を見る | neovim-gui が出る。既定のアプリは変わらない | R8.1 |
+| フォルダを Finder で Control キーを押しながらクリックし、「このアプリケーションで開く」を見る | neovim-gui は出ない | R8.1 |
+| GUI が動いているときに、Finder で 2 つのファイルを選び、「このアプリケーションで開く」で neovim-gui を選ぶ | init.lua の `NeovimGuiOpen` の autocmd が、2 つのファイルを開く | R8.2 |
+| Dock の GUI のアイコンにファイルをドロップ | init.lua の `NeovimGuiOpen` の autocmd が、ファイルを開く | R8.2 |
+| GUI が動いていないときに、Finder の「このアプリケーションで開く」で neovim-gui を選ぶ | GUI が起動し、init.lua の `NeovimGuiOpen` の autocmd がファイルを開く | R8.3 |
 
 ## 速さの測定
 

@@ -35,6 +35,7 @@ terminal は nvim のモードを知らない。だから WezTerm では、norma
 - `ext_multigrid`、`ext_cmdline`、`ext_messages`、`ext_popupmenu` などの拡張 UI。cmdline とメッセージは ui2 が grid の中に描く。
 - 合字、スムーズスクロール、カーソルのアニメーション。
 - 入力ソースの切り替え。GUI は経路を決めるだけで、IME の状態は変えない。
+- ファイルの開き方を決めること。Finder や Dock から開くファイルは、GUI がパスを nvim の User autocmd に渡すだけにする。`:edit` で開くか `:tabedit` で開くかは、init.lua で決める。
 - Linux と Windows への対応。
 
 ## 前提が弱いところ
