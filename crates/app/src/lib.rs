@@ -543,12 +543,8 @@ mod tests {
 
     use super::*;
 
-    fn os(bytes: &[u8]) -> OsString {
-        OsString::from_vec(bytes.to_vec())
-    }
-
     fn refuse(args: &[&[u8]]) -> Result<(), String> {
-        refuse_args(args.iter().map(|arg| os(arg)))
+        refuse_args(args.iter().map(|arg| OsString::from_vec(arg.to_vec())))
     }
 
     #[test]
