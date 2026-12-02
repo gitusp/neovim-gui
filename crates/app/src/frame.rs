@@ -102,8 +102,8 @@ pub fn build(ui: &Ui, metrics: &Metrics, glyphs: &mut impl Glyphs) -> Vec<Instan
                 );
             }
             let line = |top: i32| {
-                let y = cell.y0 + top as f32;
-                [cell.x0, y, cell.x1 - cell.x0, metrics.thickness as f32]
+                let y = cell.y + top as f32;
+                [cell.x, y, cell.width, metrics.thickness as f32]
             };
             if hl.underline {
                 lines.push(Instance::solid(line(metrics.underline), colors.special));
@@ -174,7 +174,7 @@ pub fn cursor_rect(shape: CursorShape, cell: &Cell, wide: bool) -> [f32; 4] {
             let h = percent(height, n);
             [x, y + height - h, width, h]
         }
-        CursorShape::Vertical(n) => [x, y, percent(cell.x1 - cell.x0, n), height],
+        CursorShape::Vertical(n) => [x, y, percent(cell.width, n), height],
     }
 }
 
@@ -200,14 +200,12 @@ impl Instance {
     }
 }
 
-/// A cell's pixel edges.
+/// A cell's top left corner and size in pixels (spec.md 「セルの位置」).
 pub struct Cell {
-    x0: f32,
-    x1: f32,
-    /// The right edge of the next cell, where a wide cell ends.
-    x2: f32,
-    y0: f32,
-    y1: f32,
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
 }
 
 impl Cell {
@@ -215,17 +213,17 @@ impl Cell {
         let edge = |i: u16, size: u32| (metrics.padding + f64::from(i) * f64::from(size)) as f32;
         let (width, height) = metrics.cell;
         Cell {
-            x0: edge(col, width),
-            x1: edge(col + 1, width),
-            x2: edge(col + 2, width),
-            y0: edge(row, height),
-            y1: edge(row + 1, height),
+            x: edge(col, width),
+            y: edge(row, height),
+            width: width as f32,
+            height: height as f32,
         }
     }
 
+    /// The cell's rect, or with `wide` the rect of this cell and the next.
     pub fn rect(&self, wide: bool) -> [f32; 4] {
-        let x1 = if wide { self.x2 } else { self.x1 };
-        [self.x0, self.y0, x1 - self.x0, self.y1 - self.y0]
+        let cells = if wide { 2.0 } else { 1.0 };
+        [self.x, self.y, cells * self.width, self.height]
     }
 }
 
