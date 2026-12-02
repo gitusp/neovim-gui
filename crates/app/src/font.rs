@@ -570,7 +570,6 @@ mod tests {
         let menlo = Font::load("Menlo:h12", 0);
         assert_eq!(menlo.metrics(1.0).cell, (7, 14));
         assert_eq!(menlo.metrics(2.0).cell, (14, 28));
-        // wN rounds too, so 6.336 points is 6 pixels at scale 1 and 13 at scale 2.
         let narrow = Font::load("Menlo:h12:w6.336", 0);
         assert_eq!(
             [1.0, 2.0].map(|scale| narrow.metrics(scale).cell.0),

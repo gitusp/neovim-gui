@@ -478,8 +478,8 @@ impl Cell {
         let (width, height) = self.size;
         let background = image.color((self.left + background * width, self.top + height / 2.0));
         let px = |points: f64| (points * image.scale) as usize;
-        let xs = px(self.left + cols.start * width) + 1..px(self.left + cols.end * width) - 1;
-        let ys = px(self.top) + 1..px(self.top + height) - 1;
+        let xs = px(self.left + cols.start * width)..px(self.left + cols.end * width);
+        let ys = px(self.top)..px(self.top + height);
         ys.flat_map(|y| xs.clone().map(move |x| (x, y)))
             .filter(|&(x, y)| image.pixel(x, y) != background)
             .count()
