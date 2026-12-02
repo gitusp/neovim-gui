@@ -32,7 +32,7 @@ use objc2_foundation::{
     NSSize, NSString, NSURL, NSUserDefaults,
 };
 
-use crate::font::{Font, PADDING, STARTUP_GUIFONT};
+use crate::font::{Font, STARTUP_GUIFONT};
 use crate::frame::Cell;
 use crate::nvim::Output;
 use crate::preedit::Preedit;
@@ -126,16 +126,19 @@ impl App {
         }
     }
 
-    /// Rebuilds the atlas for a display with another backing scale (R5.6). The frame is drawn
-    /// again now only if `ui` holds a whole flush that may show. Otherwise the next one will.
+    /// Rebuilds the atlas for a display with another backing scale, then fits the grid again,
+    /// since the cell's size in points can change with the scale (R5.6). The frame is drawn again
+    /// now only if `ui` then holds a whole flush that may show. Otherwise the next one will
+    /// (spec.md 「ビューとレイヤー」).
     fn rescale(&mut self) {
-        let redraw = self.at_drawable_flush();
         let scale = self.window.backingScaleFactor();
-        if let Drawing::Ready(renderer) = &mut self.drawing
-            && renderer.set_scale(scale)
-            && redraw
-        {
-            renderer.draw(&self.session.ui, self.preedit.as_ref());
+        let rebuilt = match &mut self.drawing {
+            Drawing::Ready(renderer) => renderer.set_scale(scale),
+            Drawing::Starting(_) => false,
+        };
+        self.fit();
+        if rebuilt && self.at_drawable_flush() {
+            self.draw();
         }
     }
 
@@ -173,7 +176,8 @@ impl App {
     }
 
     fn fit(&mut self) {
-        self.session.fit(fit_grid(&self.view, self.font.cell));
+        let scale = self.window.backingScaleFactor();
+        self.session.fit(fit_grid(&self.view, &self.font, scale));
     }
 }
 
@@ -342,7 +346,7 @@ define_class!(
             })
         }
 
-        /// R8.2, D41.
+        /// R8.2, D42.
         // SAFETY: the signature matches application:openURLs:.
         #[unsafe(method(application:openURLs:))]
         fn application_open_urls(&self, _application: &NSApplication, urls: &NSArray<NSURL>) {
@@ -379,27 +383,24 @@ fn turn_off_press_and_hold() {
 }
 
 /// Creates the hidden window with a GridView inside, and restores the frame saved under
-/// `frame_name` (spec.md 「ウィンドウとアプリ」).
+/// `frame_name`. With no saved frame, the window holds 80 x 24 cells of `font` at its own backing
+/// scale (spec.md 「ウィンドウとアプリ」).
 fn create_window(
     mtm: MainThreadMarker,
     frame_name: &str,
-    cell: (f64, f64),
+    font: &Font,
 ) -> (Retained<NSWindow>, Retained<GridView>) {
     let style = NSWindowStyleMask::Titled
         | NSWindowStyleMask::Closable
         | NSWindowStyleMask::Miniaturizable
         | NSWindowStyleMask::Resizable
         | NSWindowStyleMask::FullSizeContentView;
-    let content = NSRect::new(
-        NSPoint::ZERO,
-        NSSize::new(80.0 * cell.0 + 2.0 * PADDING, 24.0 * cell.1 + 2.0 * PADDING),
-    );
     // SAFETY: setReleasedWhenClosed(false) below stops AppKit from releasing the window that App
     // owns.
     let window = unsafe {
         NSWindow::initWithContentRect_styleMask_backing_defer(
             NSWindow::alloc(mtm),
-            content,
+            NSRect::ZERO,
             style,
             NSBackingStoreType::Buffered,
             false,
@@ -407,7 +408,7 @@ fn create_window(
     };
     // SAFETY: false is the safe value, because the Retained that App holds owns the window.
     unsafe { window.setReleasedWhenClosed(false) };
-    let view = GridView::new(mtm, content);
+    let view = GridView::new(mtm, NSRect::ZERO);
     window.setContentView(Some(&view));
     window.makeFirstResponder(Some(&view));
     window.setTitlebarAppearsTransparent(true);
@@ -423,21 +424,36 @@ fn create_window(
     }
     let name = NSString::from_str(frame_name);
     if !window.setFrameUsingName(&name) {
+        window.setContentSize(first_content(font, window.backingScaleFactor()));
         window.center();
     }
     window.setFrameAutosaveName(&name);
     (window, view)
 }
 
-/// The grid size that fits the window's content (spec.md 「レイアウト」).
-fn fit_grid(view: &GridView, cell: (f64, f64)) -> (u16, u16) {
-    let size = view.frame().size;
-    grid_inside((size.width, size.height), cell)
+/// The content size in points that holds 80 x 24 cells inside the padding.
+fn first_content(font: &Font, scale: f64) -> NSSize {
+    let metrics = font.metrics(scale);
+    let side = |cells: f64, cell: u32| (cells * f64::from(cell) + 2.0 * metrics.padding) / scale;
+    NSSize::new(side(80.0, metrics.cell.0), side(24.0, metrics.cell.1))
 }
 
-/// The grid size for `content` points once the padding comes off each side.
-fn grid_inside(content: (f64, f64), cell: (f64, f64)) -> (u16, u16) {
-    grid_size((content.0 - 2.0 * PADDING, content.1 - 2.0 * PADDING), cell)
+/// The grid size that fits the window's content (spec.md 「レイアウト」).
+fn fit_grid(view: &GridView, font: &Font, scale: f64) -> (u16, u16) {
+    let size = view.frame().size;
+    grid_inside((size.width, size.height), font, scale)
+}
+
+/// The grid size for `content` points at `scale`, from the pixels left once the padding comes off
+/// each side.
+fn grid_inside(content: (f64, f64), font: &Font, scale: f64) -> (u16, u16) {
+    let metrics = font.metrics(scale);
+    let inside = |points: f64| points * scale - 2.0 * metrics.padding;
+    let (width, height) = metrics.cell;
+    grid_size(
+        (inside(content.0), inside(content.1)),
+        (f64::from(width), f64::from(height)),
+    )
 }
 
 /// R1.3, D40.
@@ -504,9 +520,10 @@ fn start(frame_name: &str, nvim_args: &[OsString], activate: bool) {
     });
 
     let font = Font::load(STARTUP_GUIFONT, 0);
-    let (window, view) = create_window(mtm, frame_name, font.cell);
+    let (window, view) = create_window(mtm, frame_name, &font);
+    let scale = window.backingScaleFactor();
     APP.set(Some(App {
-        session: Session::start(nvim, fit_grid(&view, font.cell)),
+        session: Session::start(nvim, fit_grid(&view, &font, scale)),
         font,
         font_source: (STARTUP_GUIFONT.to_owned(), 0),
         window: window.clone(),
@@ -541,11 +558,44 @@ mod tests {
 
     #[test]
     fn the_padding_comes_off_each_side_before_the_grid_fits() {
-        let cell = (7.0, 14.0);
+        let mut font = Font::load("Menlo", 0);
+        font.cell = (7.0, 14.0);
         let exact = (80.0 * 7.0 + 12.0, 24.0 * 14.0 + 12.0);
-        assert_eq!(grid_inside(exact, cell), (80, 24));
-        assert_eq!(grid_inside((exact.0 - 0.5, exact.1 - 0.5), cell), (79, 23));
-        assert_eq!(grid_inside((exact.0 + 6.5, exact.1 + 13.5), cell), (80, 24));
+        let fit = |content| grid_inside(content, &font, 1.0);
+        assert_eq!(fit(exact), (80, 24));
+        assert_eq!(fit((exact.0 - 0.5, exact.1 - 0.5)), (79, 23));
+        assert_eq!(fit((exact.0 + 6.5, exact.1 + 13.5)), (80, 24));
+    }
+
+    #[test]
+    fn the_grid_divides_pixels_so_a_new_scale_can_change_it() {
+        // 6.336 points rounds to 6 pixels at scale 1 and 13 at scale 2, and Menlo's line of
+        // 13.96875 points to 14 and 28 (spec.md 「レイアウト」).
+        let font = Font::load("Menlo:h12:w6.336", 0);
+        let content = (80.0 * 6.5 + 12.0, 24.0 * 14.0 + 12.0);
+        assert_eq!(grid_inside(content, &font, 2.0), (80, 24));
+        assert_eq!(grid_inside(content, &font, 1.0), (86, 24));
+    }
+
+    #[test]
+    fn the_first_window_holds_80_by_24_cells_at_its_own_scale() {
+        let font = Font::load("Menlo:h12:w6.336", 0);
+        let height = 24.0 * 14.0 + 12.0;
+        assert_eq!(
+            first_content(&font, 1.0),
+            NSSize::new(80.0 * 6.0 + 12.0, height)
+        );
+        assert_eq!(
+            first_content(&font, 2.0),
+            NSSize::new(80.0 * 6.5 + 12.0, height)
+        );
+        for scale in [1.0, 2.0] {
+            let size = first_content(&font, scale);
+            assert_eq!(
+                grid_inside((size.width, size.height), &font, scale),
+                (80, 24)
+            );
+        }
     }
 
     #[test]

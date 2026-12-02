@@ -27,7 +27,7 @@ INFO = {
         "App icon based on the Neovim logo by Jason Long, CC BY 3.0 "
         "(https://creativecommons.org/licenses/by/3.0/)."
     ),
-    # R8.1, D41.
+    # R8.1, D42.
     "CFBundleDocumentTypes": [
         {
             "CFBundleTypeName": "File",

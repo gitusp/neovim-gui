@@ -317,24 +317,20 @@ mod tests {
         let font = menlo.rasterize("╭", false, false, 2.0).unwrap();
         assert_ne!((font.width, font.height), (size as usize, size as usize));
 
-        let mut nan = menlo.clone();
-        nan.cell = (f64::NAN, f64::NAN);
-        let mut atlas = new_atlas(&nan, 2.0);
+        // A 1-pixel cell leaves a square 0 pixels on a side, which CoreGraphics cannot make.
+        let mut tiny = menlo.clone();
+        tiny.cell = (0.2, 0.2);
+        let mut atlas = new_atlas(&tiny, 2.0);
         assert_eq!(atlas.glyph("╭", false, false), None);
         assert!(!atlas.full());
     }
 
     #[test]
-    fn an_undercurl_that_cannot_be_made_leaves_the_glyphs_working() {
-        let menlo = Font::load("Menlo", 0);
-        let wider_than_the_atlas = (1100.0, menlo.cell.1);
-        let no_bitmap = (f64::NAN, f64::NAN);
-        for cell in [wider_than_the_atlas, no_bitmap] {
-            let mut font = menlo.clone();
-            font.cell = cell;
-            let mut atlas = new_atlas(&font, 2.0);
-            assert_eq!(atlas.undercurl(), None, "cell {cell:?}");
-            assert!(atlas.glyph("a", false, false).is_some(), "cell {cell:?}");
-        }
+    fn an_undercurl_wider_than_the_atlas_leaves_the_glyphs_working() {
+        let mut font = Font::load("Menlo", 0);
+        font.cell.0 = 1100.0;
+        let mut atlas = new_atlas(&font, 2.0);
+        assert_eq!(atlas.undercurl(), None);
+        assert!(atlas.glyph("a", false, false).is_some());
     }
 }

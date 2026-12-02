@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
-"""Measures what docs/decisions.md records about nvim in D3, D6, D9, D36, and D41.
+"""Measures what docs/decisions.md records about nvim in D3, D6, D9, D36, and D42.
 
     python3 tools/measure.py first-flush   # D3: from nvim_ui_attach to the first flush
     python3 tools/measure.py mode-change   # D6: from nvim_input to its mode_change
     python3 tools/measure.py macism        # D6: starting macism, next to starting /usr/bin/true
     python3 tools/measure.py terminal      # D9: :terminal /usr/bin/seq 1 3000000 at three scrollback values
     python3 tools/measure.py discard-flush # D36: from the message that turns the route raw to the next flush
-    python3 tools/measure.py open          # D41: what a request at launch finds, nested, the warning
+    python3 tools/measure.py open          # D42: what a request at launch finds, nested, the warning
 
 Every nvim runs as `nvim --embed --clean -n -i NONE` through golden.py's Nvim, attaches an
 80x24 UI with ext_linegrid and rgb, and quits at the end of its run. open also attaches 40x24
@@ -297,7 +297,7 @@ def tally(name, results, loads):
     print(f"{name}: {counts}, load {min(loads):.2f}-{max(loads):.2f}", flush=True)
 
 
-# D41.
+# D42.
 def open_files(runs):
     with tempfile.TemporaryDirectory() as tmp:
         tmp = Path(os.path.realpath(tmp))

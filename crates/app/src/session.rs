@@ -437,7 +437,7 @@ mod tests {
         }
     }
 
-    /// R8.3, D41.
+    /// R8.3, D42.
     #[test]
     fn open_at_launch_reaches_the_autocmd_that_init_defines_later() {
         let define = "lua vim.api.nvim_create_autocmd('User', { pattern = 'NeovimGuiOpen', \
