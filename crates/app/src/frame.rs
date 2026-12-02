@@ -702,22 +702,21 @@ mod tests {
     };
 
     /// Hands out a 6x14 image per text, in an atlas row for its style, even for a space, so a
-    /// frame that asks for one shows it. The advance comes from the table, or 10 (one cell). The
-    /// undercurl and the images that the GUI draws are the real ones for `metrics`, at a made-up
-    /// place in the atlas.
+    /// frame that asks for one shows it. The advance is 10 (one cell), but 16 for あ and 22 for
+    /// 😀. The undercurl and the images that the GUI draws are the real ones for `metrics`, at a
+    /// made-up place in the atlas.
     struct FakeGlyphs {
-        advances: Vec<(&'static str, f64)>,
         metrics: Metrics,
         drawn_images: bool,
     }
 
     impl Glyphs for FakeGlyphs {
         fn glyph(&mut self, text: &str, bold: bool, italic: bool) -> Option<Glyph> {
-            let advance = self
-                .advances
-                .iter()
-                .find(|(t, _)| *t == text)
-                .map_or(10.0, |(_, advance)| *advance);
+            let advance = match text {
+                "あ" => 16.0,
+                "😀" => 22.0,
+                _ => 10.0,
+            };
             let style = u8::from(bold) + 2 * u8::from(italic);
             Some(Glyph {
                 atlas: [100.0, 200.0 + 100.0 * f32::from(style), 6.0, 14.0],
@@ -738,7 +737,6 @@ mod tests {
 
     fn glyphs(metrics: Metrics) -> FakeGlyphs {
         FakeGlyphs {
-            advances: vec![("あ", 16.0), ("😀", 22.0)],
             metrics,
             drawn_images: true,
         }
