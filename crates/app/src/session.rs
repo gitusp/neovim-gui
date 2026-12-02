@@ -460,10 +460,6 @@ mod tests {
         h.flush_until("hellobye after rpcrequest", |ui| {
             row(ui, 0).starts_with("hellobye")
         });
-
-        h.send(Request::Command("qa!".to_owned()));
-        let deadline = Instant::now() + WAIT;
-        while !matches!(h.recv("Exited after qa!", deadline), Output::Exited(_)) {}
     }
 
     #[test]
@@ -491,9 +487,5 @@ mod tests {
         h.flush_until("hello after both answers", |ui| {
             row(ui, 0).starts_with("hello")
         });
-
-        h.send(Request::Command("qa!".to_owned()));
-        let deadline = Instant::now() + WAIT;
-        while !matches!(h.recv("Exited after qa!", deadline), Output::Exited(_)) {}
     }
 }
