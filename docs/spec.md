@@ -265,7 +265,7 @@ enum Disposition {
 | callback | `Disposition` | 効果 |
 |---|---|---|
 | `insertText(s)` | `Acted` | `s` が空でなければ、`<` を `<lt>` にして送る。制御文字は取り除かない ([D20](decisions.md#d20-inserttext-の制御文字は取り除かない))。preedit があれば消す。`s` が空でなければ、画面の preedit は次の flush のフレームで消す (R4.9)。 |
-| `setMarkedText(s, selected)` | `Acted` | `s` から制御文字を除く。空なら、preedit があれば消す。空でなければ preedit を `s` にし、カーソル位置を `selected` の終わり (`location + length`) にする (R4.8、[D23](decisions.md#d23-preedit-のカーソルは選んだ範囲の終わりに置く))。位置は UTF-16 単位で、`s` の長さを超えないように切り詰める。 |
+| `setMarkedText(s, selected)` | `Acted` | `s` から制御文字を除く。空なら、preedit があれば消す。空でなければ preedit を `s` にし、カーソル位置を `selected` の終わり (`location + length`) にする (R4.8、[D23](decisions.md#d23-preedit-のカーソルは選んだ範囲の終わりに置く))。`selected` は、制御文字を除く前の `s` の UTF-16 単位で数える。カーソル位置は、除く前の `s` の先頭から `selected` の終わりまでにある UTF-16 単位のうち、制御文字でないものの数にする。終わりが `s` の末尾を超えるなら、カーソル位置は preedit の長さになる。 |
 | `unmarkText` | `Acted` | preedit があれば消す。 |
 | `doCommandBySelector(sel)` | `Continue` | なし。 |
 
