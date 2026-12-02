@@ -701,9 +701,9 @@ mod tests {
         box_line: 1,
     };
 
-    /// Hands out a 6x14 image per text. The advance comes from the table, or 10 (one cell). The
-    /// undercurl and the images that the GUI draws are the real ones for `metrics`, at a made-up
-    /// place in the atlas.
+    /// Hands out a 6x14 image per text, even for a space, so a frame that asks for one shows it.
+    /// The advance comes from the table, or 10 (one cell). The undercurl and the images that the
+    /// GUI draws are the real ones for `metrics`, at a made-up place in the atlas.
     struct FakeGlyphs {
         advances: Vec<(&'static str, f64)>,
         metrics: Metrics,
@@ -712,9 +712,6 @@ mod tests {
 
     impl Glyphs for FakeGlyphs {
         fn glyph(&mut self, text: &str, bold: bool, italic: bool) -> Option<Glyph> {
-            if text == " " {
-                return None;
-            }
             let advance = self
                 .advances
                 .iter()
