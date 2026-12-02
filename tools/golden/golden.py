@@ -507,8 +507,14 @@ MODE_LETTERS = {
 }
 # During a :confirm query the last mode_change is cmdline_normal, and nvim_get_mode() gives "r?".
 CONFIRM_MODES = ("cmdline_normal", "r?")
-STEP_KINDS = {"input": "nvim_input", "command": "nvim_command", "lua": "nvim_exec_lua", "resize": "nvim_ui_try_resize",
-              "open": "nvim_exec_lua"}
+# The method and params that each kind of step sends, from the value written in the step.
+STEP_REQUESTS = {
+    "input": lambda keys: ("nvim_input", [keys]),
+    "command": lambda command: ("nvim_command", [command]),
+    "lua": lambda code: ("nvim_exec_lua", [code, []]),
+    "resize": lambda size: ("nvim_ui_try_resize", list(size)),
+    "open": lambda paths: ("nvim_exec_lua", [OPEN.read_text(), [paths]]),
+}
 COLOR_FIELDS = ("foreground", "background", "special")
 FLAG_FIELDS = ("bold", "italic", "underline", "undercurl", "strikethrough", "reverse", "dim", "conceal", "overline")
 # The rgb_attr keys that a flag reads, where spec.md (core の公開 API) reads more than its own key.
@@ -522,18 +528,10 @@ def screen_text(cols, rows, cursor, mode, cmdtype, guifont, linespace, grid):
 
 
 def step_request(step):
-    kinds = [k for k in STEP_KINDS if k in step]
-    if len(kinds) != 1 or len(step) != 1:
-        raise Fail(f"a step needs exactly one of {', '.join(STEP_KINDS)}: {step}")
-    kind = kinds[0]
-    value = step[kind]
-    if kind == "lua":
-        return STEP_KINDS[kind], [value, []]
-    if kind == "resize":
-        return STEP_KINDS[kind], list(value)
-    if kind == "open":
-        return STEP_KINDS[kind], [OPEN.read_text(), [value]]
-    return STEP_KINDS[kind], [value]
+    kind = next(iter(step), None)
+    if len(step) != 1 or kind not in STEP_REQUESTS:
+        raise Fail(f"a step needs exactly one of {', '.join(STEP_REQUESTS)}: {step}")
+    return STEP_REQUESTS[kind](step[kind])
 
 
 def startup(nv, cols, rows):
