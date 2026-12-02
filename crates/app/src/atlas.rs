@@ -8,8 +8,8 @@ use objc2_metal::{
     MTLTextureUsage,
 };
 
-use crate::font::{Bitmap, Font, arc, undercurl};
-use crate::frame::{BoxDrawing, Glyph, Glyphs, Metrics, box_drawing};
+use crate::font::{Bitmap, Font, arc, diagonal, undercurl};
+use crate::frame::{Drawn, Glyph, Glyphs, Metrics};
 
 /// The atlas texture is SIZE x SIZE pixels (spec.md 「atlas」).
 pub const SIZE: usize = 2048;
@@ -29,6 +29,7 @@ pub struct Atlas {
     pub metrics: Metrics,
     /// One map per style (bold, italic), keyed by the cell text, so a lookup allocates nothing.
     glyphs: [HashMap<String, Option<Glyph>>; 4],
+    drawn: HashMap<Drawn, Option<Glyph>>,
     /// None when CoreGraphics cannot make it or even an empty atlas cannot hold it (spec.md
     /// 「atlas」).
     undercurl: Option<Glyph>,
@@ -39,6 +40,8 @@ pub struct Atlas {
     /// past `MAX_KEYS`, so the caller clears the atlas and builds the frame again.
     full: bool,
 }
+
+struct Full;
 
 /// The shelf packer's cursor: images go left to right along the current shelf.
 #[derive(Clone, Copy, Default)]
@@ -69,6 +72,7 @@ impl Atlas {
             scale,
             metrics: font.metrics(scale),
             glyphs: Default::default(),
+            drawn: HashMap::new(),
             undercurl: None,
             shelf: Shelf::default(),
             cleared: Shelf::default(),
@@ -93,6 +97,7 @@ impl Atlas {
     /// Drops every image. The GPU must be done with the frames that sampled them.
     pub fn clear(&mut self) {
         self.glyphs.iter_mut().for_each(HashMap::clear);
+        self.drawn.clear();
         self.shelf = Shelf::default();
         self.full = false;
         self.undercurl = undercurl(&self.metrics).and_then(|wave| self.insert(&wave));
@@ -107,6 +112,26 @@ impl Atlas {
     fn fits_cleared(&self, bitmap: &Bitmap) -> bool {
         let mut shelf = self.cleared;
         shelf.place(bitmap.width, bitmap.height).is_some()
+    }
+
+    fn pack(&mut self, bitmap: Option<Bitmap>) -> Result<Option<Glyph>, Full> {
+        let glyph = match bitmap {
+            None => None,
+            Some(bitmap) => {
+                let glyph = self.insert(&bitmap);
+                if glyph.is_none() && self.fits_cleared(&bitmap) {
+                    self.full = true;
+                    return Err(Full);
+                }
+                glyph
+            }
+        };
+        let keys = self.glyphs.iter().map(HashMap::len).sum::<usize>() + self.drawn.len();
+        if glyph.is_none() && keys >= MAX_KEYS {
+            self.full = true;
+            return Err(Full);
+        }
+        Ok(glyph)
     }
 
     fn insert(&mut self, bitmap: &Bitmap) -> Option<Glyph> {
@@ -145,26 +170,23 @@ impl Glyphs for Atlas {
         if let Some(glyph) = self.glyphs[style].get(text) {
             return *glyph;
         }
-        let bitmap = match box_drawing(text) {
-            Some(BoxDrawing::Arc(corner)) => arc(corner, &self.metrics),
-            _ => self.font.rasterize(text, bold, italic, self.scale),
-        };
-        let glyph = match bitmap {
-            None => None,
-            Some(bitmap) => {
-                let glyph = self.insert(&bitmap);
-                if glyph.is_none() && self.fits_cleared(&bitmap) {
-                    self.full = true;
-                    return None;
-                }
-                glyph
-            }
-        };
-        if glyph.is_none() && self.glyphs.iter().map(HashMap::len).sum::<usize>() >= MAX_KEYS {
-            self.full = true;
-            return None;
-        }
+        let glyph = self
+            .pack(self.font.rasterize(text, bold, italic, self.scale))
+            .ok()?;
         self.glyphs[style].insert(text.to_owned(), glyph);
+        glyph
+    }
+
+    fn drawn(&mut self, shape: Drawn) -> Option<Glyph> {
+        if let Some(glyph) = self.drawn.get(&shape) {
+            return *glyph;
+        }
+        let bitmap = match shape {
+            Drawn::Curve { corner, width } => arc(corner, width, &self.metrics),
+            Drawn::Diagonal { lines, width } => diagonal(lines, width, &self.metrics),
+        };
+        let glyph = self.pack(bitmap).ok()?;
+        self.drawn.insert(shape, glyph);
         glyph
     }
 
@@ -200,6 +222,7 @@ mod tests {
     use objc2_metal::MTLCreateSystemDefaultDevice;
 
     use super::*;
+    use crate::frame::{Corner, Diagonal};
 
     fn new_atlas(font: &Font, scale: f64) -> Atlas {
         let device = MTLCreateSystemDefaultDevice().expect("the Mac has a Metal device");
@@ -308,21 +331,46 @@ mod tests {
     }
 
     #[test]
-    fn an_arc_is_its_curve_in_a_square_and_not_the_font_glyph() {
+    fn an_arcs_curve_is_an_image_of_its_square() {
         let menlo = Font::load("Menlo", 0);
         let mut atlas = new_atlas(&menlo, 2.0);
         let size = atlas.metrics.arc_size() as f32;
-        let curve = atlas.glyph("╭", false, false).expect("the curve fits");
+        let corner = Drawn::Curve {
+            corner: Corner {
+                right: true,
+                down: true,
+            },
+            width: atlas.metrics.cell.0,
+        };
+        let curve = atlas.drawn(corner).expect("the curve fits");
         assert_eq!(curve.atlas[2..], [size, size]);
-        let font = menlo.rasterize("╭", false, false, 2.0).unwrap();
-        assert_ne!((font.width, font.height), (size as usize, size as usize));
 
         // A 1-pixel cell leaves a square 0 pixels on a side, which CoreGraphics cannot make.
         let mut tiny = menlo.clone();
         tiny.cell = (0.2, 0.2);
         let mut atlas = new_atlas(&tiny, 2.0);
-        assert_eq!(atlas.glyph("╭", false, false), None);
+        assert_eq!(atlas.drawn(corner), None);
         assert!(!atlas.full());
+    }
+
+    #[test]
+    fn a_narrow_and_a_wide_diagonal_get_images_as_wide_as_their_spans() {
+        let mut atlas = new_atlas(&Font::load("Menlo:h12", 0), 2.0);
+        assert_eq!((atlas.metrics.cell, atlas.metrics.box_line), ((14, 28), 2));
+        let baseline = atlas.metrics.baseline;
+        for (width, size, offset) in [
+            (14, [14.0, 34.0], (0, -3 - baseline)),
+            (28, [28.0, 32.0], (0, -2 - baseline)),
+        ] {
+            let line = atlas
+                .drawn(Drawn::Diagonal {
+                    lines: Diagonal::Rising,
+                    width,
+                })
+                .expect("the diagonal fits");
+            assert_eq!(line.atlas[2..], size, "{width} pixels wide");
+            assert_eq!(line.offset, offset, "{width} pixels wide");
+        }
     }
 
     #[test]

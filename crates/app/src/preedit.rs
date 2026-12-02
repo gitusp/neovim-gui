@@ -182,7 +182,7 @@ pub fn overlay(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::frame::{Glyph, Kind, rgba};
+    use crate::frame::{Drawn, Glyph, Kind, rgba};
 
     fn piece(col: u16, width: u16, text: &str) -> Piece {
         Piece {
@@ -295,6 +295,10 @@ mod tests {
                 advance: 10.0 * text.chars().map(|c| c.width().unwrap_or(0)).sum::<usize>() as f64,
                 color: false,
             })
+        }
+
+        fn drawn(&mut self, _shape: Drawn) -> Option<Glyph> {
+            None
         }
 
         fn undercurl(&mut self) -> Option<Glyph> {
