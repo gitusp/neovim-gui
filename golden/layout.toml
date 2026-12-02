@@ -1,6 +1,6 @@
 # font::grid_size。期待値は spec.md の「レイアウト」から手で書いた。
 # cols = max(1, floor(window_width / cell_width))、rows = max(1, floor(window_height / cell_height))。
-# cell の高さは ascent + descent + leading + linespace を足し終えた値である。
+# window と cell は同じ単位の値である。GUI は、余白を除いたウィンドウのピクセル数と、丸めたセルのピクセル数を渡す。
 # 割り算が整数ちょうどになるケースは、浮動小数点でも正確に整数になる値だけを使った。
 
 [[case]]
