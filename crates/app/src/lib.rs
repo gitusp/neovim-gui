@@ -109,11 +109,6 @@ impl App {
         first
     }
 
-    /// Whether `ui` holds a whole flush that may show, so a frame can be built from it now.
-    fn at_drawable_flush(&self) -> bool {
-        self.session.at_flush() && self.session.drawable()
-    }
-
     fn draw(&mut self) {
         if let Drawing::Starting(gpu) = &self.drawing {
             let gpu = gpu.recv().expect("the GPU thread sends its Metal objects");
@@ -137,7 +132,7 @@ impl App {
             Drawing::Starting(_) => false,
         };
         self.fit();
-        if rebuilt && self.at_drawable_flush() {
+        if rebuilt && self.session.drawable() {
             self.draw();
         }
     }
@@ -145,7 +140,7 @@ impl App {
     /// Draws the last frame again with the new preedit (spec.md 「preedit」, 「atlas」).
     fn set_preedit(&mut self, preedit: Option<Preedit>) {
         self.preedit = preedit;
-        let ui = self.at_drawable_flush().then_some(&self.session.ui);
+        let ui = self.session.drawable().then_some(&self.session.ui);
         if let Drawing::Ready(renderer) = &mut self.drawing {
             renderer.show(self.preedit.as_ref(), ui);
         }
