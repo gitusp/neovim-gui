@@ -425,6 +425,27 @@ route = "ime"
 ime = [{ set_marked_text = "\u000ck", selected = 9223372036854775807 }]
 expect = [{ preedit = "k", cursor = 1 }]
 
+[[case]]
+name = "setMarkedText の制御文字を除いても、preedit のカーソルは選んだ範囲の終わりに来る"
+req = ["R3.6", "R4.8"]
+source = "issue #64"
+
+[[case.step]]
+mode = "insert"
+expect = []
+
+[[case.step]]
+key = { keycode = 0x0B, chars = "b", chars_ignoring_mods = "b" }
+route = "ime"
+ime = [{ set_marked_text = "a\nbc", selected = 3 }]
+expect = [{ preedit = "abc", cursor = 2 }]
+
+[[case.step]]
+key = { keycode = 0x31, chars = " ", chars_ignoring_mods = " " }
+route = "ime"
+ime = [{ set_marked_text = "\u000c日本語を", selected = 1, selected_length = 3 }]
+expect = [{ preedit = "日本語を", cursor = 3 }]
+
 # ---------------------------------------------------------------- composition のないキー
 
 [[case]]
