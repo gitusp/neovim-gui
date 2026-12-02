@@ -90,15 +90,17 @@ pub fn build(ui: &Ui, metrics: &Metrics, glyphs: &mut impl Glyphs) -> Vec<Instan
             if colors.bg != bg {
                 backgrounds.push(Instance::solid(cell.rect(false), colors.bg));
             }
-            text(
-                metrics,
-                glyphs,
-                ui.cell(row, col),
-                (hl.bold, hl.italic),
-                cell.rect(wide(ui, (row, col))),
-                colors.fg,
-                &mut texts,
-            );
+            if !hl.conceal {
+                text(
+                    metrics,
+                    glyphs,
+                    ui.cell(row, col),
+                    (hl.bold, hl.italic),
+                    cell.rect(wide(ui, (row, col))),
+                    colors.fg,
+                    &mut texts,
+                );
+            }
             let line = |top: i32| {
                 let y = cell.y0 + top as f32;
                 [cell.x0, y, cell.x1 - cell.x0, metrics.thickness as f32]
@@ -146,7 +148,7 @@ fn cursor(ui: &Ui, metrics: &Metrics, glyphs: &mut impl Glyphs) -> Vec<Instance>
     let shape = ui.cursor_shape();
     let wide = wide(ui, (row, col));
     let mut instances = vec![Instance::solid(cursor_rect(shape, &cell, wide), cursor_bg)];
-    if shape == CursorShape::Block {
+    if shape == CursorShape::Block && !hl.conceal {
         text(
             metrics,
             glyphs,
@@ -978,6 +980,65 @@ mod tests {
                 ([20.0, 0.0, 10.0, 20.0], rgba(0xe0e0e0)),
                 ([20.0, 17.0, 10.0, 1.0], rgba(0x808080)),
                 ([30.0, 17.0, 10.0, 1.0], rgba(0x00ff00)),
+            ]
+        );
+    }
+
+    #[test]
+    fn conceal_hides_the_glyph_but_keeps_the_background_and_lines() {
+        let conceal = ("conceal", Value::Bool(true));
+        let hls = vec![
+            (
+                1,
+                map(&[
+                    conceal.clone(),
+                    ("background", int(0x00ff00)),
+                    ("underline", Value::Bool(true)),
+                ]),
+            ),
+            (
+                5,
+                map(&[
+                    conceal,
+                    ("foreground", int(0x111111)),
+                    ("background", int(0x00ffff)),
+                ]),
+            ),
+        ];
+        let mut ui = ui(DEFAULTS, hls, vec![cell("a", 1), cell("b", 0)]);
+        let frame = build(&ui, &METRICS, &mut glyphs());
+
+        let glyphs: Vec<_> = of_kind(&frame, Kind::Mask)
+            .iter()
+            .map(|i| (i.rect[0], i.color))
+            .collect();
+        assert_eq!(glyphs, [(12.0, rgba(0xe0e0e0))]);
+        assert_eq!(
+            kinds_rects_colors(&of_kind(&frame, Kind::Solid)),
+            [
+                (Kind::Solid, [0.0, 0.0, 10.0, 20.0], rgba(0x00ff00)),
+                (Kind::Solid, [0.0, 17.0, 10.0, 1.0], rgba(0xe0e0e0)),
+            ]
+        );
+
+        // The Block cursor does not draw the concealed glyph again.
+        cursor_at(&mut ui, (0, 0), 0);
+        assert_eq!(
+            cursor_of(&mut ui),
+            [(Kind::Solid, [0.0, 0.0, 10.0, 20.0], rgba(0xe0e0e0))]
+        );
+        cursor_at(&mut ui, (0, 0), 3);
+        assert_eq!(
+            cursor_of(&mut ui),
+            [(Kind::Solid, [0.0, 0.0, 10.0, 20.0], rgba(0x00ffff))]
+        );
+        // The cell's hl decides, not cursor_hl.
+        cursor_at(&mut ui, (0, 1), 3);
+        assert_eq!(
+            cursor_of(&mut ui),
+            [
+                (Kind::Solid, [10.0, 0.0, 10.0, 20.0], rgba(0x00ffff)),
+                (Kind::Mask, [12.0, 3.0, 6.0, 14.0], rgba(0x111111)),
             ]
         );
     }

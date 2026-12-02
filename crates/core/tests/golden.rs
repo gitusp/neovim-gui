@@ -203,6 +203,7 @@ struct Probe {
     strikethrough: Option<bool>,
     reverse: Option<bool>,
     dim: Option<bool>,
+    conceal: Option<bool>,
     title: Option<String>,
     default_colors: Option<[u32; 3]>,
     cursor_shape: Option<String>,
@@ -262,6 +263,7 @@ impl Probe {
             ("strikethrough", self.strikethrough),
             ("reverse", self.reverse),
             ("dim", self.dim),
+            ("conceal", self.conceal),
         ];
         let mut out = Vec::new();
         out.extend(
@@ -306,6 +308,7 @@ impl Probe {
             "strikethrough" => Value::Flag(hl().strikethrough),
             "reverse" => Value::Flag(hl().reverse),
             "dim" => Value::Flag(hl().dim),
+            "conceal" => Value::Flag(hl().conceal),
             "title" => Value::Text(ui.title().to_string()),
             "cursor_shape" => Value::Text(match ui.cursor_shape() {
                 CursorShape::Block => "block".to_string(),

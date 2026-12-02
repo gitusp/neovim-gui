@@ -499,7 +499,7 @@ CONFIRM_MODES = ("cmdline_normal", "r?")
 STEP_KINDS = {"input": "nvim_input", "command": "nvim_command", "lua": "nvim_exec_lua", "resize": "nvim_ui_try_resize",
               "open": "nvim_exec_lua"}
 COLOR_FIELDS = ("foreground", "background", "special")
-FLAG_FIELDS = ("bold", "italic", "underline", "undercurl", "strikethrough", "reverse", "dim")
+FLAG_FIELDS = ("bold", "italic", "underline", "undercurl", "strikethrough", "reverse", "dim", "conceal")
 # The rgb_attr keys that a flag reads, where spec.md (core の公開 API) reads more than its own key.
 FLAG_KEYS = {"underline": ("underline", "underdouble", "underdotted", "underdashed"), "reverse": ("reverse", "standout")}
 

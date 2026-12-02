@@ -14,6 +14,7 @@ pub struct HlAttr {
     pub strikethrough: bool,
     pub reverse: bool,
     pub dim: bool,
+    pub conceal: bool,
 }
 
 const PLAIN: HlAttr = HlAttr {
@@ -27,6 +28,7 @@ const PLAIN: HlAttr = HlAttr {
     strikethrough: false,
     reverse: false,
     dim: false,
+    conceal: false,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -238,6 +240,7 @@ fn hl_attr(rgb_attr: &[(Value, Value)]) -> Option<HlAttr> {
             // The TUI's terminfo sends both as SGR 7 (spec.md 「core の公開 API」).
             "reverse" | "standout" => attr.reverse |= value.as_bool()?,
             "dim" => attr.dim = value.as_bool()?,
+            "conceal" => attr.conceal = value.as_bool()?,
             _ => {}
         }
     }
