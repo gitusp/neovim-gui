@@ -47,7 +47,7 @@ def summary(name, values, unit):
 def wait_for(nv, found, timeout):
     """Reads until found(message) is true for a new message. Returns (message, perf_counter at arrival)."""
     index = nv.wait_for(found, len(nv.msgs), "matching message", timeout)
-    return nv.msgs[index][0], time.perf_counter()
+    return nv.msgs[index], time.perf_counter()
 
 
 def wait_quiet(nv, seconds):
@@ -186,7 +186,7 @@ def terminal(rounds, scrollbacks):
             load = wait_for_load()
             with golden.Nvim([]) as nv:
                 attach(nv)
-                channel = nv.msgs[nv.wait_response(nv.request("nvim_get_api_info"))][0][3][0]
+                channel = nv.msgs[nv.wait_response(nv.request("nvim_get_api_info"))][3][0]
                 cpu_before = nvim_cpu_seconds(nv.proc.pid)
                 python_before = time.process_time()
                 start = time.perf_counter()
@@ -196,7 +196,7 @@ def terminal(rounds, scrollbacks):
                 cpu = nvim_cpu_seconds(nv.proc.pid) - cpu_before
                 python_cpu = time.process_time() - python_before
                 wait_quiet(nv, 0.5)
-                buftype, buf_sb, lines, last = nv.msgs[nv.wait_response(nv.request("nvim_exec_lua", AFTER, []))][0][3]
+                buftype, buf_sb, lines, last = nv.msgs[nv.wait_response(nv.request("nvim_exec_lua", AFTER, []))][3]
             status = note[2][1]
             if (buftype, buf_sb, status, last) != ("terminal", sb, 0, tail):
                 raise golden.Fail(f"scrollback {sb}: buffer {buftype}, scrollback {buf_sb}, "
@@ -319,7 +319,7 @@ def open_files(runs):
                     if answered:
                         nv.wait_response(api_info)
                     index = nv.wait_response(nv.request("nvim_exec_lua", OPEN_FOUND, []))
-                    results.append(str(nv.msgs[index][0][3]))
+                    results.append(str(nv.msgs[index][3]))
             tally(f"  {name}", results, loads)
 
         print("open.lua with two .lua paths, and init.lua's autocmd runs :tabedit on each; "
@@ -335,7 +335,7 @@ def open_files(runs):
                         nv.request("nvim_exec_lua", OPEN_LUA, [paths])
                         read_for(nv, 0.5)
                         index = nv.wait_response(nv.request("nvim_exec_lua", OPEN_TABS, []))
-                        entered, tabs, mode = nv.msgs[index][0][3]
+                        entered, tabs, mode = nv.msgs[index][3]
                     opened = tabs[1:]
                     results.append(str([entered, [t[0] for t in opened] == paths, [t[1] for t in opened], mode]))
                 tally(f"  {init}, {name}", results, loads)
