@@ -7,7 +7,7 @@ size = [80, 8]
 open = ["/tmp/a.txt"]
 
 [[step]]
-lua = "vim.api.nvim_create_autocmd('User', { pattern = 'NeovimGuiOpen', callback = function(ev) vim.api.nvim_buf_set_lines(0, 0, -1, false, ev.data.paths) end })"
+lua = "vim.api.nvim_create_autocmd('User', { pattern = 'NeovimGuiOpen', callback = function(ev) vim.api.nvim_buf_set_lines(0, 0, -1, false, ev.data.paths) end }) vim.cmd.echo('\"\"')"
 
 [[step]]
 open = ["/tmp/it's a \"file\".txt", "/tmp/$(touch pwned) | %#*.txt", "/tmp/日本語の 名前.txt"]

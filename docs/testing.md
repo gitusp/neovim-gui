@@ -166,7 +166,7 @@ linespace 0
 | `terminal` | `:terminal cat` で terminal モードに入る | R2.4, R3.1 |
 | `title` | `set title titlestring=…` で `set_title` を通す | R6.3 |
 | `confirm` | 変更のあるバッファで `:confirm qa` を実行すると、問い合わせの種類が `-` になる。`c` で取り消す | R3.1, R3.13, R6.4 |
-| `open` | `NeovimGuiOpen` の autocmd がないとき、最後の行に警告が出る。autocmd を定義した後は、`'`、`"`、`$(…)`、`\|`、`%`、`#`、`*`、日本語、空白を含むパスが、変わらずに `data.paths` に届く。autocmd は届いたパスをバッファの行にする | R8.2, R8.4 |
+| `open` | `NeovimGuiOpen` の autocmd がないとき、最後の行に警告が出る。autocmd を定義した後は、`'`、`"`、`$(…)`、`\|`、`%`、`#`、`*`、日本語、空白を含むパスが、変わらずに `data.paths` に届く。autocmd は届いたパスをバッファの行にする。autocmd を定義する手順は、警告も消す | R8.2, R8.4 |
 
 ## 表で書くゴールデン
 
