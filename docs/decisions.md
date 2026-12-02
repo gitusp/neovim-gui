@@ -1468,6 +1468,8 @@ GUI は、起動引数を nvim に渡さない (R1.3)。
 - 起動引数を残し、shell のスクリプトには入れずに、環境変数で `/bin/sh` に渡す。`/bin/sh` は POSIX shell なので、引用の規則が分かっている。2026-12-01 に、`/bin/sh`、`/bin/bash`、`/bin/zsh`、`/bin/dash`、`/bin/ksh`、fish 4.9.3 を login shell にして試した。14 個の引数が、どの shell でも変わらずに届いた (各 1 回)。ただ、起動のたびに `/bin/sh` を 1 回余分に exec する。[D34](#d34-nvim-との-pipe-は-shell-の-fd-3-と-fd-4-で渡す) では、同じ形が約 2.2 ms 遅かった。使われていない機能のために、この時間を足すことはしない。
 - D39 の引用のままにする。POSIX shell と fish のほかの shell では、安全と言えないまま残る。
 
+その後、GUI はファイルを開く Apple Event を扱うようになった ([D42](#d42-finder-と-dock-から開くファイルは-user-autocmd-で-nvim-に渡す))。起動引数は、今も受け付けない。
+
 ## D41 セルの幅と高さを整数ピクセルにする
 
 GitHub issue #78 で、セルの幅と高さが列や行によって 1 ピクセル違うことを取り上げた。GUI は、セルの幅と高さを丸める前の小数のまま使い、セルの境目だけをピクセルに丸めていた。
@@ -1556,6 +1558,89 @@ issue では、ほかのターミナルのソースも読んだ。どれも、�
 - 修正の後は、どの条件でも、列の幅、行の高さ、縦棒の間隔が 1 つの値になった。
 - 列と行の数は、前と後で違う。保存されたフレームのない最初のウィンドウの大きさを、丸めたセルで決めるようになったからである。起動時のフォントでは、撮った画像の幅が 1180 ピクセルから 1144 ピクセルになった。ウィンドウの内側の幅では、590 pt から 572 pt である。
 - 表示倍率 1 のディスプレイがないので、表示倍率が変わったときの `nvim_ui_try_resize` は、ウィンドウでは確かめていない。単体テストで、同じウィンドウが表示倍率 2 で 80 列、表示倍率 1 で 86 列になることを確かめた。
+
+## D42 Finder と Dock から開くファイルは User autocmd で nvim に渡す
+
+GitHub issue #81 である。Finder で見ているファイルを、GUI で開きたい場面がある。GUI は、ファイルを開く Apple Event を扱っていなかった ([D40](#d40-gui-の起動引数を-nvim-に渡さない))。
+
+GUI はファイルを開かない。GUI はパスを、User autocmd `NeovimGuiOpen` の `data.paths` に入れて nvim に渡す。`:edit`、`:drop`、`:tabedit` のどれで開くか、作業ディレクトリを移るかは、init.lua で決める。[philosophy.md の原則](philosophy.md#原則) の 1 と 2 に合わせる。パスは msgpack の文字列として渡るので、shell にも Vim のコマンド行にも入らない。名前に何が入っていても、コードとして読まれない ([D39](#d39-fish-でも引数を変えずに渡す))。
+
+### Apple Event の届き方
+
+2026-12-01 に、macOS 27.0.1 で確かめた。各 1 回である。`application:openURLs:` と `applicationDidFinishLaunching:` を受け取ってファイルに記録するだけの Cocoa アプリを作った。`Info.plist` には、`LSHandlerRank` が `Alternate` の `public.item` を宣言した。Dock に出ないように、`LSUIElement` を true にした。ファイルは `open -a` で開いた。
+
+| 状態 | 結果 |
+|---|---|
+| 起動していない | アプリが起動し、URL が届いた。argv は空だった。`application:openURLs:` は、`applicationDidFinishLaunching:` より前に呼ばれた |
+| 起動中 | 同じプロセスに URL が届いた。新しいプロセスは起動しなかった |
+| `open -n` で 2 つ目を起動しておく | 続けて開いた 2 つのファイルは、2 回とも先に起動したほうに届いた |
+
+- GUI は、2 つ目の GUI と調整しない。Apple Event が届いた GUI が、自分の nvim に渡す。
+- どちらが前面かで届く先が変わるかは、確かめていない。試したアプリは `LSUIElement` なので、前面にならない。
+- Dock のアイコンへのドロップは確かめていない。Dock に出ないアプリで試したからである。Finder と Dock は同じ LaunchServices を通るので、同じように届くと考える。
+
+### 宣言する種類
+
+2026-12-02 に、macOS 27.0.1 で確かめた。各 1 回である。拡張子ごとに 1 行のファイルを作り、`URLResourceValues` の `contentType` で種類を読んだ。
+
+| 種類 | ファイル |
+|---|---|
+| `public.text` に含まれる | `.txt`、`.md`、`.c`、`.h`、`.cpp`、`.py`、`.js`、`.tsx`、`.json`、`.toml`、`.yaml`、`.yml`、`.sh`、`.zsh`、`.swift`、`.html`、`.css`、`.csv`、`.xml`、`.sql`、`.diff`、`.patch`、`.ini`、`.log`、`Makefile`、`LICENSE`、`README` |
+| `public.data` にだけ含まれるテキスト | `.rs`、`.lua`、`.vim`、`.go`、`.fish`、`.conf`、`.env`、`.lock`、`.plist`、知らない拡張子、`.gitignore`、`.zshrc`、`Dockerfile` |
+| `public.data` にだけ含まれるバイナリ | `.png`、`.pdf`、`.zip` |
+| `public.data` に含まれない | ディレクトリ (`public.folder`) |
+
+- `.rs`、`.lua`、`.vim` などは、`dyn.` で始まる種類になった。macOS がその拡張子の種類を知らないからである。
+- `.ts` は `public.mpeg-2-transport-stream` になった。TypeScript のファイルも、`public.text` には含まれない。
+
+GUI は `public.data` を宣言する。テキストのファイルをすべて「このアプリケーションで開く」に出す種類は、`public.data` しかない。画像や PDF にも GUI が出るが、`LSHandlerRank` は `Alternate` なので、既定のアプリは変わらない。ディレクトリは宣言しない。
+
+ほかに 2 つの方法を考えた。
+
+- `public.text` だけを宣言する。`.rs` と `.lua` を開けない。
+- `public.text` に、拡張子を 1 つずつ足す。知らない拡張子は開けないまま残る。拡張子の一覧も持ち続けることになる。
+
+### init.lua より先に届く要求
+
+GUI が起動していないときにファイルを開くと、AppKit は `app.run()` の中で `application:openURLs:` を呼ぶ。そのとき、GUI は `SetClientInfo`、`UiAttach`、`GetApiInfo` を送り終えている。そのため、`Open` はその直後に nvim に届く。
+
+2026-12-02 に、nvim 0.12.6 で確かめた。マシンは Apple M2 Pro で、macOS 27.0.1 である。`nvim --embed --clean -n -i NONE -u init.lua` を起動し、GUI と同じ順に `nvim_set_client_info`、`nvim_ui_attach`、`nvim_get_api_info` を送った。init.lua は、`NeovimGuiOpen` の autocmd を定義する。その後に `nvim_exec_lua` を送り、`vim.v.vim_did_enter` と、見つかった autocmd の数を返させた。各 10 回である。`python3 tools/measure.py open` で測り直せる。
+
+| `nvim_exec_lua` を送るとき | `vim_did_enter` と autocmd の数 |
+|---|---|
+| `nvim_get_api_info` の直後 | 10 回とも 0 と 0 |
+| `nvim_get_api_info` の返事の後 | 10 回とも 1 と 1 |
+| `nvim_get_api_info` の返事の後。init.lua は、autocmd を定義する前に `vim.wait(300)` を呼ぶ | 10 回とも 0 と 0 |
+
+- nvim は、attach の直後に届いた要求を、init.lua が autocmd を定義する前に実行した。
+- `GetApiInfo` の返事を待っても、init.lua が終わったとは言えない。init.lua の中で nvim がイベントを処理すると、その間に要求を実行する。GUI には、init.lua が終わったことを知る手段がない。
+- そこで、パスは nvim が持つ。`open.lua` は、`vim.v.vim_did_enter` が 0 なら、`VimEnter` まで待つ。`VimEnter` は、init.lua と `-c` の後に来る。
+- 同じ条件で、`open.lua` を `nvim_get_api_info` の直後に送ると、10 回とも autocmd がパスを受け取った。1 秒待ってから送ったときも、10 回とも受け取った。
+
+ほかに、GUI がパスを持ち、`GetApiInfo` の返事の後に送る方法を考えた。上の表のとおり、init.lua がイベントを処理すると、autocmd が定義される前に届く。
+
+### nested がない autocmd
+
+同じ条件で、init.lua の autocmd に、受け取ったパスを `:tabedit` で開かせた。パスは、一時ディレクトリの 2 つの `.lua` ファイルである。1 つの名前には、`'`、`"`、`$(touch pwned)`、`|`、`%`、`#`、`*` を入れた。`open.lua` は、`nvim_get_api_info` の直後に送った 10 回と、1 秒待ってから送った 10 回である。
+
+| autocmd | 開いたバッファの `filetype` |
+|---|---|
+| `nested = true` あり | 20 回とも、2 つとも `lua` |
+| `nested = true` なし | 20 回とも、2 つとも空 |
+
+- Vim の autocmd は、`nested` がなければ、中のコマンドが起こすイベントを起こさない。`:tabedit` が起こす `BufRead` と `FileType` も起こらない。
+- GUI が `nested` を付けることはできない。autocmd を定義するのは init.lua だからである。spec.md の例は `nested = true` を付ける。
+- 開いたバッファの名前は、40 回ともパスと同じだった。名前は `fnameescape` を通して `:tabedit` に渡した。nvim は init.lua のディレクトリで動かし、そこにも `/` にも `pwned` のファイルはできなかった。
+
+### autocmd がないとき
+
+`NeovimGuiOpen` の autocmd がなければ、何も起こらない。GUI の責務は、イベントを起こすところまでである。何かを開くかどうかも、init.lua が決める。`nvim_exec_autocmds` は、合う autocmd がなければ、エラーもメッセージも出さない。2026-12-02 に、nvim 0.12.6 で 3 回確かめた。3 回とも、返事のエラーは nil で、`:messages` は空で、モードは `n` のままだった。
+
+ほかに、autocmd がなければ警告を出す案を考えた。作っている途中の版は、`nvim_get_autocmds` で autocmd を探し、なければ 61 文字の警告を `vim.notify` で出していた。この案は採らない。
+
+- 警告が 1 行に収まらないと、nvim は hit-enter の問い合わせで止まる。止まった nvim は、Enter が押されるまで、GUI の要求を処理しない。途中の版を、上と同じ条件で、autocmd を定義せずに送った。80 列の grid では 10 回とも止まらず、40 列では 10 回とも止まった (`r`、`blocking`)。
+- `nvim_get_autocmds` は pattern を文字列のまま比べる。そのため、pattern が `*` の User autocmd があっても、警告を出してしまう。
+- 何もしないのは、[D40](#d40-gui-の起動引数を-nvim-に渡さない) で起動引数を断るのとは違う。起動引数は GUI が受け取って捨てていた。ファイルのパスは nvim に届いており、使うかどうかを init.lua が決める。
 
 ## 出典
 

@@ -168,6 +168,7 @@ enum ScenarioStep {
     Command(String),
     Lua(IgnoredAny),
     Resize([u16; 2]),
+    Open(Vec<String>),
 }
 
 impl ScenarioStep {
@@ -181,6 +182,7 @@ impl ScenarioStep {
                 cols: *cols,
                 rows: *rows,
             }),
+            ScenarioStep::Open(paths) => Some(Request::Open(paths.clone())),
         }
     }
 }
