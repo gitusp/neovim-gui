@@ -182,7 +182,7 @@ pub fn overlay(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::frame::{Glyph, Kind, rgba};
+    use crate::frame::{Drawn, Glyph, Kind, rgba};
 
     fn piece(col: u16, width: u16, text: &str) -> Piece {
         Piece {
@@ -283,7 +283,8 @@ mod tests {
     const FG: u32 = 0xe0e0e0;
     const BG: u32 = 0x202020;
 
-    /// Hands out a 6x14 image per text that advances by 10 pixels per cell it takes.
+    /// Hands out a 6x14 image per text that advances by 10 pixels per cell it takes, and no image
+    /// of a drawn shape.
     struct FakeGlyphs;
 
     impl Glyphs for FakeGlyphs {
@@ -295,6 +296,10 @@ mod tests {
                 advance: 10.0 * text.chars().map(|c| c.width().unwrap_or(0)).sum::<usize>() as f64,
                 color: false,
             })
+        }
+
+        fn drawn(&mut self, _shape: Drawn) -> Option<Glyph> {
+            None
         }
 
         fn undercurl(&mut self) -> Option<Glyph> {

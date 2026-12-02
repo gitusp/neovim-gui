@@ -42,8 +42,10 @@ pub struct Glyph {
 }
 
 pub trait Glyphs {
-    /// The image of one cell's text, or None when it draws nothing, such as a space.
+    /// The font's image of one cell's text, or None when it draws nothing, such as a space.
     fn glyph(&mut self, text: &str, bold: bool, italic: bool) -> Option<Glyph>;
+    /// The image of a shape that the GUI draws, or None when it cannot be drawn.
+    fn drawn(&mut self, shape: Drawn) -> Option<Glyph>;
     /// One cell of the undercurl wave, or None when it cannot be drawn.
     fn undercurl(&mut self) -> Option<Glyph>;
 }
@@ -260,7 +262,7 @@ pub fn text(
             });
         }
     } else if let Some(shape) = box_drawing(text) {
-        box_lines(text, shape, metrics, glyphs, span, color, out);
+        box_lines(shape, metrics, glyphs, span, color, out);
     } else if let Some(glyph) = glyphs.glyph(text, bold, italic) {
         out.push(place(&glyph, metrics, span, color));
     }
@@ -330,10 +332,17 @@ pub enum BoxDrawing {
 }
 
 /// Where an arc's two arms point: right or left, and down or up.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Corner {
     pub right: bool,
     pub down: bool,
+}
+
+/// The atlas key of an image that the GUI draws, which is its shape and not the cell text (spec.md
+/// 「atlas」).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Drawn {
+    Curve(Corner),
 }
 
 /// The shape of a cell whose text is one box drawing character, which leaves out the diagonals
@@ -516,10 +525,8 @@ pub fn box_drawing(text: &str) -> Option<BoxDrawing> {
     Some(shape)
 }
 
-/// A box drawing character's lines over `span`. An arc's curve is the image that `glyphs` has for
-/// `text` with neither bold nor italic (spec.md 「罫線」).
+/// A box drawing character's lines over `span` (spec.md 「罫線」).
 fn box_lines(
-    text: &str,
     shape: BoxDrawing,
     metrics: &Metrics,
     glyphs: &mut impl Glyphs,
@@ -598,7 +605,7 @@ fn box_lines(
             };
             fill(across, [y0, y1]);
             fill([x0, x1], along);
-            if let Some(curve) = glyphs.glyph(text, false, false) {
+            if let Some(curve) = glyphs.drawn(Drawn::Curve(corner)) {
                 out.push(Instance::image([left, top, size, size], &curve, color));
             }
         }
@@ -668,7 +675,8 @@ mod tests {
         box_line: 1,
     };
 
-    /// Hands out a 6x14 image per text. The advance comes from the table, or 10 (one cell).
+    /// Hands out a 6x14 image per text, and `drawn_image` per drawn shape. The advance comes from
+    /// the table, or 10 (one cell).
     struct FakeGlyphs {
         advances: Vec<(&'static str, f64)>,
     }
@@ -692,6 +700,10 @@ mod tests {
             })
         }
 
+        fn drawn(&mut self, shape: Drawn) -> Option<Glyph> {
+            Some(drawn_image(shape))
+        }
+
         fn undercurl(&mut self) -> Option<Glyph> {
             Some(Glyph {
                 atlas: [300.0, 0.0, 10.0, 4.0],
@@ -706,6 +718,23 @@ mod tests {
         FakeGlyphs {
             advances: vec![("あ", 16.0), ("😀", 22.0)],
         }
+    }
+
+    /// A 6x6 image per shape, each at a spot of its own in the atlas.
+    fn drawn_image(shape: Drawn) -> Glyph {
+        let spot = match shape {
+            Drawn::Curve(Corner { right, down }) => 2 * u8::from(right) + u8::from(down),
+        };
+        Glyph {
+            atlas: [100.0 * f32::from(spot), 500.0, 6.0, 6.0],
+            offset: (0, 0),
+            advance: 0.0,
+            color: false,
+        }
+    }
+
+    fn curve(right: bool, down: bool) -> [f32; 4] {
+        drawn_image(Drawn::Curve(Corner { right, down })).atlas
     }
 
     fn str(s: &str) -> Value {
@@ -1452,8 +1481,6 @@ mod tests {
             .collect()
     }
 
-    const REGULAR_IMAGE: [f32; 4] = [100.0, 200.0, 6.0, 14.0];
-
     #[test]
     fn an_arc_puts_its_curve_on_the_bands_and_runs_straight_to_the_edges() {
         let metrics = Metrics {
@@ -1470,10 +1497,10 @@ mod tests {
         assert_eq!(
             masks(&frame),
             [
-                ([6.0, 16.0, 6.0, 6.0], REGULAR_IMAGE),
-                ([14.0, 16.0, 6.0, 6.0], REGULAR_IMAGE),
-                ([27.0, 11.0, 6.0, 6.0], REGULAR_IMAGE),
-                ([45.0, 11.0, 6.0, 6.0], REGULAR_IMAGE),
+                ([6.0, 16.0, 6.0, 6.0], curve(true, true)),
+                ([14.0, 16.0, 6.0, 6.0], curve(false, true)),
+                ([27.0, 11.0, 6.0, 6.0], curve(false, false)),
+                ([45.0, 11.0, 6.0, 6.0], curve(true, false)),
             ]
         );
         assert!(
@@ -1505,7 +1532,7 @@ mod tests {
         };
         let ui = ui(DEFAULTS, vec![], vec![cell("╭", 0), cell("", 0)]);
         let frame = build(&ui, &metrics, &mut glyphs());
-        assert_eq!(masks(&frame), [([13.0, 16.0, 6.0, 6.0], REGULAR_IMAGE)]);
+        assert_eq!(masks(&frame), [([13.0, 16.0, 6.0, 6.0], curve(true, true))]);
         let mut want = pixels(19..26, 16..17);
         want.extend(pixels(13..14, 22..33));
         assert_eq!(solid_pixels(&frame, DEFAULTS.0), want);
@@ -1515,6 +1542,10 @@ mod tests {
 
     impl Glyphs for NoImages {
         fn glyph(&mut self, _text: &str, _bold: bool, _italic: bool) -> Option<Glyph> {
+            None
+        }
+
+        fn drawn(&mut self, _shape: Drawn) -> Option<Glyph> {
             None
         }
 

@@ -9,7 +9,7 @@ use objc2_metal::{
 };
 
 use crate::font::{Bitmap, Font, arc, undercurl};
-use crate::frame::{BoxDrawing, Glyph, Glyphs, Metrics, box_drawing};
+use crate::frame::{Drawn, Glyph, Glyphs, Metrics};
 
 /// The atlas texture is SIZE x SIZE pixels (spec.md 「atlas」).
 pub const SIZE: usize = 2048;
@@ -29,6 +29,7 @@ pub struct Atlas {
     pub metrics: Metrics,
     /// One map per style (bold, italic), keyed by the cell text, so a lookup allocates nothing.
     glyphs: [HashMap<String, Option<Glyph>>; 4],
+    drawn: HashMap<Drawn, Option<Glyph>>,
     /// None when CoreGraphics cannot make it or even an empty atlas cannot hold it (spec.md
     /// 「atlas」).
     undercurl: Option<Glyph>,
@@ -69,6 +70,7 @@ impl Atlas {
             scale,
             metrics: font.metrics(scale),
             glyphs: Default::default(),
+            drawn: HashMap::new(),
             undercurl: None,
             shelf: Shelf::default(),
             cleared: Shelf::default(),
@@ -93,6 +95,7 @@ impl Atlas {
     /// Drops every image. The GPU must be done with the frames that sampled them.
     pub fn clear(&mut self) {
         self.glyphs.iter_mut().for_each(HashMap::clear);
+        self.drawn.clear();
         self.shelf = Shelf::default();
         self.full = false;
         self.undercurl = undercurl(&self.metrics).and_then(|wave| self.insert(&wave));
@@ -107,6 +110,28 @@ impl Atlas {
     fn fits_cleared(&self, bitmap: &Bitmap) -> bool {
         let mut shelf = self.cleared;
         shelf.place(bitmap.width, bitmap.height).is_some()
+    }
+
+    /// What to remember for a new key whose image is `bitmap`, or None when the atlas is full and
+    /// must not remember the key (spec.md 「atlas」).
+    fn pack(&mut self, bitmap: Option<Bitmap>) -> Option<Option<Glyph>> {
+        let glyph = match bitmap {
+            None => None,
+            Some(bitmap) => {
+                let glyph = self.insert(&bitmap);
+                if glyph.is_none() && self.fits_cleared(&bitmap) {
+                    self.full = true;
+                    return None;
+                }
+                glyph
+            }
+        };
+        let keys = self.glyphs.iter().map(HashMap::len).sum::<usize>() + self.drawn.len();
+        if glyph.is_none() && keys >= MAX_KEYS {
+            self.full = true;
+            return None;
+        }
+        Some(glyph)
     }
 
     fn insert(&mut self, bitmap: &Bitmap) -> Option<Glyph> {
@@ -145,26 +170,20 @@ impl Glyphs for Atlas {
         if let Some(glyph) = self.glyphs[style].get(text) {
             return *glyph;
         }
-        let bitmap = match box_drawing(text) {
-            Some(BoxDrawing::Arc(corner)) => arc(corner, &self.metrics),
-            _ => self.font.rasterize(text, bold, italic, self.scale),
-        };
-        let glyph = match bitmap {
-            None => None,
-            Some(bitmap) => {
-                let glyph = self.insert(&bitmap);
-                if glyph.is_none() && self.fits_cleared(&bitmap) {
-                    self.full = true;
-                    return None;
-                }
-                glyph
-            }
-        };
-        if glyph.is_none() && self.glyphs.iter().map(HashMap::len).sum::<usize>() >= MAX_KEYS {
-            self.full = true;
-            return None;
-        }
+        let glyph = self.pack(self.font.rasterize(text, bold, italic, self.scale))?;
         self.glyphs[style].insert(text.to_owned(), glyph);
+        glyph
+    }
+
+    fn drawn(&mut self, shape: Drawn) -> Option<Glyph> {
+        if let Some(glyph) = self.drawn.get(&shape) {
+            return *glyph;
+        }
+        let bitmap = match shape {
+            Drawn::Curve(corner) => arc(corner, &self.metrics),
+        };
+        let glyph = self.pack(bitmap)?;
+        self.drawn.insert(shape, glyph);
         glyph
     }
 
@@ -200,6 +219,7 @@ mod tests {
     use objc2_metal::MTLCreateSystemDefaultDevice;
 
     use super::*;
+    use crate::frame::Corner;
 
     fn new_atlas(font: &Font, scale: f64) -> Atlas {
         let device = MTLCreateSystemDefaultDevice().expect("the Mac has a Metal device");
@@ -308,20 +328,22 @@ mod tests {
     }
 
     #[test]
-    fn an_arc_is_its_curve_in_a_square_and_not_the_font_glyph() {
+    fn an_arcs_curve_is_an_image_of_its_square() {
         let menlo = Font::load("Menlo", 0);
         let mut atlas = new_atlas(&menlo, 2.0);
         let size = atlas.metrics.arc_size() as f32;
-        let curve = atlas.glyph("╭", false, false).expect("the curve fits");
+        let corner = Drawn::Curve(Corner {
+            right: true,
+            down: true,
+        });
+        let curve = atlas.drawn(corner).expect("the curve fits");
         assert_eq!(curve.atlas[2..], [size, size]);
-        let font = menlo.rasterize("╭", false, false, 2.0).unwrap();
-        assert_ne!((font.width, font.height), (size as usize, size as usize));
 
         // A 1-pixel cell leaves a square 0 pixels on a side, which CoreGraphics cannot make.
         let mut tiny = menlo.clone();
         tiny.cell = (0.2, 0.2);
         let mut atlas = new_atlas(&tiny, 2.0);
-        assert_eq!(atlas.glyph("╭", false, false), None);
+        assert_eq!(atlas.drawn(corner), None);
         assert!(!atlas.full());
     }
 
