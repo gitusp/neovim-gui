@@ -175,11 +175,10 @@ fn checks() {
         "setMarkedText makes a preedit"
     );
     // The content view fills the window, so the cell at row 2, column 0 starts 6 points of
-    // padding and two cell heights below the window's top edge on screen. Cell edges round to
-    // pixels, so the two heights may differ from twice this one by a pixel.
+    // padding and two cell heights below the window's top edge on screen.
     let start = main_thread(preedit_cell);
     assert!(
-        (start.left - 6.0).abs() < 0.01 && (start.top - 6.0 - 2.0 * start.size.1).abs() < 1.0,
+        (start.left - 6.0).abs() < 0.01 && (start.top - 6.0 - 2.0 * start.size.1).abs() < 0.01,
         "firstRectForCharacterRange gives the cell at row 2, column 0: {start:?}"
     );
     println!("ok: firstRectForCharacterRange gives the preedit's first cell on screen");
@@ -203,9 +202,7 @@ fn checks() {
         |ui| row(ui, 2).trim_end() == "漢字",
     );
     assert!(!has_marked_text(), "insertText clears the preedit");
-    // ▽あ covers columns 4 to 6 of row 2, after 漢字, and its cursor stands in column 7. The
-    // cells are counted from where the preedit starts, because a column's edge rounds on its own
-    // and a cell width times 4 can miss it by a pixel or two.
+    // ▽あ covers columns 4 to 6 of row 2, after 漢字, and its cursor stands in column 7.
     set_marked_text("▽あ", 2);
     assert!(has_marked_text());
     let after = main_thread(preedit_cell);
@@ -476,14 +473,13 @@ fn preedit_cell(mtm: MainThreadMarker) -> Cell {
 
 impl Cell {
     /// How many pixels inside the cells of `cols`, counted from this one, differ from the row's
-    /// background, which shows at `background` cells from this one. One pixel along each edge is
-    /// left out, because cell edges round to pixels.
+    /// background, which shows at `background` cells from this one.
     fn off_background(self, image: &WindowImage, cols: Range<f64>, background: f64) -> usize {
         let (width, height) = self.size;
         let background = image.color((self.left + background * width, self.top + height / 2.0));
         let px = |points: f64| (points * image.scale) as usize;
-        let xs = px(self.left + cols.start * width) + 1..px(self.left + cols.end * width) - 1;
-        let ys = px(self.top) + 1..px(self.top + height) - 1;
+        let xs = px(self.left + cols.start * width)..px(self.left + cols.end * width);
+        let ys = px(self.top)..px(self.top + height);
         ys.flat_map(|y| xs.clone().map(move |x| (x, y)))
             .filter(|&(x, y)| image.pixel(x, y) != background)
             .count()

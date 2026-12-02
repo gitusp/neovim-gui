@@ -51,8 +51,8 @@ pub trait Glyphs {
 /// The font measured in pixels at one backing scale.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Metrics {
-    /// Cell width and height. Cell edges round to whole pixels (spec.md 「セルの位置」).
-    pub cell: (f64, f64),
+    /// Cell width and height, at least 1 (spec.md 「セルの位置」).
+    pub cell: (u32, u32),
     /// The margin left of and above the grid, in whole pixels.
     pub padding: f64,
     /// From the cell's top edge.
@@ -69,9 +69,9 @@ pub struct Metrics {
 
 impl Metrics {
     /// The side of the square that holds an arc's curve: half the smaller of the cell's width and
-    /// height before rounding, rounded down (spec.md 「罫線」).
+    /// height, rounded down (spec.md 「罫線」).
     pub fn arc_size(&self) -> usize {
-        (self.cell.0.min(self.cell.1) / 2.0).floor() as usize
+        (self.cell.0.min(self.cell.1) / 2) as usize
     }
 }
 
@@ -110,7 +110,7 @@ pub fn build(ui: &Ui, metrics: &Metrics, glyphs: &mut impl Glyphs) -> Vec<Instan
                 && let Some(wave) = glyphs.undercurl()
             {
                 let y = cell.y0 + wave.offset.1 as f32;
-                let rect = [cell.x0, y, cell.x1 - cell.x0, wave.atlas[3]];
+                let rect = [cell.x0, y, wave.atlas[2], wave.atlas[3]];
                 lines.push(Instance::image(rect, &wave, colors.special));
             }
             if hl.strikethrough {
@@ -208,7 +208,7 @@ pub struct Cell {
 
 impl Cell {
     pub fn at(metrics: &Metrics, row: u16, col: u16) -> Cell {
-        let edge = |i: u16, size: f64| (metrics.padding + (f64::from(i) * size).round()) as f32;
+        let edge = |i: u16, size: u32| (metrics.padding + f64::from(i) * f64::from(size)) as f32;
         let (width, height) = metrics.cell;
         Cell {
             x0: edge(col, width),
@@ -659,7 +659,7 @@ mod tests {
     use super::*;
 
     const METRICS: Metrics = Metrics {
-        cell: (10.0, 20.0),
+        cell: (10, 20),
         padding: 0.0,
         baseline: 15,
         underline: 17,
@@ -1004,29 +1004,22 @@ mod tests {
     }
 
     #[test]
-    fn cell_edges_round_to_whole_pixels_after_the_padding() {
+    fn every_cell_has_the_same_size_after_the_padding() {
         let metrics = Metrics {
-            cell: (7.5, 15.5),
+            cell: (7, 15),
             padding: 12.0,
             ..METRICS
         };
-        let ui = ui(
-            DEFAULTS,
-            vec![(1, map(&[("background", int(0x00ff00))]))],
-            vec![cell(" ", 1), cell(" ", 1), cell(" ", 1), cell(" ", 1)],
-        );
-        let frame = build(&ui, &metrics, &mut glyphs());
-
-        let rects: Vec<_> = frame.iter().map(|i| i.rect).collect();
-        assert_eq!(
-            rects,
-            [
-                [12.0, 12.0, 8.0, 16.0],
-                [20.0, 12.0, 7.0, 16.0],
-                [27.0, 12.0, 8.0, 16.0],
-                [35.0, 12.0, 7.0, 16.0],
-            ]
-        );
+        let ui = grid(map(&[("background", int(0x00ff00))]), &["   ", "   "]);
+        let rects: Vec<_> = build(&ui, &metrics, &mut glyphs())
+            .iter()
+            .map(|i| i.rect)
+            .collect();
+        let want: Vec<_> = [12.0, 27.0]
+            .into_iter()
+            .flat_map(|y| [12.0, 19.0, 26.0].map(|x| [x, y, 7.0, 15.0]))
+            .collect();
+        assert_eq!(rects, want);
     }
 
     #[test]
@@ -1137,7 +1130,7 @@ mod tests {
     #[test]
     fn a_block_element_fills_eighths_of_its_cell_in_the_foreground() {
         let metrics = Metrics {
-            cell: (13.0, 33.0),
+            cell: (13, 33),
             ..METRICS
         };
         let red_bold_italic = map(&[
@@ -1165,7 +1158,7 @@ mod tests {
     #[test]
     fn block_elements_in_neighboring_cells_meet_with_no_gap_or_overlap() {
         let metrics = Metrics {
-            cell: (7.5, 16.5),
+            cell: (7, 17),
             ..METRICS
         };
         let mut ui = ui(
@@ -1186,10 +1179,10 @@ mod tests {
         assert_eq!(
             rects,
             [
-                [4.0, 0.0, 4.0, 17.0],
-                [8.0, 0.0, 4.0, 17.0],
-                [15.0, 9.0, 8.0, 8.0],
-                [15.0, 17.0, 8.0, 8.0],
+                [4.0, 0.0, 3.0, 17.0],
+                [7.0, 0.0, 4.0, 17.0],
+                [14.0, 9.0, 7.0, 8.0],
+                [14.0, 17.0, 7.0, 9.0],
             ]
         );
     }
@@ -1298,7 +1291,7 @@ mod tests {
         let ui = grid(red_bold_italic, &["│", "│"]);
         for (t, band) in [(1, 6..7), (2, 6..8)] {
             let metrics = Metrics {
-                cell: (13.0, 33.0),
+                cell: (13, 33),
                 box_line: t,
                 ..METRICS
             };
@@ -1332,8 +1325,8 @@ mod tests {
     #[test]
     fn each_line_reaches_the_cell_edges_in_exactly_the_band_of_its_arm() {
         let padding = 12;
-        for cell in [(11.6_f64, 21.4_f64), (13.0, 26.0)] {
-            let (width, height) = (cell.0.round() as i32, cell.1.round() as i32);
+        for cell in [(12, 21), (13, 26)] {
+            let (width, height) = (cell.0 as i32, cell.1 as i32);
             let (x0, y0) = (padding, padding);
             let (x1, y1) = (x0 + width, y0 + height);
             for t in [1, 2] {
@@ -1363,7 +1356,15 @@ mod tests {
                 for entry in ARMS.split_whitespace().collect::<Vec<_>>().chunks(2) {
                     let &[c, kinds] = entry else { unreachable!() };
                     let ui = grid(map(&[]), &[c]);
-                    let covered = solid_pixels(&build(&ui, &metrics, &mut glyphs()), DEFAULTS.0);
+                    let frame = build(&ui, &metrics, &mut glyphs());
+                    let mut covered = solid_pixels(&frame, DEFAULTS.0);
+                    // An arc's straight part can be 0 pixels long. Its square then reaches the
+                    // edge, where the curve covers the band (spec.md 「罫線」).
+                    for square in of_kind(&frame, Kind::Mask) {
+                        let [left, top, size, _] = square.rect.map(|v| v as i32);
+                        covered.extend(pixels(left..left + size, band(y0, height, t)));
+                        covered.extend(pixels(band(x0, width, t), top..top + size));
+                    }
                     let row = |y: i32| covered.iter().filter(|p| p.1 == y).map(|p| p.0).collect();
                     let col = |x: i32| covered.iter().filter(|p| p.0 == x).map(|p| p.1).collect();
                     let edges: Vec<BTreeSet<i32>> =
@@ -1383,14 +1384,14 @@ mod tests {
     #[test]
     fn lines_in_neighboring_cells_meet_with_no_gap() {
         let ui = grid(map(&[]), &["─┼", " │"]);
-        for (t, across, down) in [(1, 8..9, 11..12), (2, 8..10, 11..13)] {
+        for (t, across, down) in [(1, 8..9, 10..11), (2, 8..10, 10..12)] {
             let metrics = Metrics {
-                cell: (7.5, 16.5),
+                cell: (7, 17),
                 box_line: t,
                 ..METRICS
             };
-            let mut want = pixels(0..15, across);
-            want.extend(pixels(down, 0..33));
+            let mut want = pixels(0..14, across);
+            want.extend(pixels(down, 0..34));
             assert_eq!(
                 solid_pixels(&build(&ui, &metrics, &mut glyphs()), DEFAULTS.0),
                 want,
@@ -1402,7 +1403,7 @@ mod tests {
     #[test]
     fn dashes_cut_the_line_at_rounded_quarters_of_the_cell() {
         let metrics = Metrics {
-            cell: (18.0, 33.0),
+            cell: (18, 33),
             ..METRICS
         };
         let ui = grid(map(&[]), &["┄╏"]);
@@ -1456,7 +1457,7 @@ mod tests {
     #[test]
     fn an_arc_puts_its_curve_on_the_bands_and_runs_straight_to_the_edges() {
         let metrics = Metrics {
-            cell: (13.0, 33.0),
+            cell: (13, 33),
             ..METRICS
         };
         let red_bold_italic = map(&[
@@ -1499,7 +1500,7 @@ mod tests {
     #[test]
     fn a_wide_arc_keeps_the_square_of_one_cell() {
         let metrics = Metrics {
-            cell: (13.0, 33.0),
+            cell: (13, 33),
             ..METRICS
         };
         let ui = ui(DEFAULTS, vec![], vec![cell("╭", 0), cell("", 0)]);
@@ -1535,10 +1536,10 @@ mod tests {
     #[test]
     fn a_rounded_box_meets_its_curves_with_no_gap() {
         let ui = grid(map(&[]), &["╭─╮", "│ │", "╰─╯"]);
-        let size = 3;
-        for (t, [left, right], [top, bottom]) in [(1, [4, 19], [8, 41]), (2, [3, 18], [8, 41])] {
+        let size = 4;
+        for (t, [left, right], [top, bottom]) in [(1, [4, 20], [8, 40]), (2, [3, 19], [7, 39])] {
             let metrics = Metrics {
-                cell: (7.5, 16.5),
+                cell: (8, 16),
                 box_line: t,
                 ..METRICS
             };

@@ -22,7 +22,7 @@ pub const STARTUP_GUIFONT: &str = "SF Mono,Menlo,Monaco,Courier New,monospace";
 
 /// The margin on each side of the grid, in points. It keeps the window's rounded corners off the
 /// corner cells (spec.md 「レイアウト」).
-pub const PADDING: f64 = 6.0;
+const PADDING: f64 = 6.0;
 
 const DEFAULT_HEIGHT: f64 = 12.0;
 
@@ -40,7 +40,7 @@ const SYNTHETIC_ITALIC: f64 = 0.2;
 pub struct Font {
     /// Regular, bold, italic, and bold italic, in the order of `Font::face`.
     faces: [Face; 4],
-    /// Cell width and height in points.
+    /// Cell width and height in points, before `metrics` rounds them to pixels.
     pub cell: (f64, f64),
     linespace: f64,
 }
@@ -129,8 +129,9 @@ impl Font {
         let baseline = ((self.linespace / 2.0 + ascent) * scale).round();
         let thickness = (thickness * scale).round().max(1.0);
         let top_of = |center: f64| (baseline + center - thickness / 2.0).round() as i32;
+        let side = |points: f64| (points * scale).round().max(1.0) as u32;
         Metrics {
-            cell: (self.cell.0 * scale, self.cell.1 * scale),
+            cell: (side(self.cell.0), side(self.cell.1)),
             padding: (PADDING * scale).round(),
             baseline: baseline as i32,
             underline: top_of(-position * scale),
@@ -241,8 +242,8 @@ impl Font {
 /// is from the cell's top left, and centers the wave on the underline. None when CoreGraphics
 /// cannot make the bitmap.
 pub fn undercurl(metrics: &Metrics) -> Option<Bitmap> {
-    let width = metrics.cell.0.round().max(1.0);
-    let amplitude = metrics.cell.0 / 8.0;
+    let width = f64::from(metrics.cell.0);
+    let amplitude = width / 8.0;
     let thickness = f64::from(metrics.thickness);
     let height = (2.0 * amplitude + thickness).ceil() + 2.0;
     let pixels = draw(width as usize, height as usize, |context| {
@@ -551,7 +552,6 @@ mod tests {
         let font = Font::load("Menlo:h12", 4);
         let m1 = font.metrics(1.0);
         let m2 = font.metrics(2.0);
-        assert_eq!(m2.cell, (2.0 * m1.cell.0, 2.0 * m1.cell.1));
         assert_eq!((m1.padding, m2.padding), (6.0, 12.0));
         // linespace 4 puts 2 points above the ascent.
         let plain = Font::load("Menlo:h12", 0).metrics(1.0);
@@ -560,8 +560,24 @@ mod tests {
         assert!(m1.strikethrough < m1.baseline && m1.baseline <= m1.underline);
         assert!(m1.thickness >= 1);
         let wave = undercurl(&m2).unwrap();
-        assert_eq!(wave.width, m2.cell.0.round() as usize);
+        assert_eq!(wave.width, m2.cell.0 as usize);
         assert!(wave.pixels.chunks(4).any(|px| px[3] > 0));
+    }
+
+    #[test]
+    fn each_side_of_the_cell_rounds_to_whole_pixels_at_the_scale() {
+        // Menlo's 0 advances 7.2246 points at 12 points, and its line is 13.96875 points high.
+        let menlo = Font::load("Menlo:h12", 0);
+        assert_eq!(menlo.metrics(1.0).cell, (7, 14));
+        assert_eq!(menlo.metrics(2.0).cell, (14, 28));
+        let narrow = Font::load("Menlo:h12:w6.336", 0);
+        assert_eq!(
+            [1.0, 2.0].map(|scale| narrow.metrics(scale).cell.0),
+            [6, 13]
+        );
+        let mut tiny = menlo.clone();
+        tiny.cell = (0.2, 0.4);
+        assert_eq!(tiny.metrics(1.0).cell, (1, 1), "never under 1 pixel");
     }
 
     #[test]
@@ -577,7 +593,7 @@ mod tests {
     #[test]
     fn an_arc_leaves_its_square_in_the_thin_bands_toward_its_arms() {
         let metrics = Font::load("Menlo:h12", 0).metrics(2.0);
-        // Menlo's cell is 14.45 pixels wide at scale 2, so the square is 7 pixels on a side.
+        // Menlo's cell is 14 pixels wide at scale 2, so the square is 7 pixels on a side.
         let (size, t) = (7, 2);
         assert_eq!((metrics.arc_size(), metrics.box_line), (size, t as i32));
         let band = |from_start: bool| if from_start { 0..t } else { size - t..size };
