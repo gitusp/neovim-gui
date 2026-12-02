@@ -7,7 +7,7 @@
 GUI は 2 つの crate からなる。
 
 - `crates/core` は AppKit と Metal に依存しない純粋なロジックを持つ。nvim との msgpack-rpc の変換、redraw の適用、キーの変換、IME の扱い、`guifont` の解釈、レイアウトの計算がここにある。ゴールデンテストはこの crate の公開 API だけを使う。
-- `crates/app` は AppKit、Metal、CoreText、プロセス起動を持つ。core の結果を画面とキーボードにつなぐ。今あるのは、nvim の起動と接続、ウィンドウ、フォントの読み込み、描画、キー入力と IME である。
+- `crates/app` は AppKit、Metal、CoreText、プロセス起動を持つ。core の結果を画面とキーボードにつなぐ。今あるのは、nvim の起動と接続、ウィンドウ、フォントの読み込み、描画、キー入力と IME、ファイルを開く Apple Event である。
 
 ### スレッド (R2.5, R2.6)
 
@@ -87,7 +87,7 @@ nvim と GUI は msgpack-rpc でやりとりする。メッセージは次の 3 
 
 ### nvim に送る要求 (R2.1)
 
-GUI が送る要求は、次の 8 つだけである。`rpc::Request` の値ごとに、メソッドと引数が決まる。
+GUI が送る要求は、次の 9 つだけである。`rpc::Request` の値ごとに、メソッドと引数が決まる。
 
 | `Request` | メソッドと引数 | 送るとき |
 |---|---|---|
@@ -99,6 +99,7 @@ GUI が送る要求は、次の 8 つだけである。`rpc::Request` の値ご�
 | `Input(keys)` | `nvim_input(keys)` | `Input` が `Effect::Send` を返したとき |
 | `Command(command)` | `nvim_command(command)` | 閉じる操作か終了の要求で `confirm qa` を実行するとき |
 | `SetFocus(gained)` | `nvim_ui_set_focus(gained)` | ウィンドウが key になったとき (true) と、key でなくなったとき (false) |
+| `Open(paths)` | `nvim_exec_lua(code, [paths])`。`code` は `crates/core/src/open.lua` の中身。`paths` は文字列の配列 | AppKit が `application:openURLs:` でファイルを渡したとき ([ファイルを開く](#ファイルを開く-r8)) |
 
 GUI は、返事を待って止まることはない。`GetApiInfo` の返事が届いたら、`InstallCmdtypeHook` を送る。`UiAttach` と `TryResize` の返事は、[描く flush](#描く-flush-r47) を決めるのに使う。
 
@@ -699,7 +700,7 @@ GUI は、送り直すかどうかを、その `flush` を描くかどうかよ�
 - タイトルバーは透明にし、内容をウィンドウ全体に広げる。信号機のボタンは表示しない。タイトルの文字列も表示しない。`set_title` の値は、表示しなくても NSWindow のタイトルに入れる (R6.3)。
 - ウィンドウのフレームは `setFrameAutosaveName` で保存する。保存名は `main` である。
 - 保存されたフレームがなければ、ウィンドウの内側を、[起動時のフォント](#guifont-の書式-r51) の 80 列 24 行に[四辺の余白](#レイアウト-r61)を足した大きさにし、画面の中央に置く。
-- GUI は起動引数を受け付けない。起動引数があれば、GUI は [起動できないとき](#起動できないとき-r19) の扱いで終わる。GUI の起動引数は nvim に渡さない (R1.3)。ファイルは nvim の中で開く。テストが使う `run_inactive` は、保存名を空にし、受け取った引数をすべて nvim に渡す。
+- GUI は起動引数を受け付けない。起動引数があれば、GUI は [起動できないとき](#起動できないとき-r19) の扱いで終わる。GUI の起動引数は nvim に渡さない (R1.3)。ファイルは、nvim の中で開くか、Finder や Dock から開く ([ファイルを開く](#ファイルを開く-r8))。テストが使う `run_inactive` は、保存名を空にし、受け取った引数をすべて nvim に渡す。
 - メニューは作らない。Cmd 付きのキーは `performKeyEquivalent` で受け取り、生のキーとして送る。
 - ウィンドウを閉じる操作 (`performClose:` など) では、`confirm qa` を実行し、閉じる操作を取り消す (R6.4)。
 - アプリの終了の要求 (Dock の「終了」など) でも、`confirm qa` を実行し、終了を取り消す。終了を取り消さないと、nvim の保存していない変更が失われる。
@@ -724,6 +725,7 @@ python3 tools/bundle.py
 - `Contents/Info.plist` の `CFBundleIdentifier` は `io.github.gitusp.neovim-gui`、`CFBundleExecutable` は `neovim-gui`、`CFBundlePackageType` は `APPL` である。`NSHighResolutionCapable` は true にする。
 - `assets/icon/AppIcon.icns` を `Contents/Resources/AppIcon.icns` に写し、`CFBundleIconFile` を `AppIcon` にする。
 - `NSHumanReadableCopyright` は `App icon based on the Neovim logo by Jason Long, CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/).` にする。Finder の「情報を見る」に出る。
+- `CFBundleDocumentTypes` は、要素を 1 つだけ持つ配列にする。要素の `CFBundleTypeName` は `File`、`CFBundleTypeRole` は `Editor`、`LSHandlerRank` は `Alternate`、`LSItemContentTypes` は `["public.data"]` である ([ファイルを開く](#ファイルを開く-r8))。
 - ファイルをすべて置いた後で、`codesign --force --sign - neovim-gui.app` で `.app` 全体に ad hoc で署名する。署名した後は、`.app` の中のファイルを変えない。
 - リンカも実行ファイルに ad hoc で署名する。その署名は `Info.plist` とアイコンを覆わない。identifier も bundle ID ではなく、`neovim_gui-` にハッシュを付けたものになる。そのままの `.app` は `codesign --verify --strict` に失敗する。
 - `.app` 全体に署名すると、`Info.plist` と `Contents/Resources` が署名に入る。identifier は bundle ID の `io.github.gitusp.neovim-gui` になる。macOS は、TCC の許可などで、署名を使ってアプリを見分ける。
@@ -741,6 +743,40 @@ python3 tools/bundle.py
 - マークは、高さを 600 ポイントにして中央に描く。幅は SVG の縦横の比で決まる。
 - 16、32、128、256、512 ピクセルと、それぞれの 2 倍の画像を SVG から直接描き、`iconutil` で `.icns` にまとめる。SVG は AppKit の `NSImage` が描く。
 - 図を変えたら、`AppIcon.icns` を作り直し、同じコミットに入れる。
+
+## ファイルを開く (R8)
+
+Finder の「このアプリケーションで開く」、Finder でのダブルクリック、Dock のアイコンへのドロップは、どれも Apple Event で GUI に届く。AppKit は、delegate の `application:openURLs:` を呼ぶ。GUI はファイルを開かない。GUI はパスを nvim の User autocmd に渡し、開き方は init.lua が決める ([D41](decisions.md#d41-finder-と-dock-から開くファイルは-user-autocmd-で-nvim-に渡す))。
+
+- `.app` は、`public.data` のファイルを開けると宣言する ([.app](#app-r15))。`.rs`、`.lua`、`.vim`、`.gitignore` などのテキストのファイルは、`public.text` に含まれず、`public.data` にだけ含まれるからである。そのため、画像や PDF の「このアプリケーションで開く」にも GUI が出る。
+- `LSHandlerRank` は `Alternate` にする。GUI は、ほかのアプリから既定を奪わない。GUI を既定にするかどうかは、使う人が Finder の「情報を見る」で決める。
+- ディレクトリは宣言しない。ディレクトリは `public.folder` で、`public.data` に含まれない。
+- `application:openURLs:` は、届いた URL のうちファイルの URL から、`path` を届いた順に集める。ファイルの URL でないものは捨てる。集めたパスが 1 つ以上あれば、`Open(paths)` を 1 回送る。1 回の呼び出しで届いた複数のファイルは、1 つの `Open` になる。
+- GUI は `Open` の返事を使わない。
+- `Open` は、`crates/core/src/open.lua` を `nvim_exec_lua` で実行する。Lua は、パスを引数の文字列の配列として受け取る。パスは msgpack の文字列のまま届くので、shell にも Vim のコマンド行にも入らない ([D39](decisions.md#d39-fish-でも引数を変えずに渡す))。
+- `open.lua` は、`vim.v.vim_did_enter` が 1 なら、すぐに下の手順を行う。0 なら、`once` の `VimEnter` の autocmd を作り、その中で手順を行う。nvim は、attach の後に届いた要求を、init.lua が autocmd を定義する前に実行することがある。`VimEnter` は、init.lua と `-c` の後に来る ([D41](decisions.md#initlua-より先に届く要求))。
+- 手順は次のとおりである。
+	1. pattern が `NeovimGuiOpen` の User autocmd を、`nvim_get_autocmds` で探す。`nvim_get_autocmds` は pattern を文字列のまま比べるので、pattern が `*` の User autocmd は見つからない。
+	2. 1 つもなければ、`vim.notify` で `neovim-gui: define a User NeovimGuiOpen autocmd to open files` を `vim.log.levels.WARN` で示し、終わる (R8.4)。
+	3. あれば、`nvim_exec_autocmds("User", {pattern = "NeovimGuiOpen", data = {paths = paths}})` を実行する (R8.2)。
+- 警告にはパスを入れない。警告が 1 行に収まらないと、nvim は hit-enter の問い合わせで止まり、Enter が押されるまで要求を処理しない。今の警告は 61 文字なので、80 列の grid では 1 行に収まる ([D41](decisions.md#警告の長さ))。
+- autocmd の中で `:edit` や `:tabedit` を使うときは、autocmd に `nested = true` を付ける。Vim の autocmd は、`nested` がなければ、中のコマンドが起こすイベントを起こさない。そのため、開いたバッファで `BufRead` と `FileType` が起こらず、`filetype` が空のままになる ([D41](decisions.md#nested-がない-autocmd))。
+- 新しいタブで開く init.lua の例を示す。`fnameescape` は、`%`、`#`、`|`、空白を含むファイル名を、名前のまま開くために使う。
+
+```lua
+vim.api.nvim_create_autocmd("User", {
+	pattern = "NeovimGuiOpen",
+	nested = true,
+	callback = function(ev)
+		for _, path in ipairs(ev.data.paths) do
+			vim.cmd("tabedit " .. vim.fn.fnameescape(path))
+		end
+	end,
+})
+```
+
+- `open -n` で GUI を 2 つ起動しているとき、どちらに Apple Event が届くかは macOS が決める。GUI は、ほかの GUI と調整しない。届いた GUI が、自分の nvim に渡す ([D41](decisions.md#apple-event-の届き方))。
+- ウィンドウへのドロップは扱わない。ドロップは、ビューがドラッグの受け先になる別の仕組みで届く。[philosophy.md](philosophy.md#やらないこと) は、マウス操作を作らないと決めている。
 
 ## core の公開 API
 
@@ -781,6 +817,7 @@ pub mod rpc {
 		Input(String),
 		Command(String),
 		SetFocus(bool),
+		Open(Vec<String>),
 	}
 	pub fn encode(id: u32, request: &Request) -> Vec<u8>;
 	pub fn encode_error(id: u32, message: &str) -> Vec<u8>;

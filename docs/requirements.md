@@ -97,3 +97,12 @@
 | R7.1 | GPU の初期化は、nvim の最初の `flush` より前に終わる。予算は 30 ms。shader のキャッシュがある起動で測る。 | P |
 | R7.2 | 最初のフレームは、main が nvim の最初の `flush` を扱ってから 10 ms 以内に表示する。リサイズの往復を含む。`flush` が届いてから main が扱うまでの待ちは数えない。shader のキャッシュがある起動で測る。 | P |
 | R7.3 | キーを押してから画面が変わるまでの時間を測り、WezTerm と比べる。予算は測ってから決める。 | P |
+
+## R8 ファイルを開く
+
+| ID | 要件 | 確認 |
+|---|---|---|
+| R8.1 | `.app` は、`public.data` のファイルを開けるアプリとして宣言する。既定のアプリを奪わないように、`LSHandlerRank` は `Alternate` にする。ディレクトリは宣言しない。 | M |
+| R8.2 | Finder の「このアプリケーションで開く」、Finder でのダブルクリック、Dock のアイコンへのドロップで届いたファイルを、GUI は自分では開かない。GUI はパスを、User autocmd `NeovimGuiOpen` の `data.paths` に入れて nvim に渡す。パスは shell にも Vim のコマンド行にも入れない。 | G, M |
+| R8.3 | 起動していない GUI でファイルを開いたときも、`NeovimGuiOpen` の autocmd は、init.lua が定義した後に起こる。 | M |
+| R8.4 | pattern が `NeovimGuiOpen` の User autocmd が 1 つもなければ、nvim は警告を 1 行表示し、ファイルを開かない。 | G |
