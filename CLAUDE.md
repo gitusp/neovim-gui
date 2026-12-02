@@ -16,6 +16,7 @@ python3 tools/golden/golden.py check
 python3 tools/golden/golden.py record
 cargo test -p neovim-gui
 python3 tools/bundle.py
+python3 tools/check_links.py
 ```
 
 ## 規則
