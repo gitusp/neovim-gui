@@ -7,7 +7,7 @@ A relative link must name a file that exists. A link that starts with / names a 
 repository root, as on GitHub. Its #anchor must match a heading of that file, turned into an id
 the way GitHub does it. Links with a scheme, such as https:, are not checked.
 The k-th "## D<n>" heading of docs/decisions.md must be D<k>, so a repeated number, a gap, and a
-number out of order all fail.
+number out of order all fail. A heading must have a blank line before it, unless it is line 1.
 Prints every problem and exits 1 if there is one. Standard library only.
 """
 
@@ -65,12 +65,16 @@ def anchors(path):
 def main():
     problems, checked, cache = [], 0, {}
     for path in markdown_files():
-        for number, line in prose_lines(path.read_text()):
+        text = path.read_text()
+        lines = text.splitlines()
+        for number, line in prose_lines(text):
+            where = f"{path.relative_to(ROOT)}:{number}"
+            if HEADING.match(line) and number > 1 and lines[number - 2].strip():
+                problems.append(f"{where}: no blank line before the heading")
             for target in LINK.findall(re.sub(r"`[^`]*`", "", line)):
                 if re.match(r"[a-z]+:", target):
                     continue
                 checked += 1
-                where = f"{path.relative_to(ROOT)}:{number}"
                 file_part, _, anchor = target.partition("#")
                 base = ROOT if file_part.startswith("/") else path.parent
                 dest = (base / file_part.lstrip("/")).resolve() if file_part else path
