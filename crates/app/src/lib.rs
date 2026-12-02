@@ -172,7 +172,8 @@ impl App {
 
     fn fit(&mut self) {
         let scale = self.window.backingScaleFactor();
-        self.session.fit(fit_grid(&self.view, &self.font, scale));
+        let grid = grid_inside(self.view.frame().size, &self.font, scale);
+        self.session.fit(grid);
     }
 }
 
@@ -433,20 +434,14 @@ fn first_content(font: &Font, scale: f64) -> NSSize {
     NSSize::new(side(80.0, metrics.cell.0), side(24.0, metrics.cell.1))
 }
 
-/// The grid size that fits the window's content (spec.md 「レイアウト」).
-fn fit_grid(view: &GridView, font: &Font, scale: f64) -> (u16, u16) {
-    let size = view.frame().size;
-    grid_inside((size.width, size.height), font, scale)
-}
-
-/// The grid size for `content` points at `scale`, from the pixels left once the padding comes off
-/// each side.
-fn grid_inside(content: (f64, f64), font: &Font, scale: f64) -> (u16, u16) {
+/// The grid size that fits `content`, the size of the window's content in points, at `scale`. It
+/// divides the pixels left once the padding comes off each side (spec.md 「レイアウト」).
+fn grid_inside(content: NSSize, font: &Font, scale: f64) -> (u16, u16) {
     let metrics = font.metrics(scale);
     let inside = |points: f64| points * scale - 2.0 * metrics.padding;
     let (width, height) = metrics.cell;
     grid_size(
-        (inside(content.0), inside(content.1)),
+        (inside(content.width), inside(content.height)),
         (f64::from(width), f64::from(height)),
     )
 }
@@ -516,9 +511,9 @@ fn start(frame_name: &str, nvim_args: &[OsString], activate: bool) {
 
     let font = Font::load(STARTUP_GUIFONT, 0);
     let (window, view) = create_window(mtm, frame_name, &font);
-    let scale = window.backingScaleFactor();
+    let grid = grid_inside(view.frame().size, &font, window.backingScaleFactor());
     APP.set(Some(App {
-        session: Session::start(nvim, fit_grid(&view, &font, scale)),
+        session: Session::start(nvim, grid),
         font,
         font_source: (STARTUP_GUIFONT.to_owned(), 0),
         window: window.clone(),
@@ -551,11 +546,11 @@ mod tests {
     fn the_padding_comes_off_each_side_before_the_grid_fits() {
         let mut font = Font::load("Menlo", 0);
         font.cell = (7.0, 14.0);
-        let exact = (80.0 * 7.0 + 12.0, 24.0 * 14.0 + 12.0);
-        let fit = |content| grid_inside(content, &font, 1.0);
-        assert_eq!(fit(exact), (80, 24));
-        assert_eq!(fit((exact.0 - 0.5, exact.1 - 0.5)), (79, 23));
-        assert_eq!(fit((exact.0 + 6.5, exact.1 + 13.5)), (80, 24));
+        let (width, height) = (80.0 * 7.0 + 12.0, 24.0 * 14.0 + 12.0);
+        let fit = |width, height| grid_inside(NSSize::new(width, height), &font, 1.0);
+        assert_eq!(fit(width, height), (80, 24));
+        assert_eq!(fit(width - 0.5, height - 0.5), (79, 23));
+        assert_eq!(fit(width + 6.5, height + 13.5), (80, 24));
     }
 
     #[test]
@@ -563,7 +558,7 @@ mod tests {
         // 6.336 points rounds to 6 pixels at scale 1 and 13 at scale 2, and Menlo's line of
         // 13.96875 points to 14 and 28 (spec.md 「レイアウト」).
         let font = Font::load("Menlo:h12:w6.336", 0);
-        let content = (80.0 * 6.5 + 12.0, 24.0 * 14.0 + 12.0);
+        let content = NSSize::new(80.0 * 6.5 + 12.0, 24.0 * 14.0 + 12.0);
         assert_eq!(grid_inside(content, &font, 2.0), (80, 24));
         assert_eq!(grid_inside(content, &font, 1.0), (86, 24));
     }
@@ -581,11 +576,8 @@ mod tests {
             NSSize::new(80.0 * 6.5 + 12.0, height)
         );
         for scale in [1.0, 2.0] {
-            let size = first_content(&font, scale);
-            assert_eq!(
-                grid_inside((size.width, size.height), &font, scale),
-                (80, 24)
-            );
+            let content = first_content(&font, scale);
+            assert_eq!(grid_inside(content, &font, scale), (80, 24));
         }
     }
 
