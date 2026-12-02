@@ -1,0 +1,15 @@
+size 80x8
+cursor 0 0
+mode normal
+cmdtype 
+guifont SF Mono,Menlo,Monaco,Courier New,monospace
+linespace 0
+--
+|                                                                                |
+|~                                                                               |
+|~                                                                               |
+|~                                                                               |
+|~                                                                               |
+|~                                                                               |
+|[No Name]                                                     0,0-1          All|
+|neovim-gui: define a User NeovimGuiOpen autocmd to open files                   |
