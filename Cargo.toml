@@ -5,3 +5,7 @@ members = ["crates/core", "crates/app"]
 [workspace.package]
 edition = "2024"
 license = "MIT OR Apache-2.0"
+
+# The app calls the core crate for every cell of a frame, and only LTO inlines those calls (D48).
+[profile.release]
+lto = true
