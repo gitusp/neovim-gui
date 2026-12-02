@@ -230,18 +230,18 @@ fn checks() {
     press(char_key('A'));
     wait("A appends in insert mode", |ui| ui.mode() == "insert");
     press(char_key('a'));
-    thread::sleep(Duration::from_millis(500));
-    let line = main_thread(|_| with_ui(|ui| row(ui, 2).trim_end().to_owned()));
-    println!(
-        "interpretKeyEvents: with the current input source, a made the line {line:?} with marked \
-         text {:?}",
-        has_marked_text().then(marked_range)
-    );
+    let marked = has_marked_text().then(marked_range);
     // macSKK confirms an Esc that is not bound to cancel as text (issue #4).
     insert_text("\u{1b}");
     wait("insertText of ESC leaves insert mode", |ui| {
         ui.mode() == "normal"
     });
+    // nvim takes its input in order, so the line already holds whatever a put there.
+    let line = main_thread(|_| with_ui(|ui| row(ui, 2).trim_end().to_owned()));
+    println!(
+        "interpretKeyEvents: with the current input source, a made the line {line:?} with marked \
+         text {marked:?}"
+    );
 
     // かな from the last column moves 4 columns left, so that its end cursor takes the last
     // column. With no preedit, firstRectForCharacterRange gives the cursor's cell, so the cursor
