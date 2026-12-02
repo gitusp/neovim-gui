@@ -1,0 +1,47 @@
+description = "guicursor の hl の blend"
+requirements = ["R4.12"]
+size = [40, 6]
+
+# The hl and guicursor that oil.nvim's confirmation window uses to hide the cursor.
+[[step]]
+lua = '''
+vim.api.nvim_set_hl(0, 'GoldenHidden', { nocombine = true, blend = 100 })
+vim.go.guicursor = 'a:GoldenHidden/GoldenHidden'
+'''
+
+[[step]]
+lua = '''
+vim.api.nvim_set_hl(0, 'GoldenHalf', { bg = 0x00ff00, blend = 50 })
+vim.go.guicursor = 'a:GoldenHalf'
+'''
+
+[[step]]
+lua = '''
+vim.api.nvim_set_hl(0, 'GoldenShown', { bg = 0x00ff00 })
+vim.go.guicursor = 'a:GoldenShown'
+'''
+
+[[step]]
+command = "set guicursor&"
+
+# the default guicursor gives normal mode no hl
+[[probe]]
+step = 0
+cursor_blend = "none"
+
+[[probe]]
+step = 1
+cursor_blend = 100
+
+[[probe]]
+step = 2
+cursor_blend = 50
+
+# an hl without blend
+[[probe]]
+step = 3
+cursor_blend = 0
+
+[[probe]]
+step = 4
+cursor_blend = "none"

@@ -1355,7 +1355,7 @@ issue では、2026-12-01 に、macOS 27.0.1、表示倍率 2 で、D35 と同�
 - 正方形の辺で、弧の線は細線の帯とちょうど重なる。まっすぐな部分は矩形なので、隣のセルの線とピクセル単位でつながる。
 - その後、セルの幅と高さを整数ピクセルにした ([D41](#d41-セルの幅と高さを整数ピクセルにする))。正方形の大きさは、丸めた後のセルの大きさで決まる。
 
-斜線 `╱╲╳` は、フォントの字形のまま描く。斜線は矩形で描けず、斜線が途切れて困る場面は報告も測定もないからである。困る場面が出たら、弧と同じく CoreGraphics で描ける。その後、斜線も GUI が描く線にした ([D43](#d43-斜線もフォントの字形でなく線で描く))。
+斜線 `╱╲╳` は、フォントの字形のまま描く。斜線は矩形で描けず、斜線が途切れて困る場面は報告も測定もないからである。困る場面が出たら、弧と同じく CoreGraphics で描ける。その後、斜線も GUI が描く線にした ([D44](#d44-斜線もフォントの字形でなく線で描く))。
 
 修正の前と後で、実際のウィンドウの画素を数えた。条件は次のとおりである。
 
@@ -1642,7 +1642,78 @@ GUI が起動していないときにファイルを開くと、AppKit は `app.
 - `nvim_get_autocmds` は pattern を文字列のまま比べる。そのため、pattern が `*` の User autocmd があっても、警告を出してしまう。
 - 何もしないのは、[D40](#d40-gui-の起動引数を-nvim-に渡さない) で起動引数を断るのとは違う。起動引数は GUI が受け取って捨てていた。ファイルのパスは nvim に届いており、使うかどうかを init.lua が決める。
 
-## D43 斜線もフォントの字形でなく線で描く
+## D43 ハイライトの属性は nvim の TUI と同じ範囲で描く
+
+GitHub issue #68 で、`conceal` の文字が画面に出ると報告があった。GUI は `hl_attr_define` の `conceal` を読み捨てていた。`overline`、`underdouble`、`underdotted`、`underdashed`、`standout`、`blend` も読み捨てていた。
+
+terminal の中の nvim では、nvim の TUI が属性を SGR に変え、terminal がそれを描く。GUI は、この組み合わせと同じ範囲で描く ([philosophy.md](philosophy.md#何を作るのか))。terminal は、この GUI の前に使っていた WezTerm と、Ghostty、kitty を見た。2026-12-02 に、次の版のソースを読んで確かめた。
+
+| ソース | 版 |
+|---|---|
+| Neovim | v0.12.6 (`779c369`) |
+| WezTerm | `b65608c` |
+| Ghostty | `69722b9` |
+| kitty | `fc466b3` |
+| oil.nvim | `d3733d9` |
+
+以下の行番号は、この版のものである。
+
+### 下線の種類
+
+- nvim の TUI は、terminal が下線の種類を受け付けないとき、`underdouble`、`underdotted`、`underdashed` を普通の下線で描かせる。`src/nvim/tui/tui.c` の 784 行目から 790 行目で確かめた。
+- GUI も、3 つを `underline` として読む。二重線、点線、破線の形は作らない。
+- nvim は、1 つの hl に下線の種類を 1 つだけ持つ。`hl_attr_define` も、`underline`、`undercurl`、`underdouble`、`underdotted`、`underdashed` のうち 1 つだけを送る。`src/nvim/highlight.c` の 935 行目の `switch` で確かめた。
+- そのため、`underline` として読んでも、`undercurl` と一緒に true になることはない。
+
+nvim 0.12.6 を `--clean -n -i NONE --headless` で起動し、`nvim_set_hl` で下線の種類を 2 つか 3 つ渡した。`nvim_get_hl` で読み返すと、どれも 1 つだけが残った。3 回とも同じ結果だった。
+
+| `nvim_set_hl` に渡した種類 | 残った種類 |
+|---|---|
+| `underline`、`undercurl`、`underdouble` | `underdouble` |
+| `underline`、`underdotted` | `underdotted` |
+| `undercurl`、`underdashed` | `underdashed` |
+
+### standout
+
+- nvim は、ドキュメントにない `standout` も `hl_attr_define` で送る。`highlight.c` の 958 行目で確かめた。
+- nvim の TUI は、`standout` を terminfo の standout で描かせる。nvim が持つ Ghostty と xterm-256color の terminfo は、standout を reverse と同じ SGR 7 にする。`src/nvim/tui/terminfo_builtin.h` の 136 行目と 1378 行目で確かめた。
+- GUI も、`standout` を `reverse` として読む。両方が true でも、前景色と背景色は 1 回だけ入れ替える。terminfo も、SGR 7 を 1 回だけ送る。
+
+### conceal
+
+- nvim の TUI は、`conceal` を terminfo の secure mode で伝える。`tui.c` の 843 行目で確かめた。Ghostty と xterm-256color の terminfo では、secure mode は SGR 8 である。
+- WezTerm は、SGR 8 の文字の字形だけを描かない。`wezterm-gui/src/termwindow/render/screen_line.rs` の 644 行目で確かめた。下線、取り消し線、上線は、字形とは別の形で描く。
+- Ghostty は、xterm に合わせて、文字と装飾の両方を描かない。`src/renderer/generic.zig` の 3233 行目から 3243 行目で確かめた。
+- kitty は SGR 8 を読まない。`kitty/cursor.c` の `cursor_from_sgr` に 8 がない。
+- GUI は、WezTerm と同じく、文字だけを描かない。背景と、下線などの線は描く。GUI の前に使っていた terminal が WezTerm だからである。
+- カーソルの `Block` の中でも、文字を描き直さない。描き直すかどうかは、bold と italic と同じく、セルの hl で決める。
+
+### overline
+
+- nvim の TUI は、`overline` を SGR 53 で伝える。`tui.c` の 846 行目で確かめた。
+- Ghostty は、上線をセルの上端に、前景色で描く。`src/font/sprite/draw/special.zig` の `overline` と、`generic.zig` の 3277 行目で確かめた。太さは下線と同じである (`src/font/Metrics.zig` の 318 行目)。
+- WezTerm も、上線をセルの上端に、下線と同じ太さで描く。`wezterm-gui/src/glyphcache.rs` の 1312 行目から 1323 行目で確かめた。
+- WezTerm の上線の色は、下線の色である。WezTerm は、下線、取り消し線、上線を 1 つの形にまとめ、下線の色で塗るからである。
+- GUI は、上線をセルの上端に、下線と同じ太さで、前景色で描く。GUI の取り消し線も前景色なので、同じ色の規則にする。
+
+### カーソルの blend
+
+- nvim の TUI は、カーソルの hl の `blend` が 100 なら、カーソルを隠す。`tui.c` の 1389 行目で確かめた。100 より小さい値は使わない。
+- oil.nvim の確認ウィンドウは、この規則でカーソルを隠す。`blend` が 100 の `OilPreviewCursor` を作り、`guicursor` を `a:OilPreviewCursor/OilPreviewCursor` にする。`lua/oil/util.lua` の 620 行目から 623 行目で確かめた。
+- GUI は `blend` を読んでいなかったので、確認ウィンドウでもカーソルを描いていた。
+- GUI も、`Ui::cursor_hl` の `blend` が 100 なら、カーソルを描かない。
+
+### 描かない属性
+
+- `blink` は描かない。点滅には、タイマーと定期的な描き直しが要る。[philosophy.md](philosophy.md#やらないこと) は、アニメーションを作らないと決めている。Ghostty も、`blink` を読むが描かない。`src/renderer` はこの印を使わない。
+- `altfont` は描かない。nvim の TUI は SGR 11 を送るが、3 つの terminal はどれも元のフォントで描く。WezTerm は、`term/src/terminalstate/mod.rs` の 2824 行目で `Sgr::Font` を無視する。Ghostty の `src/terminal/sgr.zig` と kitty の `cursor_from_sgr` は、11 を読まない。
+- grid のセルの `blend` は使わない。nvim の TUI は、カーソルのほかでは `blend` を使わない。`winblend` と `pumblend` は、nvim の compositor が下の色と混ぜてから送る。`src/nvim/ui_compositor.c` の 436 行目から 451 行目で確かめた。
+- `url` は描かない。リンクはマウスで開くものである。[philosophy.md](philosophy.md#やらないこと) は、マウス操作を作らないと決めている。
+- nvim は、ドキュメントにない `nocombine`、`fg_indexed`、`bg_indexed` も送る (`highlight.c` の 986 行目、1003 行目、1007 行目)。
+- `nocombine` は、nvim の TUI も使わない。
+- `fg_indexed` と `bg_indexed` は使わない。nvim の TUI は、このとき RGB の代わりに terminal のパレットの番号を送る。`tui.c` の 876 行目と 893 行目で確かめた。GUI にはパレットがないので、RGB を使う。
+
+## D44 斜線もフォントの字形でなく線で描く
 
 GitHub issue #79 で、斜線 `╱` U+2571、`╲` U+2572、`╳` U+2573 も、ほかの罫線と同じく GUI が描く線にすることを取り上げた。[D38](#d38-罫線はフォントの字形でなく矩形と弧で描く) では、斜線はフォントの字形のまま描いていた。
 
@@ -1710,9 +1781,9 @@ GUI も、斜線を自前で描く ([spec.md の罫線](spec.md#罫線-r411))。
 - 山の上の空けた行に出た濃さの和は、前は Menlo の `linespace` 0 だけが 3.72 (8 画素) だった。後は、どの条件でも 0.51 から 2.71 (2 から 8 画素) だった。後のはみ出しは、山の頂点で `╱` と `╲` が接する角である。2 本の線をセルの上端で切らないので、角が上の行に出る。
 - `╳` は、この数え方では調べていない。2 本の線が角で重なるので、つながっていても基準より薄い行が出るからである。撮った画像では、修正の後の `╳` は、上下左右のセルの `╳` と角でつながり、菱形の格子になった。これは目で確かめた。
 
-## D44 atlas の形はどれもペンの位置から置く
+## D45 atlas の形はどれもペンの位置から置く
 
-atlas の形は、baseline 上のペンの位置から形の左上までのずれを持つ。[D43](#d43-斜線もフォントの字形でなく線で描く) で斜線を足した後、このずれの原点は、形によって 3 通りあった。
+atlas の形は、baseline 上のペンの位置から形の左上までのずれを持つ。[D44](#d44-斜線もフォントの字形でなく線で描く) で斜線を足した後、このずれの原点は、形によって 3 通りあった。
 
 - フォントの字形は、ペンの位置から測る。
 - 波線と斜線は、セルの左上から測る。
@@ -1782,3 +1853,16 @@ GUI は、この差を受け入れる。
 - [Alacritty alacritty/src/display/mod.rs](https://github.com/alacritty/alacritty/blob/master/alacritty/src/display/mod.rs)
 - [Ghostty src/font/Metrics.zig](https://github.com/ghostty-org/ghostty/blob/main/src/font/Metrics.zig)
 - [kitty kitty/core_text.m](https://github.com/kovidgoyal/kitty/blob/master/kitty/core_text.m)
+- [Neovim src/nvim/tui/tui.c (v0.12.6)](https://github.com/neovim/neovim/blob/v0.12.6/src/nvim/tui/tui.c)
+- [Neovim src/nvim/tui/terminfo_builtin.h (v0.12.6)](https://github.com/neovim/neovim/blob/v0.12.6/src/nvim/tui/terminfo_builtin.h)
+- [Neovim src/nvim/highlight.c (v0.12.6)](https://github.com/neovim/neovim/blob/v0.12.6/src/nvim/highlight.c)
+- [Neovim src/nvim/ui_compositor.c (v0.12.6)](https://github.com/neovim/neovim/blob/v0.12.6/src/nvim/ui_compositor.c)
+- [WezTerm wezterm-gui/src/termwindow/render/screen_line.rs (b65608c)](https://github.com/wezterm/wezterm/blob/b65608c35ff43c8cc746945b48f1f6d96472e116/wezterm-gui/src/termwindow/render/screen_line.rs)
+- [WezTerm wezterm-gui/src/glyphcache.rs (b65608c)](https://github.com/wezterm/wezterm/blob/b65608c35ff43c8cc746945b48f1f6d96472e116/wezterm-gui/src/glyphcache.rs)
+- [WezTerm term/src/terminalstate/mod.rs (b65608c)](https://github.com/wezterm/wezterm/blob/b65608c35ff43c8cc746945b48f1f6d96472e116/term/src/terminalstate/mod.rs)
+- [Ghostty src/renderer/generic.zig (69722b9)](https://github.com/ghostty-org/ghostty/blob/69722b9e8db99056eb19cbd707b8b0ca73ce834d/src/renderer/generic.zig)
+- [Ghostty src/font/sprite/draw/special.zig (69722b9)](https://github.com/ghostty-org/ghostty/blob/69722b9e8db99056eb19cbd707b8b0ca73ce834d/src/font/sprite/draw/special.zig)
+- [Ghostty src/font/Metrics.zig (69722b9)](https://github.com/ghostty-org/ghostty/blob/69722b9e8db99056eb19cbd707b8b0ca73ce834d/src/font/Metrics.zig)
+- [Ghostty src/terminal/sgr.zig (69722b9)](https://github.com/ghostty-org/ghostty/blob/69722b9e8db99056eb19cbd707b8b0ca73ce834d/src/terminal/sgr.zig)
+- [kitty kitty/cursor.c (fc466b3)](https://github.com/kovidgoyal/kitty/blob/fc466b3c2a44adb0075ff937b0e2ad98f8a012c6/kitty/cursor.c)
+- [oil.nvim lua/oil/util.lua (d3733d9)](https://github.com/stevearc/oil.nvim/blob/d3733d933833a0e59b813ecec99341527adf0c28/lua/oil/util.lua)

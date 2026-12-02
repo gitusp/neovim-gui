@@ -1,0 +1,37 @@
+description = "standout を reverse として読む"
+requirements = ["R4.4"]
+size = [40, 6]
+
+[[step]]
+lua = '''
+vim.api.nvim_set_hl(0, 'GoldenStandout', { standout = true })
+vim.api.nvim_set_hl(0, 'GoldenBoth', { standout = true, reverse = true, fg = 0xff0000 })
+vim.api.nvim_buf_set_lines(0, 0, -1, false, { 'standout both plain' })
+local ns = vim.api.nvim_create_namespace('golden')
+for _, m in ipairs({ { 0, 8, 'GoldenStandout' }, { 9, 13, 'GoldenBoth' } }) do
+  vim.api.nvim_buf_set_extmark(0, ns, 0, m[1], { end_col = m[2], hl_group = m[3] })
+end
+'''
+
+# standout
+[[probe]]
+step = 1
+row = 0
+col = 0
+reverse = true
+foreground = "none"
+
+# both: still reverse, the colors swap once
+[[probe]]
+step = 1
+row = 0
+col = 9
+reverse = true
+foreground = 0xff0000
+
+# plain
+[[probe]]
+step = 1
+row = 0
+col = 14
+reverse = false

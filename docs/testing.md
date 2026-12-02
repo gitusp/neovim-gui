@@ -93,11 +93,12 @@ bold = true
 - nvim は、作業ディレクトリを `/`、`LANG` と `LC_ALL` を `en_US.UTF-8`、XDG のディレクトリと `NVIM_LOG_FILE` を一時ディレクトリにして動かす。
 - 手順は、要求への返事が届き、その後 nvim が 200 ms 何も書かなくなったら終わる。手順 0 は、`nvim_ui_attach` と `nvim_exec_lua` のそれぞれでこれを待つ。`nvim_set_client_info` と `nvim_get_api_info` では返事だけを待つ。`nvim_ui_attach` が届くまで、nvim は要求への返事のほかに何も書かない。nvim 0.12.6 を、各シナリオの起動引数で 3 回ずつ、合わせて 33 回起動して確かめた。`nvim_set_client_info` の返事の後、attach せずに 1 秒待つと、nvim が書いたバイトは 33 回とも 0 だった。全シナリオを 5 回記録したとき、要求から最初の出力までは最大 30.3 ms、手順の中の出力の間隔は最大 18.6 ms だった。200 ms はその 6 倍以上である。
 - `probe` は、その手順の後の状態について、期待値を要件から手で書いたものである。書いた項目だけを比べる。
-	- `foreground`、`background`、`special` は色の整数か、色が指定されていないことを表す `"none"` を書く。`bold` などの属性は真偽値を書く。これらは `Ui::hl(row, col)` と比べるので、`row` と `col` が必要である。
+	- `foreground`、`background`、`special` は色の整数か、色が指定されていないことを表す `"none"` を書く。`bold`、`italic`、`underline`、`undercurl`、`strikethrough`、`reverse`、`dim`、`conceal`、`overline` は真偽値を書く。これらは `Ui::hl(row, col)` と比べるので、`row` と `col` が必要である。
 	- `default_colors = [fg, bg, sp]` は `Ui::default_colors` と比べる。
 	- `title` は `Ui::title` と比べる。
 	- `cursor_shape` は `"block"`、`"horizontal N"`、`"vertical N"` のどれかを書き、`Ui::cursor_shape` と比べる。`N` は `cell_percentage` である。
-	- `golden.py` は、記録したバイト列を再生した結果が probe と一致することも確かめる。
+	- `cursor_blend` は `Ui::cursor_hl` の `blend` の整数を書く。`Ui::cursor_hl` が `None` なら `"none"` を書く。
+	- `golden.py` は、記録したバイト列を再生した結果が probe と一致することも確かめる。再生器も、[spec.md の core の公開 API](spec.md#core-の公開-api) の規則で属性を読む。たとえば `underdouble` は `underline` として読む。
 - `terminal` のシナリオは `laststatus=0` にする。statusline にプロセスの番号が出て、記録のたびに変わるからである。
 - `:confirm` の問い合わせの間、nvim は要求を処理するたびに cmdline を描き直し、問い合わせの文を消す。期待値の問い合わせも要求なので、その描き直しは次の手順の `NN.msgpack` の先頭に入る。描き直しが返事と同じ読み取りで届くか、後の読み取りで届くかは、実行ごとに変わる。どちらでも同じ手順に入るので、記録は変わらない。nvim 0.12.6、40x8、`cmdheight=3` で測った。要求を送った 140 回 (期待値の問い合わせで 60 回、`return 1` だけの Lua で 80 回) のすべてで描き直しが届いた。要求を送らなかった 20 回では、0.5 秒待っても届かなかった。
 - `confirm` のシナリオは `cmdheight=3` にする。問い合わせが cmdline の行に収まらないと、メッセージの上に区切りの行が出る。`screenstring()` はその行を返さず、下のウィンドウの `~` を返す。nvim 0.12.6 で、`cmdheight=1` のときに 1 回確かめた。
@@ -161,6 +162,11 @@ linespace 0
 | `cmdline` | `:`、`/`、`?`、`input()`、`:` の中の `<C-r>=` で、cmdline の種類が変わる。`/` で日本語を検索する。cmdline のカーソル | R2.4, R3.1, R3.13 |
 | `float` | 枠付きのフローティングウィンドウ。grid 1 に合成される | R2.4 |
 | `highlight` | 色と属性を `probe` で確かめる。既定の色も確かめる | R4.4 |
+| `underlines` | `underdouble`、`underdotted`、`underdashed` のセルは、`underline` が true で、`undercurl` が false になる。3 つの種類を同時に渡した hl も同じである | R4.4 |
+| `standout` | `standout` のセルは `reverse` が true になる。`reverse` と同時でも true である | R4.4 |
+| `conceal` | extmark の hl に `conceal` を付けると、そのセルの `conceal` が true になる。`nvim_set_hl` で hl を空にすると false に戻る | R4.4 |
+| `overline` | `overline` のセルは `overline` が true で、ほかのセルは false である | R4.4 |
+| `cursor_blend` | `guicursor` の hl の `blend` を `cursor_blend` で確かめる。oil.nvim と同じ `blend` が 100 の hl、`blend` が 50 の hl、`blend` のない hl、既定の `guicursor` の 4 つである | R4.12 |
 | `guifont` | 起動中に設定した `guifont` と `linespace` | R5.1, R5.2 |
 | `terminal` | `:terminal cat` で terminal モードに入る | R2.4, R3.1 |
 | `title` | `set title titlestring=…` で `set_title` を通す | R6.3 |

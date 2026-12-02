@@ -61,7 +61,7 @@ pub struct Metrics {
     pub underline: i32,
     /// The strikethrough's top edge, from the cell's top edge.
     pub strikethrough: i32,
-    /// The thickness of both lines, at least 1.
+    /// The thickness of the underline, strikethrough, and overline, at least 1.
     pub thickness: i32,
     /// The thin box drawing line's thickness, at least 1 (spec.md 「罫線」).
     pub box_line: i32,
@@ -90,15 +90,17 @@ pub fn build(ui: &Ui, metrics: &Metrics, glyphs: &mut impl Glyphs) -> Vec<Instan
             if colors.bg != bg {
                 backgrounds.push(Instance::solid(cell.rect(false), colors.bg));
             }
-            text(
-                metrics,
-                glyphs,
-                ui.cell(row, col),
-                (hl.bold, hl.italic),
-                cell.rect(wide(ui, (row, col))),
-                colors.fg,
-                &mut texts,
-            );
+            if !hl.conceal {
+                text(
+                    metrics,
+                    glyphs,
+                    ui.cell(row, col),
+                    (hl.bold, hl.italic),
+                    cell.rect(wide(ui, (row, col))),
+                    colors.fg,
+                    &mut texts,
+                );
+            }
             let line = |top: i32| {
                 let y = cell.y0 + top as f32;
                 [cell.x0, y, cell.x1 - cell.x0, metrics.thickness as f32]
@@ -114,6 +116,9 @@ pub fn build(ui: &Ui, metrics: &Metrics, glyphs: &mut impl Glyphs) -> Vec<Instan
             if hl.strikethrough {
                 lines.push(Instance::solid(line(metrics.strikethrough), colors.fg));
             }
+            if hl.overline {
+                lines.push(Instance::solid(line(0), colors.fg));
+            }
         }
     }
     backgrounds.extend(texts);
@@ -127,7 +132,8 @@ pub fn build(ui: &Ui, metrics: &Metrics, glyphs: &mut impl Glyphs) -> Vec<Instan
 fn cursor(ui: &Ui, metrics: &Metrics, glyphs: &mut impl Glyphs) -> Vec<Instance> {
     let (row, col) = ui.cursor();
     let (cols, rows) = ui.size();
-    if ui.busy() || row >= rows || col >= cols {
+    let hidden = ui.cursor_hl().is_some_and(|hl| hl.blend == 100);
+    if ui.busy() || hidden || row >= rows || col >= cols {
         return Vec::new();
     }
     let (fg, bg, _) = ui.default_colors();
@@ -144,7 +150,7 @@ fn cursor(ui: &Ui, metrics: &Metrics, glyphs: &mut impl Glyphs) -> Vec<Instance>
     let shape = ui.cursor_shape();
     let wide = wide(ui, (row, col));
     let mut instances = vec![Instance::solid(cursor_rect(shape, &cell, wide), cursor_bg)];
-    if shape == CursorShape::Block {
+    if shape == CursorShape::Block && !hl.conceal {
         text(
             metrics,
             glyphs,
@@ -1056,6 +1062,103 @@ mod tests {
     }
 
     #[test]
+    fn conceal_hides_the_glyph_but_keeps_the_background_and_lines() {
+        let conceal = ("conceal", Value::Bool(true));
+        let hls = vec![
+            (
+                1,
+                map(&[
+                    conceal.clone(),
+                    ("background", int(0x00ff00)),
+                    ("underline", Value::Bool(true)),
+                ]),
+            ),
+            (
+                5,
+                map(&[
+                    conceal,
+                    ("foreground", int(0x111111)),
+                    ("background", int(0x00ffff)),
+                ]),
+            ),
+        ];
+        let mut ui = ui(DEFAULTS, hls, vec![cell("a", 1), cell("b", 0)]);
+        let frame = build(&ui, &METRICS, &mut glyphs(METRICS));
+
+        let glyphs: Vec<_> = of_kind(&frame, Kind::Mask)
+            .iter()
+            .map(|i| (i.rect[0], i.color))
+            .collect();
+        assert_eq!(glyphs, [(12.0, rgba(0xe0e0e0))]);
+        assert_eq!(
+            kinds_rects_colors(&of_kind(&frame, Kind::Solid)),
+            [
+                (Kind::Solid, [0.0, 0.0, 10.0, 20.0], rgba(0x00ff00)),
+                (Kind::Solid, [0.0, 17.0, 10.0, 1.0], rgba(0xe0e0e0)),
+            ]
+        );
+
+        // The Block cursor does not draw the concealed glyph again.
+        cursor_at(&mut ui, (0, 0), 0);
+        assert_eq!(
+            cursor_of(&mut ui),
+            [(Kind::Solid, [0.0, 0.0, 10.0, 20.0], rgba(0xe0e0e0))]
+        );
+        cursor_at(&mut ui, (0, 0), 3);
+        assert_eq!(
+            cursor_of(&mut ui),
+            [(Kind::Solid, [0.0, 0.0, 10.0, 20.0], rgba(0x00ffff))]
+        );
+        // The cell's hl decides, not cursor_hl.
+        cursor_at(&mut ui, (0, 1), 3);
+        assert_eq!(
+            cursor_of(&mut ui),
+            [
+                (Kind::Solid, [10.0, 0.0, 10.0, 20.0], rgba(0x00ffff)),
+                (Kind::Mask, [12.0, 3.0, 6.0, 14.0], rgba(0x111111)),
+            ]
+        );
+    }
+
+    #[test]
+    fn overline_runs_along_the_cell_top_in_the_reversed_foreground() {
+        let metrics = Metrics {
+            thickness: 2,
+            ..METRICS
+        };
+        let overline = ("overline", Value::Bool(true));
+        let ui = ui(
+            DEFAULTS,
+            vec![
+                (1, map(&[("overline", Value::Bool(true))])),
+                (
+                    2,
+                    map(&[
+                        overline.clone(),
+                        ("foreground", int(0xff0000)),
+                        ("reverse", Value::Bool(true)),
+                    ]),
+                ),
+                (3, map(&[overline, ("special", int(0x0000ff))])),
+            ],
+            vec![cell("a", 1), cell("b", 2), cell("c", 3), cell("d", 0)],
+        );
+        let frame = build(&ui, &metrics, &mut glyphs(metrics));
+
+        assert_eq!(
+            kinds_rects_colors(&of_kind(&frame, Kind::Solid)),
+            [
+                (Kind::Solid, [10.0, 0.0, 10.0, 20.0], rgba(0xff0000)),
+                (Kind::Solid, [0.0, 0.0, 10.0, 2.0], rgba(0xe0e0e0)),
+                // Reverse swaps first, so the line takes the default background.
+                (Kind::Solid, [10.0, 0.0, 10.0, 2.0], rgba(0x202020)),
+                // Like strikethrough, it takes the foreground, not special.
+                (Kind::Solid, [20.0, 0.0, 10.0, 2.0], rgba(0xe0e0e0)),
+            ]
+        );
+    }
+
+    #[test]
     fn a_wide_cell_centers_its_glyph_on_two_cells() {
         let ui = ui(
             DEFAULTS,
@@ -1197,6 +1300,41 @@ mod tests {
         // The cursor can sit past the grid between a grid_resize and the next grid_cursor_goto.
         cursor_at(&mut ui, (5, 9), 0);
         assert_eq!(build(&ui, &METRICS, &mut glyphs(METRICS)), hidden);
+    }
+
+    #[test]
+    fn a_cursor_hl_with_blend_100_hides_the_cursor() {
+        let with_blend = |blend: i64| {
+            let hls = vec![(
+                5,
+                map(&[("background", int(0x00ffff)), ("blend", int(blend))]),
+            )];
+            let mut ui = ui(DEFAULTS, hls, vec![cell("a", 0), cell("b", 5)]);
+            cursor_at(&mut ui, (0, 0), 3);
+            ui
+        };
+
+        let mut ui = with_blend(100);
+        assert_eq!(cursor_of(&mut ui), []);
+        // A grid cell ignores blend, so b still draws its background and glyph.
+        let cells = build(&ui, &METRICS, &mut glyphs(METRICS));
+        assert_eq!(
+            kinds_rects_colors(&cells),
+            [
+                (Kind::Solid, [10.0, 0.0, 10.0, 20.0], rgba(0x00ffff)),
+                (Kind::Mask, [2.0, 3.0, 6.0, 14.0], rgba(0xe0e0e0)),
+                (Kind::Mask, [12.0, 3.0, 6.0, 14.0], rgba(0xe0e0e0)),
+            ]
+        );
+
+        let mut ui = with_blend(99);
+        assert_eq!(
+            cursor_of(&mut ui),
+            [
+                (Kind::Solid, [0.0, 0.0, 10.0, 20.0], rgba(0x00ffff)),
+                (Kind::Mask, [2.0, 3.0, 6.0, 14.0], rgba(0xe0e0e0)),
+            ]
+        );
     }
 
     fn kinds_rects_colors(frame: &[Instance]) -> Vec<(Kind, [f32; 4], [f32; 4])> {

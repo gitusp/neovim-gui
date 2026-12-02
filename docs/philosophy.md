@@ -8,6 +8,8 @@ macOS 専用の、ほぼ何もしない Neovim GUI を作る。
 
 今までは WezTerm の中で nvim を使ってきた。これからは逆に、nvim を主役にして、terminal は nvim の `:terminal` で使う。タブ、分割、terminal、色、カーソルの形は nvim がすでに持っている。GUI は nvim を画面とキーボードにつなぐだけにする。
 
+ハイライトの属性は、nvim の TUI が terminal に描かせるのと同じ範囲で描く。例外は、アニメーションになる `blink` だけである ([spec.md の描かない属性](spec.md#描かない属性-r44))。
+
 ## GUI を作る理由は 1 つ
 
 terminal の中の nvim と比べて、GUI にしかできないことは 1 つだけある。nvim のモードを知った上で、キーを IME に通すか決めることだ。

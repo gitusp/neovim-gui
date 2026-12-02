@@ -1,0 +1,35 @@
+description = "conceal を付けた hl と、外した hl"
+requirements = ["R4.4"]
+size = [40, 6]
+
+[[step]]
+lua = '''
+vim.api.nvim_set_hl(0, 'GoldenConceal', { conceal = true })
+vim.api.nvim_buf_set_lines(0, 0, -1, false, { 'hidden plain' })
+local ns = vim.api.nvim_create_namespace('golden')
+vim.api.nvim_buf_set_extmark(0, ns, 0, 0, { end_col = 6, hl_group = 'GoldenConceal' })
+'''
+
+[[step]]
+lua = "vim.api.nvim_set_hl(0, 'GoldenConceal', {})"
+
+# hidden
+[[probe]]
+step = 1
+row = 0
+col = 0
+conceal = true
+
+# plain
+[[probe]]
+step = 1
+row = 0
+col = 7
+conceal = false
+
+# hidden, after the hl is cleared
+[[probe]]
+step = 2
+row = 0
+col = 0
+conceal = false

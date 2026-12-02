@@ -1,0 +1,26 @@
+description = "overline の hl"
+requirements = ["R4.4"]
+size = [40, 6]
+
+[[step]]
+lua = '''
+vim.api.nvim_set_hl(0, 'GoldenOver', { overline = true })
+vim.api.nvim_buf_set_lines(0, 0, -1, false, { 'over plain' })
+local ns = vim.api.nvim_create_namespace('golden')
+vim.api.nvim_buf_set_extmark(0, ns, 0, 0, { end_col = 4, hl_group = 'GoldenOver' })
+'''
+
+# over
+[[probe]]
+step = 1
+row = 0
+col = 0
+overline = true
+underline = false
+
+# plain
+[[probe]]
+step = 1
+row = 0
+col = 5
+overline = false
