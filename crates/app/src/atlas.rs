@@ -121,7 +121,6 @@ impl Atlas {
                 let glyph = self.insert(&bitmap);
                 if glyph.is_none() && self.fits_cleared(&bitmap) {
                     self.full = true;
-                    return Err(Full);
                 }
                 glyph
             }
@@ -258,6 +257,11 @@ mod tests {
             .map(String::from)
             .find(|text| atlas.glyph(text, false, false).is_none() && atlas.full())
             .expect("the printable ASCII glyphs at 400 points fill the atlas");
+        assert_eq!(
+            atlas.glyphs[0].get(&unfit),
+            Some(&None),
+            "{unfit} finds no room until the clear, so the atlas remembers it"
+        );
         atlas.clear();
         assert!(!atlas.full());
         assert!(
