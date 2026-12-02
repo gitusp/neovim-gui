@@ -105,7 +105,7 @@ fn checks() {
     // the main queue while this block holds the main thread, so one turn of the run loop draws
     // both. The window must show the second with no further event (D19).
     let took = main_thread(|mtm| {
-        let took = press_on(mtm, CMD_R);
+        let took = press_on(mtm, cmd('r'));
         thread::sleep(Duration::from_millis(200));
         took
     });
@@ -140,7 +140,7 @@ fn checks() {
     press(ESC);
     wait("Esc leaves the cmdline", |ui| ui.mode() == "normal");
 
-    assert!(press(CMD_S), "performKeyEquivalent: takes Cmd+s");
+    assert!(press(cmd('s')), "performKeyEquivalent: takes Cmd+s");
     wait("<D-s> reaches nvim", |ui| ui.title() == "cmd-s");
     assert!(press(CTRL_TAB), "performKeyEquivalent: takes Ctrl+Tab");
     wait("<C-Tab> reaches nvim", |ui| ui.title() == "ctrl-tab");
@@ -211,7 +211,7 @@ fn checks() {
     wait_for_image("the preedit ▽あ shows after 漢字", |image| {
         after.off_background(image, 0.0..4.0, 10.5) > 0
     });
-    press(CMD_E);
+    press(cmd('e'));
     wait("a raw <D-e> leaves insert mode", |ui| ui.mode() == "normal");
     assert!(
         !has_marked_text(),
@@ -274,7 +274,7 @@ fn checks() {
         "firstRectForCharacterRange gives the moved preedit's first cell {fifth:?}: {moved:?}"
     );
     println!("ok: firstRectForCharacterRange gives the first cell of a preedit moved left");
-    press(CMD_E);
+    press(cmd('e'));
     wait("a raw <D-e> leaves insert mode over かな", |ui| {
         ui.mode() == "normal"
     });
@@ -310,7 +310,7 @@ fn checks() {
         (size.width / 2.0, size.height / 2.0)
     });
     let pressed = Instant::now();
-    assert!(press(CMD_J), "performKeyEquivalent: takes Cmd+j");
+    assert!(press(cmd('j')), "performKeyEquivalent: takes Cmd+j");
     wait_for_window_within(
         "the window shows the background that <D-j> sets after its 2 s wait",
         center,
@@ -320,7 +320,7 @@ fn checks() {
     );
 
     let window = main_thread(|_| with_ui(|ui| ui.size()));
-    assert!(press(CMD_G), "performKeyEquivalent: takes Cmd+g");
+    assert!(press(cmd('g')), "performKeyEquivalent: takes Cmd+g");
     wait(
         "the grid goes back to the window's size after set columns and lines",
         |ui| ui.title() == "resized" && ui.size() == window,
@@ -672,36 +672,6 @@ const CTRL_TAB: Key = Key {
     chars_ignoring_mods: "\t",
     flags: NSEventModifierFlags::Control,
 };
-const CMD_S: Key = Key {
-    code: 0x01,
-    chars: "s",
-    chars_ignoring_mods: "s",
-    flags: NSEventModifierFlags::Command,
-};
-const CMD_R: Key = Key {
-    code: 0x0F,
-    chars: "r",
-    chars_ignoring_mods: "r",
-    flags: NSEventModifierFlags::Command,
-};
-const CMD_J: Key = Key {
-    code: 0x26,
-    chars: "j",
-    chars_ignoring_mods: "j",
-    flags: NSEventModifierFlags::Command,
-};
-const CMD_G: Key = Key {
-    code: 0x05,
-    chars: "g",
-    chars_ignoring_mods: "g",
-    flags: NSEventModifierFlags::Command,
-};
-const CMD_E: Key = Key {
-    code: 0x0E,
-    chars: "e",
-    chars_ignoring_mods: "e",
-    flags: NSEventModifierFlags::Command,
-};
 
 /// A key that types `c` on a US keyboard.
 fn char_key(c: char) -> Key {
@@ -711,10 +681,12 @@ fn char_key(c: char) -> Key {
         'c' => (0x08, "c", NONE),
         'd' => (0x02, "d", NONE),
         'e' => (0x0E, "e", NONE),
+        'g' => (0x05, "g", NONE),
         'j' => (0x26, "j", NONE),
         'm' => (0x2E, "m", NONE),
         'n' => (0x2D, "n", NONE),
         'o' => (0x1F, "o", NONE),
+        'r' => (0x0F, "r", NONE),
         's' => (0x01, "s", NONE),
         't' => (0x11, "t", NONE),
         'w' => (0x0D, "w", NONE),
@@ -727,6 +699,14 @@ fn char_key(c: char) -> Key {
         chars,
         chars_ignoring_mods: chars,
         flags,
+    }
+}
+
+/// Cmd with the key that types `c`.
+fn cmd(c: char) -> Key {
+    Key {
+        flags: NSEventModifierFlags::Command,
+        ..char_key(c)
     }
 }
 
