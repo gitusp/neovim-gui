@@ -598,17 +598,15 @@ fn box_lines(
             let size = metrics.arc_size() as f32;
             let [x0, x1] = band(x, width, t);
             let [y0, y1] = band(y, height, t);
-            let left = if corner.right { x0 } else { x1 - size };
-            let top = if corner.down { y0 } else { y1 - size };
             let across = if corner.right {
-                [left + size, x + width]
+                [x0 + size, x + width]
             } else {
-                [x, left]
+                [x, x1 - size]
             };
             let along = if corner.down {
-                [top + size, y + height]
+                [y0 + size, y + height]
             } else {
-                [y, top]
+                [y, y1 - size]
             };
             fill(across, [y0, y1]);
             fill([x0, x1], along);
