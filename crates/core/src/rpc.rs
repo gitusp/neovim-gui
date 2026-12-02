@@ -3,6 +3,7 @@ mod msgpack;
 pub use msgpack::Value;
 
 const CMDTYPE_HOOK_LUA: &str = include_str!("cmdtype_hook.lua");
+const OPEN_LUA: &str = include_str!("open.lua");
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Message {
@@ -84,6 +85,7 @@ pub enum Request {
     Input(String),
     Command(String),
     SetFocus(bool),
+    Open(Vec<String>),
 }
 
 pub fn encode(id: u32, request: &Request) -> Vec<u8> {
@@ -124,6 +126,13 @@ pub fn encode(id: u32, request: &Request) -> Vec<u8> {
         Request::Input(keys) => ("nvim_input", vec![str(keys)]),
         Request::Command(command) => ("nvim_command", vec![str(command)]),
         Request::SetFocus(gained) => ("nvim_ui_set_focus", vec![Value::Bool(*gained)]),
+        Request::Open(paths) => (
+            "nvim_exec_lua",
+            vec![
+                str(OPEN_LUA),
+                Value::Array(vec![Value::Array(paths.iter().map(|p| str(p)).collect())]),
+            ],
+        ),
     };
     let message = Value::Array(vec![
         Value::Int(0),
