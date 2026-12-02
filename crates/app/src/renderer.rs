@@ -460,4 +460,37 @@ mod tests {
         renderer.draw(&ui, None);
         assert_eq!(drawn(&renderer), Some(from_a_new_atlas(&large, 2.0)));
     }
+
+    #[test]
+    fn the_layer_has_the_default_background_from_the_first_frame_on() {
+        // The layer has no size, so nothing reaches the screen.
+        let layer = CAMetalLayer::new();
+        let font = Font::load("Menlo:h12", 0);
+        let mut renderer = Renderer::new(Gpu::new(), layer.clone(), &font, 1.0);
+        let srgb = |r: f64, g: f64, b: f64| CGColor::new_srgb(r, g, b, 1.0);
+
+        // nvim has set no colors, so the default background is black.
+        let mut ui = ui(&[]);
+        renderer.draw(&ui, None);
+        assert_eq!(
+            layer.backgroundColor().as_deref(),
+            Some(&*srgb(0.0, 0.0, 0.0))
+        );
+
+        let event = |name: &str, args: Vec<Value>| {
+            Value::Array(vec![Value::Str(name.to_owned()), Value::Array(args)])
+        };
+        let colors = [0xffffff, 0xff00ff, 0xff0000, 0, 0]
+            .map(Value::Int)
+            .to_vec();
+        ui.handle(&Message::Notification {
+            method: "redraw".to_owned(),
+            params: vec![event("default_colors_set", colors), event("flush", vec![])],
+        });
+        renderer.draw(&ui, None);
+        assert_eq!(
+            layer.backgroundColor().as_deref(),
+            Some(&*srgb(1.0, 0.0, 1.0))
+        );
+    }
 }
