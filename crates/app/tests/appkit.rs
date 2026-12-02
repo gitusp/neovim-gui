@@ -188,11 +188,9 @@ fn checks() {
     // the window right after the commit. か covers columns 1 and 2 of row 2. Column 0 holds
     // nvim's cursor (R4.9).
     let changed = main_thread(|mtm| {
-        let window = grid_window(mtm);
         insert_text_on(mtm, "漢字");
         thread::sleep(Duration::from_millis(200));
-        let image = window_image(window.windowNumber(), window.frame().size.width);
-        start.off_background(&image, 1.0..3.0, 10.5)
+        start.off_background(&window_image(), 1.0..3.0, 10.5)
     });
     assert!(
         changed > 0,
@@ -459,12 +457,7 @@ fn wait_for_window_within(
     limit: Duration,
 ) {
     loop {
-        let (number, width) = main_thread(|mtm| {
-            assert!(!NSApplication::sharedApplication(mtm).isActive());
-            let window = grid_window(mtm);
-            (window.windowNumber(), window.frame().size.width)
-        });
-        let shown = window_image(number, width).color(point);
+        let shown = window_image().color(point);
         let late = start.elapsed() > limit;
         if shown == color && !late {
             break;
@@ -483,12 +476,7 @@ fn wait_for_window_within(
 fn wait_for_image(what: &str, done: impl Fn(&WindowImage) -> bool) {
     let start = Instant::now();
     loop {
-        let (number, width) = main_thread(|mtm| {
-            assert!(!NSApplication::sharedApplication(mtm).isActive());
-            let window = grid_window(mtm);
-            (window.windowNumber(), window.frame().size.width)
-        });
-        if done(&window_image(number, width)) {
+        if done(&window_image()) {
             break;
         }
         assert!(start.elapsed() <= WAIT, "no {what} within {WAIT:?}");
@@ -555,9 +543,14 @@ impl WindowImage {
     }
 }
 
-/// The window server's image of the window `number`, which is `width` points wide. It runs on
-/// any thread, so a block that holds the main thread can call it.
-fn window_image(number: isize, width: f64) -> WindowImage {
+/// The window server's image of the GUI's window. A block that holds the main thread can call it
+/// too. Every image also asserts that the app is not active.
+fn window_image() -> WindowImage {
+    let (number, width) = main_thread(|mtm| {
+        assert!(!NSApplication::sharedApplication(mtm).isActive());
+        let window = grid_window(mtm);
+        (window.windowNumber(), window.frame().size.width)
+    });
     let null = CGRect::new(
         CGPoint::new(f64::INFINITY, f64::INFINITY),
         CGSize::new(0.0, 0.0),
