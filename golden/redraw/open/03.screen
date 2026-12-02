@@ -1,15 +1,15 @@
-size 80x8
+size 40x8
 cursor 0 0
 mode normal
 cmdtype 
 guifont SF Mono,Menlo,Monaco,Courier New,monospace
 linespace 0
 --
-|/tmp/it's a "file".txt                                                          |
-|/tmp/$(touch pwned) | %#*.txt                                                   |
-|/tmp/日本語の 名前.txt                                                          |
-|~                                                                               |
-|~                                                                               |
-|~                                                                               |
-|[No Name] [+]                                                 1,1            All|
-|                                                                                |
+|/tmp/it's a "file".txt                  |
+|/tmp/$(touch pwned) | %#*.txt           |
+|/tmp/日本語の 名前.txt                  |
+|~                                       |
+|~                                       |
+|~                                       |
+|[No Name] [+]         1,1            All|
+|                                        |

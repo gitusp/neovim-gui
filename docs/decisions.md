@@ -1632,19 +1632,15 @@ GUI が起動していないときにファイルを開くと、AppKit は `app.
 - GUI が `nested` を付けることはできない。autocmd を定義するのは init.lua だからである。spec.md の例は `nested = true` を付ける。
 - 開いたバッファの名前は、40 回ともパスと同じだった。名前は `fnameescape` を通して `:tabedit` に渡した。nvim は init.lua のディレクトリで動かし、そこにも `/` にも `pwned` のファイルはできなかった。
 
-### 警告の長さ
+### autocmd がないとき
 
-`NeovimGuiOpen` の autocmd がなければ、nvim に警告を出させる。GUI は、届いたファイルを黙って捨てない ([D40](#d40-gui-の起動引数を-nvim-に渡さない) で起動引数を断るのと同じ考えである)。
+`NeovimGuiOpen` の autocmd がなければ、何も起こらない。GUI の責務は、イベントを起こすところまでである。何かを開くかどうかも、init.lua が決める。`nvim_exec_autocmds` は、合う autocmd がなければ、エラーもメッセージも出さない。2026-12-02 に、nvim 0.12.6 で 3 回確かめた。3 回とも、返事のエラーは nil で、`:messages` は空で、モードは `n` のままだった。
 
-同じ条件で、autocmd を定義せずに `open.lua` を送り、`nvim_get_mode` で nvim が止まっているかを見た。各 10 回である。
+ほかに、autocmd がなければ警告を出す案を考えた。作っている途中の版は、`nvim_get_autocmds` で autocmd を探し、なければ 61 文字の警告を `vim.notify` で出していた。この案は採らない。
 
-| grid の列 | 61 文字の警告 |
-|---|---|
-| 80 | 10 回とも止まらなかった (`n`) |
-| 40 | 10 回とも hit-enter の問い合わせで止まった (`r`、`blocking`) |
-
-- 止まった nvim は、Enter が押されるまで、GUI の要求を処理しない。
-- パスの長さは決まっていない。パスを並べた警告は、1 行に収まるとは言えない。そのため、警告にはパスを入れない。
+- 警告が 1 行に収まらないと、nvim は hit-enter の問い合わせで止まる。止まった nvim は、Enter が押されるまで、GUI の要求を処理しない。途中の版を、上と同じ条件で、autocmd を定義せずに送った。80 列の grid では 10 回とも止まらず、40 列では 10 回とも止まった (`r`、`blocking`)。
+- `nvim_get_autocmds` は pattern を文字列のまま比べる。そのため、pattern が `*` の User autocmd があっても、警告を出してしまう。
+- 何もしないのは、[D40](#d40-gui-の起動引数を-nvim-に渡さない) で起動引数を断るのとは違う。起動引数は GUI が受け取って捨てていた。ファイルのパスは nvim に届いており、使うかどうかを init.lua が決める。
 
 ## 出典
 

@@ -6,12 +6,12 @@
     python3 tools/measure.py macism        # D6: starting macism, next to starting /usr/bin/true
     python3 tools/measure.py terminal      # D9: :terminal /usr/bin/seq 1 3000000 at three scrollback values
     python3 tools/measure.py discard-flush # D36: from the message that turns the route raw to the next flush
-    python3 tools/measure.py open          # D42: what a request at launch finds, nested, the warning
+    python3 tools/measure.py open          # D42: what a request at launch finds, and nested
 
 Every nvim runs as `nvim --embed --clean -n -i NONE` through golden.py's Nvim, attaches an
-80x24 UI with ext_linegrid and rgb, and quits at the end of its run. open also attaches 40x24
-for the warning, and gives nvim `-u` with an init.lua that it writes. Each run waits until the
-1-minute load average is 3 or less, and prints the load it started at. Standard library only.
+80x24 UI with ext_linegrid and rgb, and quits at the end of its run. open gives nvim `-u` with an
+init.lua that it writes. Each run waits until the 1-minute load average is 3 or less, and prints
+the load it started at. Standard library only.
 """
 
 import argparse
@@ -280,9 +280,9 @@ return { vim.v.vim_did_enter, tabs, vim.api.nvim_get_mode().mode }
 OPEN_NAMES = ["a.lua", "it's a \"file\" $(touch pwned) | %#*.lua"]
 
 
-def gui_start(nv, cols=80):
+def gui_start(nv):
     nv.request("nvim_set_client_info", "neovim-gui", {}, "msgpack-rpc", {}, {})
-    nv.request("nvim_ui_attach", cols, 24, {"ext_linegrid": True, "rgb": True})
+    nv.request(*ATTACH)
     return nv.request("nvim_get_api_info")
 
 
@@ -345,23 +345,6 @@ def open_files(runs):
                 tally(f"  {init}, {name}", results, loads)
         made = [str(p) for p in (tmp / "pwned", Path("/pwned")) if p.exists()]
         print(f"pwned: {', '.join(made) or 'not made'}", flush=True)
-
-    print("nvim_get_mode 0.5 s after open.lua finds no autocmd, 1 s after the GUI's first requests:", flush=True)
-    for cols in [80, 40]:
-        results, loads = [], []
-        for _ in range(runs):
-            loads.append(wait_for_load())
-            with golden.Nvim([]) as nv:
-                gui_start(nv, cols)
-                read_for(nv, 1.0)
-                nv.request("nvim_exec_lua", OPEN_LUA, [["/tmp/a.lua"]])
-                read_for(nv, 0.5)
-                index = nv.wait_response(nv.request("nvim_get_mode"), 0)
-                mode = nv.msgs[index][0][3]
-                # Enter ends the hit-enter prompt, so nvim takes the qa! that closes it.
-                nv.request("nvim_input", "<CR>")
-            results.append(str(mode))
-        tally(f"  {cols} columns", results, loads)
 
 
 def main():

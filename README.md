@@ -28,7 +28,7 @@ python3 tools/bundle.py
 
 ## Finder から開く
 
-Finder や Dock から開いたファイルのパスは、init.lua の User autocmd `NeovimGuiOpen` に届く。GUI は自分ではファイルを開かない。autocmd の例は [spec.md のファイルを開く](docs/spec.md#ファイルを開く-r8) にある。
+Finder や Dock から開いたファイルのパスは、init.lua の User autocmd `NeovimGuiOpen` に届く。GUI は自分ではファイルを開かない。autocmd がなければ、何も起こらない。autocmd の例は [spec.md のファイルを開く](docs/spec.md#ファイルを開く-r8) にある。
 
 ## ライセンス
 

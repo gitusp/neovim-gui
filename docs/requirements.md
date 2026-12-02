@@ -105,4 +105,4 @@
 | R8.1 | `.app` は、`public.data` のファイルを開けるアプリとして宣言する。既定のアプリを奪わないように、`LSHandlerRank` は `Alternate` にする。ディレクトリは宣言しない。 | M |
 | R8.2 | Finder の「このアプリケーションで開く」、Finder でのダブルクリック、Dock のアイコンへのドロップで届いたファイルを、GUI は自分では開かない。GUI はパスを、User autocmd `NeovimGuiOpen` の `data.paths` に入れて nvim に渡す。パスは shell にも Vim のコマンド行にも入れない。 | G, M |
 | R8.3 | 起動していない GUI でファイルを開いたときも、`NeovimGuiOpen` の autocmd は、init.lua が定義した後に起こる。 | M |
-| R8.4 | pattern が `NeovimGuiOpen` の User autocmd が 1 つもなければ、nvim は警告を 1 行表示し、ファイルを開かない。 | G |
+| R8.4 | pattern が `NeovimGuiOpen` の User autocmd がなければ、何も起こらない。GUI も nvim も、ファイルを開かず、メッセージも出さない。 | G |

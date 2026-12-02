@@ -1,13 +1,12 @@
-description = "NeovimGuiOpen の autocmd がないときの警告。autocmd を定義した後は、パスが変わらずに data.paths に届く"
+description = "NeovimGuiOpen の autocmd がないときは何も起こらない。autocmd を定義した後は、パスが変わらずに data.paths に届く"
 requirements = ["R8.2", "R8.4"]
-# 40 列では警告が 1 行に収まらず、hit-enter の問い合わせで止まる
-size = [80, 8]
+size = [40, 8]
 
 [[step]]
 open = ["/tmp/a.txt"]
 
 [[step]]
-lua = "vim.api.nvim_create_autocmd('User', { pattern = 'NeovimGuiOpen', callback = function(ev) vim.api.nvim_buf_set_lines(0, 0, -1, false, ev.data.paths) end }) vim.cmd.echo('\"\"')"
+lua = "vim.api.nvim_create_autocmd('User', { pattern = 'NeovimGuiOpen', callback = function(ev) vim.api.nvim_buf_set_lines(0, 0, -1, false, ev.data.paths) end })"
 
 [[step]]
 open = ["/tmp/it's a \"file\".txt", "/tmp/$(touch pwned) | %#*.txt", "/tmp/日本語の 名前.txt"]
