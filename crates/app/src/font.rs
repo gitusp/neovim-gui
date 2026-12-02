@@ -15,7 +15,7 @@ use objc2_core_text::{
     CTFont, CTFontDescriptor, CTFontOrientation, CTFontSymbolicTraits, kCTFontNameAttribute,
 };
 
-use crate::frame::{Corner, Metrics};
+use crate::frame::{Corner, Diagonal, Metrics};
 
 /// nvim 0.12.6's default `guifont`. It sizes the first grid, before nvim reports its own value.
 pub const STARTUP_GUIFONT: &str = "SF Mono,Menlo,Monaco,Courier New,monospace";
@@ -303,6 +303,46 @@ pub fn arc(corner: Corner, metrics: &Metrics) -> Option<Bitmap> {
         pixels,
         offset: (0, 0),
         advance: side,
+        color: false,
+    })
+}
+
+/// The lines of `diagonal` across a span `width` pixels wide, in an image that reaches `e` pixels
+/// past the cell's top and bottom edges (spec.md 「罫線」). Its offset is from the span's top left.
+/// None when CoreGraphics cannot make the bitmap.
+pub fn diagonal(diagonal: Diagonal, width: u32, metrics: &Metrics) -> Option<Bitmap> {
+    let (w, h) = (f64::from(width), f64::from(metrics.cell.1));
+    let thickness = f64::from(metrics.box_line);
+    let e = (thickness * w.hypot(h) / (2.0 * w)).ceil();
+    // Each line as its y at the span's left and right edges. CoreGraphics puts y = 0 at the bottom
+    // row.
+    let (bottom, top) = (e, e + h);
+    let lines: &[(f64, f64)] = match diagonal {
+        Diagonal::Rising => &[(bottom, top)],
+        Diagonal::Falling => &[(top, bottom)],
+        Diagonal::Cross => &[(bottom, top), (top, bottom)],
+    };
+    let height = (h + 2.0 * e) as usize;
+    let pixels = draw(width as usize, height, |context| {
+        let context = Some(context);
+        CGContext::set_rgb_stroke_color(context, 1.0, 1.0, 1.0, 1.0);
+        CGContext::set_line_width(context, thickness);
+        CGContext::set_line_cap(context, CGLineCap::Butt);
+        // A butt cap reaches less than thickness / 2 along x, so both caps fall outside the image.
+        let past = thickness;
+        for &(left, right) in lines {
+            let slope = (right - left) / w;
+            CGContext::move_to_point(context, -past, left - slope * past);
+            CGContext::add_line_to_point(context, w + past, right + slope * past);
+        }
+        CGContext::stroke_path(context);
+    })?;
+    Some(Bitmap {
+        width: width as usize,
+        height,
+        pixels,
+        offset: (0, -(e as i32)),
+        advance: w,
         color: false,
     })
 }
@@ -623,6 +663,118 @@ mod tests {
                 0.0,
                 "the far corner"
             );
+        }
+    }
+
+    fn alpha(bitmap: &Bitmap, x: usize, y: usize) -> f64 {
+        f64::from(bitmap.pixels[(y * bitmap.width + x) * 4 + 3]) / 255.0
+    }
+
+    #[test]
+    fn diagonals_in_diagonal_neighbors_meet_with_even_ink_at_the_row_boundary() {
+        let menlo = Font::load("Menlo:h12", 0);
+        for (scale, cells) in [(2.0, 1), (1.0, 1), (2.0, 2)] {
+            let metrics = menlo.metrics(scale);
+            let (w, h) = (metrics.cell.0 * cells, metrics.cell.1);
+            let t = f64::from(metrics.box_line);
+            let length = f64::from(w).hypot(f64::from(h));
+            let e = (t * length / (2.0 * f64::from(w))).ceil() as usize;
+            let (w, h) = (w as usize, h as usize);
+            // The cells as (row, column): ╱ in the bottom left and the top right, and ╲ in the top
+            // left and the bottom right.
+            for (kind, cells) in [
+                (Diagonal::Rising, [(1, 0), (0, 1)]),
+                (Diagonal::Falling, [(0, 0), (1, 1)]),
+            ] {
+                let case = format!("{kind:?} {w} pixels wide at scale {scale}");
+                let line = diagonal(kind, w as u32, &metrics).unwrap();
+                assert_eq!(
+                    (line.width, line.height, line.offset),
+                    (w, h + 2 * e, (0, -(e as i32))),
+                    "{case}"
+                );
+                // From e rows above the top cell to e rows below the bottom cell.
+                let mut canvas = vec![vec![0.0; 2 * w]; 2 * h + 2 * e];
+                for (row, col) in cells {
+                    for y in 0..line.height {
+                        for x in 0..w {
+                            canvas[row * h + y][col * w + x] += alpha(&line, x, y);
+                        }
+                    }
+                }
+                for y in e..2 * h - e {
+                    let pixels = &canvas[y + e];
+                    let ink: f64 = pixels.iter().sum();
+                    let center = pixels
+                        .iter()
+                        .enumerate()
+                        .map(|(x, a)| a * (x as f64 + 0.5))
+                        .sum::<f64>()
+                        / ink;
+                    let across = (y as f64 + 0.5) * w as f64 / h as f64;
+                    let on_line = match kind {
+                        Diagonal::Rising => 2.0 * w as f64 - across,
+                        _ => across,
+                    };
+                    assert!(
+                        (ink - t * length / h as f64).abs() < 0.02,
+                        "{case}, row {y}: {ink:.3} pixels of ink"
+                    );
+                    assert!(
+                        (center - on_line).abs() < 0.1,
+                        "{case}, row {y}: centered at {center:.3}, not {on_line:.3}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_thick_diagonal_in_a_tiny_cell_keeps_its_whole_band() {
+        let base = Font::load("Menlo:h12", 0).metrics(1.0);
+        for (cell, t) in [((1, 1), 4), ((1, 10), 4), ((3, 1), 7), ((2, 3), 5)] {
+            let metrics = Metrics {
+                cell,
+                box_line: t,
+                ..base
+            };
+            let (w, h) = cell;
+            let band = f64::from(t) * f64::from(w).hypot(f64::from(h));
+            for kind in [Diagonal::Rising, Diagonal::Falling] {
+                let line = diagonal(kind, w, &metrics).unwrap();
+                let ink: f64 = (0..line.height)
+                    .flat_map(|y| (0..line.width).map(move |x| (x, y)))
+                    .map(|(x, y)| alpha(&line, x, y))
+                    .sum();
+                assert!(
+                    (ink / band - 1.0).abs() < 0.01,
+                    "{kind:?} in {cell:?} with t = {t}: {ink:.3} pixels of ink, not {band:.3}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_cross_is_both_diagonals() {
+        let metrics = Font::load("Menlo:h12", 0).metrics(2.0);
+        let [rising, falling, cross] = [Diagonal::Rising, Diagonal::Falling, Diagonal::Cross]
+            .map(|kind| diagonal(kind, metrics.cell.0, &metrics).unwrap());
+        assert_eq!(
+            (cross.width, cross.height, cross.offset),
+            (rising.width, rising.height, rising.offset)
+        );
+        for y in 0..cross.height {
+            for x in 0..cross.width {
+                let (a, b, both) = (
+                    alpha(&rising, x, y),
+                    alpha(&falling, x, y),
+                    alpha(&cross, x, y),
+                );
+                assert!(
+                    a.max(b) <= both + 0.01 && both <= a + b + 0.01,
+                    "({x}, {y}): {a:.3} and {b:.3} make {both:.3}"
+                );
+            }
         }
     }
 

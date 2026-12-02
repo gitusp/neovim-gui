@@ -33,8 +33,9 @@ pub struct Instance {
 pub struct Glyph {
     /// x, y, width, and height in atlas pixels.
     pub atlas: [f32; 4],
-    /// From the pen on the baseline to the image's top left, in pixels. The undercurl's offset is
-    /// from the cell's top left instead, and an arc's curve has none, since its square places it.
+    /// From the pen on the baseline to the image's top left, in pixels. The undercurl's and a
+    /// diagonal's offsets are from the cell's top left instead, and an arc's curve has none, since
+    /// its square places it.
     pub offset: (i32, i32),
     /// The advance in pixels.
     pub advance: f64,
@@ -234,8 +235,7 @@ fn wide(ui: &Ui, (row, col): (u16, u16)) -> bool {
 
 /// One cell's text in `color` over `span`, the rect of the one or two cells it takes. A space
 /// draws nothing (spec.md 「描画」), a block element draws as rects that fill `span` (spec.md
-/// 「ブロック要素」), and a box drawing character as lines through the middle of `span` (spec.md
-/// 「罫線」).
+/// 「ブロック要素」), and a box drawing character as lines over `span` (spec.md 「罫線」).
 pub fn text(
     metrics: &Metrics,
     glyphs: &mut impl Glyphs,
@@ -329,6 +329,8 @@ pub enum BoxDrawing {
     Double(&'static [[usize; 4]]),
     /// A quarter circle that joins two thin arms.
     Arc(Corner),
+    /// Lines from corner to corner.
+    Diagonal(Diagonal),
 }
 
 /// Where an arc's two arms point: right or left, and down or up.
@@ -338,15 +340,26 @@ pub struct Corner {
     pub down: bool,
 }
 
+/// `╱`, `╲`, or `╳`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Diagonal {
+    Rising,
+    Falling,
+    Cross,
+}
+
 /// The atlas key of an image that the GUI draws, which is its shape and not the cell text (spec.md
 /// 「atlas」).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Drawn {
     Curve(Corner),
+    /// A diagonal across a span this many pixels wide: one cell, or two for the left half of a
+    /// wide character.
+    Diagonal(Diagonal, u32),
 }
 
-/// The shape of a cell whose text is one box drawing character, which leaves out the diagonals
-/// (spec.md 「罫線」). The arms follow the Unicode names.
+/// The shape of a cell whose text is one box drawing character (spec.md 「罫線」). The arms follow
+/// the Unicode names.
 pub fn box_drawing(text: &str) -> Option<BoxDrawing> {
     use BoxDrawing::{Arc, Arms, Dashes, Double};
     let shape = match only_char(text)? {
@@ -508,6 +521,9 @@ pub fn box_drawing(text: &str) -> Option<BoxDrawing> {
             right: true,
             down: false,
         }),
+        '╱' => BoxDrawing::Diagonal(Diagonal::Rising),
+        '╲' => BoxDrawing::Diagonal(Diagonal::Falling),
+        '╳' => BoxDrawing::Diagonal(Diagonal::Cross),
         '╴' => Arms([0, 0, 0, 1]),
         '╵' => Arms([1, 0, 0, 0]),
         '╶' => Arms([0, 1, 0, 0]),
@@ -609,6 +625,12 @@ fn box_lines(
                 out.push(Instance::image([left, top, size, size], &curve, color));
             }
         }
+        BoxDrawing::Diagonal(diagonal) => {
+            if let Some(line) = glyphs.drawn(Drawn::Diagonal(diagonal, width as u32)) {
+                let rect = [x, y + line.offset.1 as f32, width, line.atlas[3]];
+                out.push(Instance::image(rect, &line, color));
+            }
+        }
     }
 }
 
@@ -675,10 +697,11 @@ mod tests {
         box_line: 1,
     };
 
-    /// Hands out a 6x14 image per text, and `drawn_image` per drawn shape. The advance comes from
-    /// the table, or 10 (one cell).
+    /// Hands out a 6x14 image per text, and `drawn_image` per drawn shape if `shapes`. The advance
+    /// comes from the table, or 10 (one cell).
     struct FakeGlyphs {
         advances: Vec<(&'static str, f64)>,
+        shapes: bool,
     }
 
     impl Glyphs for FakeGlyphs {
@@ -701,7 +724,7 @@ mod tests {
         }
 
         fn drawn(&mut self, shape: Drawn) -> Option<Glyph> {
-            Some(drawn_image(shape))
+            self.shapes.then(|| drawn_image(shape))
         }
 
         fn undercurl(&mut self) -> Option<Glyph> {
@@ -717,17 +740,22 @@ mod tests {
     fn glyphs() -> FakeGlyphs {
         FakeGlyphs {
             advances: vec![("あ", 16.0), ("😀", 22.0)],
+            shapes: true,
         }
     }
 
-    /// A 6x6 image per shape, each at a spot of its own in the atlas.
+    /// An image per shape, each at a spot of its own in the atlas. A curve is 6x6, and a diagonal
+    /// is as wide as its key's span and 24 pixels high, from 2 pixels above the span.
     fn drawn_image(shape: Drawn) -> Glyph {
-        let spot = match shape {
-            Drawn::Curve(Corner { right, down }) => 2 * u8::from(right) + u8::from(down),
+        let (spot, (width, height), top) = match shape {
+            Drawn::Curve(Corner { right, down }) => {
+                (2 * u8::from(right) + u8::from(down), (6, 6), 0)
+            }
+            Drawn::Diagonal(diagonal, width) => (4 + diagonal as u8, (width, 24), -2),
         };
         Glyph {
-            atlas: [100.0 * f32::from(spot), 500.0, 6.0, 6.0],
-            offset: (0, 0),
+            atlas: [100.0 * f32::from(spot), 500.0, width as f32, height as f32],
+            offset: (0, top),
             advance: 0.0,
             color: false,
         }
@@ -735,6 +763,10 @@ mod tests {
 
     fn curve(right: bool, down: bool) -> [f32; 4] {
         drawn_image(Drawn::Curve(Corner { right, down })).atlas
+    }
+
+    fn diagonal(kind: Diagonal, width: u32) -> [f32; 4] {
+        drawn_image(Drawn::Diagonal(kind, width)).atlas
     }
 
     fn str(s: &str) -> Value {
@@ -1538,26 +1570,17 @@ mod tests {
         assert_eq!(solid_pixels(&frame, DEFAULTS.0), want);
     }
 
-    struct NoImages;
-
-    impl Glyphs for NoImages {
-        fn glyph(&mut self, _text: &str, _bold: bool, _italic: bool) -> Option<Glyph> {
-            None
-        }
-
-        fn drawn(&mut self, _shape: Drawn) -> Option<Glyph> {
-            None
-        }
-
-        fn undercurl(&mut self) -> Option<Glyph> {
-            None
+    fn no_shapes() -> FakeGlyphs {
+        FakeGlyphs {
+            shapes: false,
+            ..glyphs()
         }
     }
 
     #[test]
     fn an_arc_with_no_curve_image_draws_its_straight_parts() {
         let ui = grid(map(&[]), &["╯"]);
-        let frame = build(&ui, &METRICS, &mut NoImages);
+        let frame = build(&ui, &METRICS, &mut no_shapes());
         let mut want = pixels(0..1, 10..11);
         want.extend(pixels(5..6, 0..6));
         assert_eq!(solid_pixels(&frame, DEFAULTS.0), want);
@@ -1599,8 +1622,92 @@ mod tests {
     }
 
     #[test]
+    fn a_diagonal_is_its_image_for_the_cell_width_from_the_image_offset() {
+        let metrics = Metrics {
+            cell: (13, 33),
+            padding: 12.0,
+            ..METRICS
+        };
+        let ui = grid(map(&[]), &["╱╲╳", " ╱"]);
+        assert_eq!(
+            masks(&build(&ui, &metrics, &mut glyphs())),
+            [
+                ([12.0, 10.0, 13.0, 24.0], diagonal(Diagonal::Rising, 13)),
+                ([25.0, 10.0, 13.0, 24.0], diagonal(Diagonal::Falling, 13)),
+                ([38.0, 10.0, 13.0, 24.0], diagonal(Diagonal::Cross, 13)),
+                ([25.0, 43.0, 13.0, 24.0], diagonal(Diagonal::Rising, 13)),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_wide_diagonal_is_its_image_for_both_cells_width() {
+        let cells = vec![cell("╲", 0), cell("", 0), cell("╲", 0)];
+        let ui = ui(DEFAULTS, vec![], cells);
+        assert_eq!(
+            masks(&build(&ui, &METRICS, &mut glyphs())),
+            [
+                ([0.0, -2.0, 20.0, 24.0], diagonal(Diagonal::Falling, 20)),
+                ([20.0, -2.0, 10.0, 24.0], diagonal(Diagonal::Falling, 10)),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_diagonal_takes_the_foreground_whatever_bold_and_italic() {
+        let green_bold_italic = map(&[
+            ("foreground", int(0x00ff00)),
+            ("bold", Value::Bool(true)),
+            ("italic", Value::Bool(true)),
+        ]);
+        let hls = vec![
+            (1, map(&[("foreground", int(0xff0000))])),
+            (2, green_bold_italic),
+        ];
+        let ui = ui(DEFAULTS, hls, vec![cell("╳", 1), cell("╳", 2)]);
+        let drawn: Vec<_> = build(&ui, &METRICS, &mut glyphs())
+            .iter()
+            .map(|i| (i.kind, i.atlas, i.color))
+            .collect();
+        let cross = diagonal(Diagonal::Cross, 10);
+        assert_eq!(
+            drawn,
+            [
+                (Kind::Mask, cross, rgba(0xff0000)),
+                (Kind::Mask, cross, rgba(0x00ff00)),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_diagonal_with_no_image_draws_nothing() {
+        let ui = grid(map(&[]), &["╱╲╳"]);
+        assert_eq!(build(&ui, &METRICS, &mut no_shapes()), []);
+    }
+
+    #[test]
+    fn the_block_cursor_redraws_a_diagonal_in_its_foreground() {
+        let hls = vec![(1, map(&[("foreground", int(0xff0000))]))];
+        let mut ui = ui(DEFAULTS, hls, vec![cell("a", 1), cell("╲", 1)]);
+        cursor_at(&mut ui, (0, 1), 0);
+        assert_eq!(
+            cursor_of(&mut ui),
+            [
+                (Kind::Solid, [10.0, 0.0, 10.0, 20.0], rgba(0xff0000)),
+                (Kind::Mask, [10.0, -2.0, 10.0, 24.0], rgba(0x202020)),
+            ]
+        );
+    }
+
+    #[test]
     fn a_box_drawing_character_with_a_zero_width_character_draws_the_glyph() {
-        let ui = ui(DEFAULTS, vec![], vec![cell("╶\u{301}", 0), cell("╶", 0)]);
+        let cells = vec![
+            cell("╶\u{301}", 0),
+            cell("╶", 0),
+            cell("╱\u{301}", 0),
+            cell("╱", 0),
+        ];
+        let ui = ui(DEFAULTS, vec![], cells);
         let drawn: Vec<_> = build(&ui, &METRICS, &mut glyphs())
             .iter()
             .map(|i| (i.kind, i.rect))
@@ -1610,6 +1717,8 @@ mod tests {
             [
                 (Kind::Mask, [2.0, 3.0, 6.0, 14.0]),
                 (Kind::Solid, [15.0, 10.0, 5.0, 1.0]),
+                (Kind::Mask, [22.0, 3.0, 6.0, 14.0]),
+                (Kind::Mask, [30.0, -2.0, 10.0, 24.0]),
             ]
         );
     }

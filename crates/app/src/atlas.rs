@@ -8,7 +8,7 @@ use objc2_metal::{
     MTLTextureUsage,
 };
 
-use crate::font::{Bitmap, Font, arc, undercurl};
+use crate::font::{Bitmap, Font, arc, diagonal, undercurl};
 use crate::frame::{Drawn, Glyph, Glyphs, Metrics};
 
 /// The atlas texture is SIZE x SIZE pixels (spec.md 「atlas」).
@@ -181,6 +181,7 @@ impl Glyphs for Atlas {
         }
         let bitmap = match shape {
             Drawn::Curve(corner) => arc(corner, &self.metrics),
+            Drawn::Diagonal(kind, width) => diagonal(kind, width, &self.metrics),
         };
         let glyph = self.pack(bitmap)?;
         self.drawn.insert(shape, glyph);
@@ -219,7 +220,7 @@ mod tests {
     use objc2_metal::MTLCreateSystemDefaultDevice;
 
     use super::*;
-    use crate::frame::Corner;
+    use crate::frame::{Corner, Diagonal};
 
     fn new_atlas(font: &Font, scale: f64) -> Atlas {
         let device = MTLCreateSystemDefaultDevice().expect("the Mac has a Metal device");
@@ -345,6 +346,19 @@ mod tests {
         let mut atlas = new_atlas(&tiny, 2.0);
         assert_eq!(atlas.drawn(corner), None);
         assert!(!atlas.full());
+    }
+
+    #[test]
+    fn a_narrow_and_a_wide_diagonal_get_images_as_wide_as_their_spans() {
+        let mut atlas = new_atlas(&Font::load("Menlo:h12", 0), 2.0);
+        assert_eq!((atlas.metrics.cell, atlas.metrics.box_line), ((14, 28), 2));
+        for (width, size, offset) in [(14, [14.0, 34.0], (0, -3)), (28, [28.0, 32.0], (0, -2))] {
+            let line = atlas
+                .drawn(Drawn::Diagonal(Diagonal::Rising, width))
+                .expect("the diagonal fits");
+            assert_eq!(line.atlas[2..], size, "{width} pixels wide");
+            assert_eq!(line.offset, offset, "{width} pixels wide");
+        }
     }
 
     #[test]
