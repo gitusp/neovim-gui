@@ -193,9 +193,9 @@ struct Probe {
     step: usize,
     row: Option<u16>,
     col: Option<u16>,
-    foreground: Option<Color>,
-    background: Option<Color>,
-    special: Option<Color>,
+    foreground: Option<OrNone<u32>>,
+    background: Option<OrNone<u32>>,
+    special: Option<OrNone<u32>>,
     bold: Option<bool>,
     italic: Option<bool>,
     underline: Option<bool>,
@@ -208,22 +208,26 @@ struct Probe {
     title: Option<String>,
     default_colors: Option<[u32; 3]>,
     cursor_shape: Option<String>,
+    cursor_blend: Option<OrNone<u8>>,
 }
 
-/// A probe color is an RGB integer, or "none" for a color the hl_attr_define did not set.
+/// An integer, or "none" for a color the hl_attr_define did not set and for a cursor_blend when
+/// Ui::cursor_hl is None.
 #[derive(Deserialize)]
 #[serde(untagged)]
-enum Color {
-    Rgb(u32),
+enum OrNone<T> {
+    Some(T),
     Name(String),
 }
 
-impl Color {
-    fn value(&self) -> Option<u32> {
+impl<T: Copy> OrNone<T> {
+    fn value(&self) -> Option<T> {
         match self {
-            Color::Rgb(rgb) => Some(*rgb),
-            Color::Name(name) if name == "none" => None,
-            Color::Name(name) => panic!("probe color must be an integer or \"none\", got {name:?}"),
+            OrNone::Some(n) => Some(*n),
+            OrNone::Name(name) if name == "none" => None,
+            OrNone::Name(name) => {
+                panic!("probe value must be an integer or \"none\", got {name:?}")
+            }
         }
     }
 }
@@ -234,6 +238,7 @@ enum Value {
     Flag(bool),
     Text(String),
     Colors(u32, u32, u32),
+    Blend(Option<u8>),
 }
 
 impl fmt::Display for Value {
@@ -244,6 +249,7 @@ impl fmt::Display for Value {
             Value::Flag(b) => write!(f, "{b}"),
             Value::Text(t) => write!(f, "{t:?}"),
             Value::Colors(fg, bg, sp) => write!(f, "{} {} {}", hex(*fg), hex(*bg), hex(*sp)),
+            Value::Blend(b) => write!(f, "{}", b.map_or("none".to_string(), |b| b.to_string())),
         }
     }
 }
@@ -288,6 +294,11 @@ impl Probe {
                 .clone()
                 .map(|s| ("cursor_shape", Value::Text(s))),
         );
+        out.extend(
+            self.cursor_blend
+                .as_ref()
+                .map(|b| ("cursor_blend", Value::Blend(b.value()))),
+        );
         out
     }
 
@@ -318,6 +329,7 @@ impl Probe {
                 CursorShape::Horizontal(n) => format!("horizontal {n}"),
                 CursorShape::Vertical(n) => format!("vertical {n}"),
             }),
+            "cursor_blend" => Value::Blend(ui.cursor_hl().map(|hl| hl.blend)),
             _ => {
                 let (fg, bg, sp) = ui.default_colors();
                 Value::Colors(fg, bg, sp)

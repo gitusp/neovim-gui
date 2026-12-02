@@ -441,15 +441,26 @@ class Replay:
     def on_set_title(self, title):
         self.title = title
 
+    def mode_entry(self):
+        """The mode_info entry that shapes the cursor, or None when the GUI picks the shape."""
+        if not self.cursor_style_enabled or not 0 <= self.mode_idx < len(self.mode_info):
+            return None
+        return self.mode_info[self.mode_idx]
+
     def cursor_shape(self):
         """The probe form: "block", "horizontal N", or "vertical N"."""
-        if not self.cursor_style_enabled or not 0 <= self.mode_idx < len(self.mode_info):
-            return "block"
-        info = self.mode_info[self.mode_idx]
+        info = self.mode_entry() or {}
         shape = info.get("cursor_shape")
         if shape in ("horizontal", "vertical"):
             return f"{shape} {info['cell_percentage']}"
         return "block"
+
+    def cursor_blend(self):
+        """The probe form: the blend of the cursor's hl, or "none" when the cursor has no hl."""
+        attr_id = (self.mode_entry() or {}).get("attr_id", 0)
+        if attr_id == 0:
+            return "none"
+        return self.hl.get(attr_id, {}).get("blend", 0)
 
     def row_text(self, r):
         return [text for text, _ in self.cells[r]]
@@ -547,6 +558,8 @@ def check_probe(probe, replay):
         errors.append(f"title: probe {probe['title']!r}, nvim {replay.title!r}")
     if "cursor_shape" in probe and replay.cursor_shape() != probe["cursor_shape"]:
         errors.append(f"cursor_shape: probe {probe['cursor_shape']!r}, nvim {replay.cursor_shape()!r}")
+    if "cursor_blend" in probe and replay.cursor_blend() != probe["cursor_blend"]:
+        errors.append(f"cursor_blend: probe {probe['cursor_blend']!r}, nvim {replay.cursor_blend()!r}")
     if "default_colors" in probe and list(replay.default_colors or ()) != probe["default_colors"]:
         errors.append(f"default_colors: probe {probe['default_colors']}, nvim {replay.default_colors}")
     fields = [f for f in COLOR_FIELDS + FLAG_FIELDS if f in probe]

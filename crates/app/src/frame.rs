@@ -134,7 +134,8 @@ pub fn build(ui: &Ui, metrics: &Metrics, glyphs: &mut impl Glyphs) -> Vec<Instan
 fn cursor(ui: &Ui, metrics: &Metrics, glyphs: &mut impl Glyphs) -> Vec<Instance> {
     let (row, col) = ui.cursor();
     let (cols, rows) = ui.size();
-    if ui.busy() || row >= rows || col >= cols {
+    let hidden = ui.cursor_hl().is_some_and(|hl| hl.blend == 100);
+    if ui.busy() || hidden || row >= rows || col >= cols {
         return Vec::new();
     }
     let (fg, bg, _) = ui.default_colors();
@@ -1223,6 +1224,41 @@ mod tests {
         // The cursor can sit past the grid between a grid_resize and the next grid_cursor_goto.
         cursor_at(&mut ui, (5, 9), 0);
         assert_eq!(build(&ui, &METRICS, &mut glyphs()), hidden);
+    }
+
+    #[test]
+    fn a_cursor_hl_with_blend_100_hides_the_cursor() {
+        let with_blend = |blend: i64| {
+            let hls = vec![(
+                5,
+                map(&[("background", int(0x00ffff)), ("blend", int(blend))]),
+            )];
+            let mut ui = ui(DEFAULTS, hls, vec![cell("a", 0), cell("b", 5)]);
+            cursor_at(&mut ui, (0, 0), 3);
+            ui
+        };
+
+        let mut ui = with_blend(100);
+        assert_eq!(cursor_of(&mut ui), []);
+        // A grid cell ignores blend, so b still draws its background and glyph.
+        let cells = build(&ui, &METRICS, &mut glyphs());
+        assert_eq!(
+            kinds_rects_colors(&cells),
+            [
+                (Kind::Solid, [10.0, 0.0, 10.0, 20.0], rgba(0x00ffff)),
+                (Kind::Mask, [2.0, 3.0, 6.0, 14.0], rgba(0xe0e0e0)),
+                (Kind::Mask, [12.0, 3.0, 6.0, 14.0], rgba(0xe0e0e0)),
+            ]
+        );
+
+        let mut ui = with_blend(99);
+        assert_eq!(
+            cursor_of(&mut ui),
+            [
+                (Kind::Solid, [0.0, 0.0, 10.0, 20.0], rgba(0x00ffff)),
+                (Kind::Mask, [2.0, 3.0, 6.0, 14.0], rgba(0xe0e0e0)),
+            ]
+        );
     }
 
     fn kinds_rects_colors(frame: &[Instance]) -> Vec<(Kind, [f32; 4], [f32; 4])> {

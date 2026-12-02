@@ -16,6 +16,7 @@ pub struct HlAttr {
     pub dim: bool,
     pub conceal: bool,
     pub overline: bool,
+    pub blend: u8,
 }
 
 const PLAIN: HlAttr = HlAttr {
@@ -31,6 +32,7 @@ const PLAIN: HlAttr = HlAttr {
     dim: false,
     conceal: false,
     overline: false,
+    blend: 0,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -244,6 +246,7 @@ fn hl_attr(rgb_attr: &[(Value, Value)]) -> Option<HlAttr> {
             "dim" => attr.dim = value.as_bool()?,
             "conceal" => attr.conceal = value.as_bool()?,
             "overline" => attr.overline = value.as_bool()?,
+            "blend" => attr.blend = value.as_int()?,
             _ => {}
         }
     }
