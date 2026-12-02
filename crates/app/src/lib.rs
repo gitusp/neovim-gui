@@ -126,16 +126,19 @@ impl App {
         }
     }
 
-    /// Rebuilds the atlas for a display with another backing scale (R5.6). The frame is drawn
-    /// again now only if `ui` holds a whole flush that may show. Otherwise the next one will.
+    /// Rebuilds the atlas for a display with another backing scale, then fits the grid again,
+    /// since the cell's size in points can change with the scale (R5.6). The frame is drawn again
+    /// now only if `ui` then holds a whole flush that may show. Otherwise the next one will
+    /// (spec.md 「ビューとレイヤー」).
     fn rescale(&mut self) {
-        let redraw = self.at_drawable_flush();
         let scale = self.window.backingScaleFactor();
-        if let Drawing::Ready(renderer) = &mut self.drawing
-            && renderer.set_scale(scale)
-            && redraw
-        {
-            renderer.draw(&self.session.ui, self.preedit.as_ref());
+        let rebuilt = match &mut self.drawing {
+            Drawing::Ready(renderer) => renderer.set_scale(scale),
+            Drawing::Starting(_) => false,
+        };
+        self.fit();
+        if rebuilt && self.at_drawable_flush() {
+            self.draw();
         }
     }
 
