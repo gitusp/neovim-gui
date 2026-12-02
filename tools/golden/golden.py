@@ -501,7 +501,7 @@ STEP_KINDS = {"input": "nvim_input", "command": "nvim_command", "lua": "nvim_exe
 COLOR_FIELDS = ("foreground", "background", "special")
 FLAG_FIELDS = ("bold", "italic", "underline", "undercurl", "strikethrough", "reverse", "dim")
 # The rgb_attr keys that a flag reads, where spec.md (core の公開 API) reads more than its own key.
-FLAG_KEYS = {"underline": ("underline", "underdouble", "underdotted", "underdashed")}
+FLAG_KEYS = {"underline": ("underline", "underdouble", "underdotted", "underdashed"), "reverse": ("reverse", "standout")}
 
 
 def screen_text(cols, rows, cursor, mode, cmdtype, guifont, linespace, grid):

@@ -235,7 +235,8 @@ fn hl_attr(rgb_attr: &[(Value, Value)]) -> Option<HlAttr> {
             }
             "undercurl" => attr.undercurl = value.as_bool()?,
             "strikethrough" => attr.strikethrough = value.as_bool()?,
-            "reverse" => attr.reverse = value.as_bool()?,
+            // The TUI's terminfo sends both as SGR 7 (spec.md 「core の公開 API」).
+            "reverse" | "standout" => attr.reverse |= value.as_bool()?,
             "dim" => attr.dim = value.as_bool()?,
             _ => {}
         }
