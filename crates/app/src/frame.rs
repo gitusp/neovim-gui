@@ -189,7 +189,7 @@ impl Instance {
         }
     }
 
-    pub fn image(rect: [f32; 4], glyph: &Glyph, color: u32) -> Instance {
+    fn image(rect: [f32; 4], glyph: &Glyph, color: u32) -> Instance {
         Instance {
             rect,
             atlas: glyph.atlas,
@@ -318,7 +318,7 @@ fn block_element(text: &str) -> Option<(&'static [[u8; 4]], u8)> {
 
 /// What one box drawing character is made of (spec.md 「罫線」).
 #[derive(Clone, Copy)]
-pub enum BoxDrawing {
+enum BoxDrawing {
     /// The thickness of the up, right, down, and left arms, in thin lines.
     Arms([u8; 4]),
     /// A straight line, with arms as in `Arms`, cut into `n` short lines.
@@ -355,7 +355,7 @@ pub enum Drawn {
 
 /// The shape of a cell whose text is one box drawing character (spec.md 「罫線」). The arms follow
 /// the Unicode names.
-pub fn box_drawing(text: &str) -> Option<BoxDrawing> {
+fn box_drawing(text: &str) -> Option<BoxDrawing> {
     use BoxDrawing::{Arc, Arms, Dashes, Double};
     let shape = match only_char(text)? {
         '─' => Arms([0, 1, 0, 1]),
