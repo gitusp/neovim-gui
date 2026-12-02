@@ -186,7 +186,12 @@ mod tests {
 
     impl Harness {
         fn start(size: (u16, u16)) -> Harness {
-            let (nvim, output) = nvim::spawn_clean(&[], Path::new(env!("CARGO_MANIFEST_DIR")));
+            Harness::start_with(&[], size)
+        }
+
+        /// `start`, with `extra` after `--clean -n -i NONE`.
+        fn start_with(extra: &[&str], size: (u16, u16)) -> Harness {
+            let (nvim, output) = nvim::spawn_clean(extra, Path::new(env!("CARGO_MANIFEST_DIR")));
             Harness {
                 session: Session::start(nvim, size),
                 output,
@@ -431,6 +436,21 @@ mod tests {
             );
             h.flush_until("the window's size again", |ui| ui.size() == (40, 8));
         }
+    }
+
+    /// R8.3: a GUI that Finder starts gets the files inside `run`, so Open follows the first
+    /// requests at once. nvim runs it before `-c` defines the autocmd (D41).
+    #[test]
+    fn open_at_launch_reaches_the_autocmd_that_init_defines_later() {
+        let define = "lua vim.api.nvim_create_autocmd('User', { pattern = 'NeovimGuiOpen', \
+                      callback = function(ev) \
+                      vim.api.nvim_buf_set_lines(0, 0, -1, false, ev.data.paths) end })";
+        let mut h = Harness::start_with(&["-c", define], (40, 8));
+        let paths = ["/tmp/a b.txt", "/tmp/it's.txt"];
+        h.send(Request::Open(paths.map(str::to_owned).to_vec()));
+        h.flush_until("the autocmd makes rows 0 and 1 the paths", |ui| {
+            row(ui, 0).trim_end() == paths[0] && row(ui, 1).trim_end() == paths[1]
+        });
     }
 
     #[test]

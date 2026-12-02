@@ -60,6 +60,7 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
 	"NSObject",
 	"NSRange",
 	"NSString",
+	"NSURL",
 	"NSUserDefaults",
 	"NSValue",
 ] }
@@ -95,7 +96,12 @@ unicode-width = "0.2"
 dispatch2 = { version = "0.3", default-features = false, features = ["objc2"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSGraphicsContext"] }
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["CGWindow"] }
-objc2-foundation = { version = "0.3", default-features = false, features = ["NSProcessInfo"] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+	"NSAppleEventDescriptor",
+	"NSDate",
+	"NSError",
+	"NSProcessInfo",
+] }
 
 [[test]]
 name = "appkit"
