@@ -122,6 +122,8 @@ impl Renderer {
     pub fn new(gpu: Gpu, layer: Retained<CAMetalLayer>, font: &Font, scale: f64) -> Renderer {
         layer.setDevice(Some(&gpu.device));
         layer.setContentsScale(scale);
+        // `background` starts as black, so the layer does too.
+        layer.setBackgroundColor(Some(&CGColor::new_srgb(0.0, 0.0, 0.0, 1.0)));
         let atlas = Atlas::new(&gpu.device, font, scale);
         Renderer {
             gpu,
@@ -154,7 +156,7 @@ impl Renderer {
     /// the atlas, the grid is built again on a cleared one before the preedit (spec.md 「atlas」).
     pub fn draw(&mut self, ui: &Ui, preedit: Option<&Preedit>) {
         let background = ui.default_colors().1;
-        if background != self.background || self.last.is_none() {
+        if background != self.background {
             self.background = background;
             let [r, g, b, _] = frame::rgba(background).map(f64::from);
             self.layer
@@ -163,7 +165,9 @@ impl Renderer {
         let metrics = self.atlas.metrics;
         let mut instances = frame::build(ui, &metrics, &mut self.atlas);
         if self.atlas.full() {
-            self.wait();
+            if let Some(commands) = &self.last {
+                commands.waitUntilCompleted();
+            }
             self.atlas.clear();
             instances = frame::build(ui, &metrics, &mut self.atlas);
         }
@@ -299,12 +303,6 @@ impl Renderer {
         drawable.present();
         CATransaction::flush();
         self.last = Some(commands);
-    }
-
-    fn wait(&self) {
-        if let Some(commands) = &self.last {
-            commands.waitUntilCompleted();
-        }
     }
 }
 
