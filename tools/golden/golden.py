@@ -311,17 +311,17 @@ class Nvim:
             if not self._read(deadline - time.monotonic()) and time.monotonic() >= deadline:
                 raise Fail(f"no {what} within {timeout}s")
 
-    def wait_response(self, msgid, first):
+    def wait_response(self, msgid):
         """Index into msgs of the response to msgid, waiting up to TIMEOUT."""
-        index = self.wait_for(lambda m: m[0] == 1 and m[1] == msgid, first, f"response to request {msgid}")
+        index = self.wait_for(lambda m: m[0] == 1 and m[1] == msgid, 0, f"response to request {msgid}")
         _, _, error, _ = self.msgs[index][0]
         if error is not None:
             raise Fail(f"nvim returned an error: {error}")
         return index
 
-    def wait_quiet(self, msgid, first):
+    def wait_quiet(self, msgid):
         """Wait for the response to msgid, then until nvim writes nothing for QUIET seconds."""
-        self.wait_response(msgid, first)
+        self.wait_response(msgid)
         deadline = time.monotonic() + TIMEOUT
         while True:
             quiet_at = self.last_read + QUIET
@@ -336,7 +336,7 @@ class Nvim:
         """Request with nothing else in flight. Any other message in between is an error, and so is
         anything nvim writes after the response unless trailing is set."""
         first = len(self.msgs)
-        index = self.wait_response(self.request(method, *params), first)
+        index = self.wait_response(self.request(method, *params))
         stray = [m[0] for m in self.msgs[first:index]]
         if stray:
             raise Fail(f"nvim wrote {describe(stray)} while answering {method}; the step is not deterministic")
@@ -543,12 +543,11 @@ def startup(nv, cols, rows):
     redraws and the answers always arrive in the same order. The other two
     wait for the answer only. Until the attach nvim writes nothing else.
     """
-    first = len(nv.msgs)
-    nv.wait_response(nv.request("nvim_set_client_info", "neovim-gui", {}, "msgpack-rpc", {}, {}), first)
-    nv.wait_quiet(nv.request("nvim_ui_attach", cols, rows, {"ext_linegrid": True, "rgb": True}), first)
-    index = nv.wait_response(nv.request("nvim_get_api_info"), first)
+    nv.wait_response(nv.request("nvim_set_client_info", "neovim-gui", {}, "msgpack-rpc", {}, {}))
+    nv.wait_quiet(nv.request("nvim_ui_attach", cols, rows, {"ext_linegrid": True, "rgb": True}))
+    index = nv.wait_response(nv.request("nvim_get_api_info"))
     channel = nv.msgs[index][0][3][0]
-    nv.wait_quiet(nv.request("nvim_exec_lua", CMDTYPE_HOOK.read_text(), [channel]), first)
+    nv.wait_quiet(nv.request("nvim_exec_lua", CMDTYPE_HOOK.read_text(), [channel]))
 
 
 def check_probe(probe, replay):
@@ -587,21 +586,21 @@ def record_scenario(name):
     files = {}
     replay = Replay()
     with Nvim(sc.get("args", [])) as nv:
-        start, first = 0, 0
+        start = 0
         for index, (method, params) in enumerate(steps):
             try:
                 sent_start = len(nv.sent)
                 if method == "startup":
                     startup(nv, *params)
                 else:
-                    nv.wait_quiet(nv.request(method, *params), first)
+                    nv.wait_quiet(nv.request(method, *params))
                 data = bytes(nv.data[start:])
                 sent = bytes(nv.sent[sent_start:])
                 answer = len(nv.msgs)
                 oracle = nv.call("nvim_exec_lua", ORACLE, [], trailing=True)
                 # In a :confirm query nvim draws the cmdline again after it answers any request. What
                 # nvim writes after the answer starts the next step, whichever read it arrives in.
-                start, first = nv.msgs[answer][2], answer + 1
+                start = nv.msgs[answer][2]
                 replay.feed(data)
                 errors = compare(replay, oracle)
                 for i, probe in enumerate(probes):

@@ -72,8 +72,7 @@ def mode_change_to(mode):
 
 
 def attach(nv):
-    first = len(nv.msgs)
-    nv.wait_response(nv.request(*ATTACH), first)
+    nv.wait_response(nv.request(*ATTACH))
     wait_quiet(nv, golden.QUIET)
 
 
@@ -87,7 +86,7 @@ def first_flush(runs, warmup):
             load = wait_for_load()
             with golden.Nvim([]) as nv:
                 if kind == "ready":
-                    nv.wait_response(nv.request("nvim_get_api_info"), 0)
+                    nv.wait_response(nv.request("nvim_get_api_info"))
                 start = time.perf_counter()
                 nv.request(*ATTACH)
                 _, end = wait_for(nv, has_flush, golden.TIMEOUT)
@@ -187,8 +186,7 @@ def terminal(rounds, scrollbacks):
             load = wait_for_load()
             with golden.Nvim([]) as nv:
                 attach(nv)
-                first = len(nv.msgs)
-                channel = nv.msgs[nv.wait_response(nv.request("nvim_get_api_info"), first)][0][3][0]
+                channel = nv.msgs[nv.wait_response(nv.request("nvim_get_api_info"))][0][3][0]
                 cpu_before = nvim_cpu_seconds(nv.proc.pid)
                 python_before = time.process_time()
                 start = time.perf_counter()
@@ -198,8 +196,7 @@ def terminal(rounds, scrollbacks):
                 cpu = nvim_cpu_seconds(nv.proc.pid) - cpu_before
                 python_cpu = time.process_time() - python_before
                 wait_quiet(nv, 0.5)
-                first = len(nv.msgs)
-                buftype, buf_sb, lines, last = nv.msgs[nv.wait_response(nv.request("nvim_exec_lua", AFTER, []), first)][0][3]
+                buftype, buf_sb, lines, last = nv.msgs[nv.wait_response(nv.request("nvim_exec_lua", AFTER, []))][0][3]
             status = note[2][1]
             if (buftype, buf_sb, status, last) != ("terminal", sb, 0, tail):
                 raise golden.Fail(f"scrollback {sb}: buffer {buftype}, scrollback {buf_sb}, "
@@ -241,8 +238,7 @@ def discard_flush(runs):
             loads.append(wait_for_load())
             with golden.Nvim([]) as nv:
                 golden.startup(nv, 80, 24)
-                first = len(nv.msgs)
-                nv.wait_quiet(nv.request("nvim_input", keys), first)
+                nv.wait_quiet(nv.request("nvim_input", keys))
                 first = len(nv.msgs)
                 nv.request("nvim_input", leave)
                 found = nv.wait_for(turns_raw, first, "message that turns the route raw", golden.TIMEOUT)
@@ -321,8 +317,8 @@ def open_files(runs):
                 with golden.Nvim(["-u", str(inits[init])]) as nv:
                     api_info = gui_start(nv)
                     if answered:
-                        nv.wait_response(api_info, 0)
-                    index = nv.wait_response(nv.request("nvim_exec_lua", OPEN_FOUND, []), 0)
+                        nv.wait_response(api_info)
+                    index = nv.wait_response(nv.request("nvim_exec_lua", OPEN_FOUND, []))
                     results.append(str(nv.msgs[index][0][3]))
             tally(f"  {name}", results, loads)
 
@@ -338,7 +334,7 @@ def open_files(runs):
                         read_for(nv, wait)
                         nv.request("nvim_exec_lua", OPEN_LUA, [paths])
                         read_for(nv, 0.5)
-                        index = nv.wait_response(nv.request("nvim_exec_lua", OPEN_TABS, []), 0)
+                        index = nv.wait_response(nv.request("nvim_exec_lua", OPEN_TABS, []))
                         entered, tabs, mode = nv.msgs[index][0][3]
                     opened = tabs[1:]
                     results.append(str([entered, [t[0] for t in opened] == paths, [t[1] for t in opened], mode]))
