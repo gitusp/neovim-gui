@@ -61,7 +61,7 @@ pub struct Metrics {
     pub underline: i32,
     /// The strikethrough's top edge, from the cell's top edge.
     pub strikethrough: i32,
-    /// The thickness of both lines, at least 1.
+    /// The thickness of the underline, strikethrough, and overline, at least 1.
     pub thickness: i32,
     /// The thin box drawing line's thickness, at least 1 (spec.md 「罫線」).
     pub box_line: i32,
@@ -117,6 +117,9 @@ pub fn build(ui: &Ui, metrics: &Metrics, glyphs: &mut impl Glyphs) -> Vec<Instan
             }
             if hl.strikethrough {
                 lines.push(Instance::solid(line(metrics.strikethrough), colors.fg));
+            }
+            if hl.overline {
+                lines.push(Instance::solid(line(0), colors.fg));
             }
         }
     }
@@ -1039,6 +1042,44 @@ mod tests {
             [
                 (Kind::Solid, [10.0, 0.0, 10.0, 20.0], rgba(0x00ffff)),
                 (Kind::Mask, [12.0, 3.0, 6.0, 14.0], rgba(0x111111)),
+            ]
+        );
+    }
+
+    #[test]
+    fn overline_runs_along_the_cell_top_in_the_reversed_foreground() {
+        let metrics = Metrics {
+            thickness: 2,
+            ..METRICS
+        };
+        let overline = ("overline", Value::Bool(true));
+        let ui = ui(
+            DEFAULTS,
+            vec![
+                (1, map(&[("overline", Value::Bool(true))])),
+                (
+                    2,
+                    map(&[
+                        overline.clone(),
+                        ("foreground", int(0xff0000)),
+                        ("reverse", Value::Bool(true)),
+                    ]),
+                ),
+                (3, map(&[overline, ("special", int(0x0000ff))])),
+            ],
+            vec![cell("a", 1), cell("b", 2), cell("c", 3), cell("d", 0)],
+        );
+        let frame = build(&ui, &metrics, &mut glyphs());
+
+        assert_eq!(
+            kinds_rects_colors(&of_kind(&frame, Kind::Solid)),
+            [
+                (Kind::Solid, [10.0, 0.0, 10.0, 20.0], rgba(0xff0000)),
+                (Kind::Solid, [0.0, 0.0, 10.0, 2.0], rgba(0xe0e0e0)),
+                // Reverse swaps first, so the line takes the default background.
+                (Kind::Solid, [10.0, 0.0, 10.0, 2.0], rgba(0x202020)),
+                // Like strikethrough, it takes the foreground, not special.
+                (Kind::Solid, [20.0, 0.0, 10.0, 2.0], rgba(0xe0e0e0)),
             ]
         );
     }

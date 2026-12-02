@@ -15,6 +15,7 @@ pub struct HlAttr {
     pub reverse: bool,
     pub dim: bool,
     pub conceal: bool,
+    pub overline: bool,
 }
 
 const PLAIN: HlAttr = HlAttr {
@@ -29,6 +30,7 @@ const PLAIN: HlAttr = HlAttr {
     reverse: false,
     dim: false,
     conceal: false,
+    overline: false,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -241,6 +243,7 @@ fn hl_attr(rgb_attr: &[(Value, Value)]) -> Option<HlAttr> {
             "reverse" | "standout" => attr.reverse |= value.as_bool()?,
             "dim" => attr.dim = value.as_bool()?,
             "conceal" => attr.conceal = value.as_bool()?,
+            "overline" => attr.overline = value.as_bool()?,
             _ => {}
         }
     }

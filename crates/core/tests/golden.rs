@@ -204,6 +204,7 @@ struct Probe {
     reverse: Option<bool>,
     dim: Option<bool>,
     conceal: Option<bool>,
+    overline: Option<bool>,
     title: Option<String>,
     default_colors: Option<[u32; 3]>,
     cursor_shape: Option<String>,
@@ -264,6 +265,7 @@ impl Probe {
             ("reverse", self.reverse),
             ("dim", self.dim),
             ("conceal", self.conceal),
+            ("overline", self.overline),
         ];
         let mut out = Vec::new();
         out.extend(
@@ -309,6 +311,7 @@ impl Probe {
             "reverse" => Value::Flag(hl().reverse),
             "dim" => Value::Flag(hl().dim),
             "conceal" => Value::Flag(hl().conceal),
+            "overline" => Value::Flag(hl().overline),
             "title" => Value::Text(ui.title().to_string()),
             "cursor_shape" => Value::Text(match ui.cursor_shape() {
                 CursorShape::Block => "block".to_string(),
