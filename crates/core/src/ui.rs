@@ -228,7 +228,11 @@ fn hl_attr(rgb_attr: &[(Value, Value)]) -> Option<HlAttr> {
             "special" => attr.special = Some(value.as_int()?),
             "bold" => attr.bold = value.as_bool()?,
             "italic" => attr.italic = value.as_bool()?,
-            "underline" => attr.underline = value.as_bool()?,
+            // The TUI draws these as underline on a terminal without extended underlines (spec.md
+            // 「core の公開 API」).
+            "underline" | "underdouble" | "underdotted" | "underdashed" => {
+                attr.underline |= value.as_bool()?;
+            }
             "undercurl" => attr.undercurl = value.as_bool()?,
             "strikethrough" => attr.strikethrough = value.as_bool()?,
             "reverse" => attr.reverse = value.as_bool()?,
