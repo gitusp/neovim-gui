@@ -270,7 +270,7 @@ fn lines(
 }
 
 /// Where a run's two rows lie, in pixels (spec.md 「拡大の並び」).
-pub struct RunRows {
+struct RunRows {
     /// The run's left edge.
     x: f32,
     /// The top of the reserved row. A run without one draws from there too, then cuts.
@@ -281,7 +281,7 @@ pub struct RunRows {
 }
 
 impl RunRows {
-    pub fn of(run: &Run, metrics: &Metrics) -> RunRows {
+    fn of(run: &Run, metrics: &Metrics) -> RunRows {
         let cell = Cell::at(metrics, run.row, run.col);
         RunRows {
             x: cell.x,
@@ -292,7 +292,7 @@ impl RunRows {
     }
 
     /// The rect from `left` to `right` pixels after the run's left edge, over both rows.
-    pub fn span(&self, left: u32, right: u32) -> [f32; 4] {
+    fn span(&self, left: u32, right: u32) -> [f32; 4] {
         let width = right.saturating_sub(left) as f32;
         [self.x + left as f32, self.top, width, self.height]
     }
