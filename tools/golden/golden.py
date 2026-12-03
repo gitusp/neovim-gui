@@ -297,7 +297,7 @@ class Nvim:
                 obj, end = unpack(self.data, self.parsed)
             except Incomplete:
                 return True
-            self.msgs.append((obj, self.parsed, end))
+            self.msgs.append(obj)
             self.parsed = end
 
     def wait_for(self, found, first, what, timeout=TIMEOUT):
@@ -305,23 +305,23 @@ class Nvim:
         deadline = time.monotonic() + timeout
         while True:
             for index in range(first, len(self.msgs)):
-                if found(self.msgs[index][0]):
+                if found(self.msgs[index]):
                     return index
             first = len(self.msgs)
             if not self._read(deadline - time.monotonic()) and time.monotonic() >= deadline:
                 raise Fail(f"no {what} within {timeout}s")
 
-    def wait_response(self, msgid, first):
+    def wait_response(self, msgid):
         """Index into msgs of the response to msgid, waiting up to TIMEOUT."""
-        index = self.wait_for(lambda m: m[0] == 1 and m[1] == msgid, first, f"response to request {msgid}")
-        _, _, error, _ = self.msgs[index][0]
+        index = self.wait_for(lambda m: m[0] == 1 and m[1] == msgid, 0, f"response to request {msgid}")
+        _, _, error, _ = self.msgs[index]
         if error is not None:
             raise Fail(f"nvim returned an error: {error}")
         return index
 
-    def wait_quiet(self, msgid, first):
+    def wait_quiet(self, msgid):
         """Wait for the response to msgid, then until nvim writes nothing for QUIET seconds."""
-        self.wait_response(msgid, first)
+        self.wait_response(msgid)
         deadline = time.monotonic() + TIMEOUT
         while True:
             quiet_at = self.last_read + QUIET
@@ -336,13 +336,13 @@ class Nvim:
         """Request with nothing else in flight. Any other message in between is an error, and so is
         anything nvim writes after the response unless trailing is set."""
         first = len(self.msgs)
-        index = self.wait_response(self.request(method, *params), first)
-        stray = [m[0] for m in self.msgs[first:index]]
+        index = self.wait_response(self.request(method, *params))
+        stray = self.msgs[first:index]
         if stray:
             raise Fail(f"nvim wrote {describe(stray)} while answering {method}; the step is not deterministic")
         if not trailing and (index != len(self.msgs) - 1 or self.parsed != len(self.data)):
             raise Fail(f"nvim wrote more after answering {method}; the step is not deterministic")
-        return self.msgs[index][0][3]
+        return self.msgs[index][3]
 
 
 def describe(msgs):
@@ -507,8 +507,14 @@ MODE_LETTERS = {
 }
 # During a :confirm query the last mode_change is cmdline_normal, and nvim_get_mode() gives "r?".
 CONFIRM_MODES = ("cmdline_normal", "r?")
-STEP_KINDS = {"input": "nvim_input", "command": "nvim_command", "lua": "nvim_exec_lua", "resize": "nvim_ui_try_resize",
-              "open": "nvim_exec_lua"}
+# The method and params that each kind of step sends, from the value written in the step.
+STEP_REQUESTS = {
+    "input": lambda keys: ("nvim_input", [keys]),
+    "command": lambda command: ("nvim_command", [command]),
+    "lua": lambda code: ("nvim_exec_lua", [code, []]),
+    "resize": lambda size: ("nvim_ui_try_resize", list(size)),
+    "open": lambda paths: ("nvim_exec_lua", [OPEN.read_text(), [paths]]),
+}
 COLOR_FIELDS = ("foreground", "background", "special")
 FLAG_FIELDS = ("bold", "italic", "underline", "undercurl", "strikethrough", "reverse", "dim", "conceal", "overline")
 # The rgb_attr keys that a flag reads, where spec.md (core の公開 API) reads more than its own key.
@@ -522,18 +528,10 @@ def screen_text(cols, rows, cursor, mode, cmdtype, guifont, linespace, grid):
 
 
 def step_request(step):
-    kinds = [k for k in STEP_KINDS if k in step]
-    if len(kinds) != 1 or len(step) != 1:
-        raise Fail(f"a step needs exactly one of {', '.join(STEP_KINDS)}: {step}")
-    kind = kinds[0]
-    value = step[kind]
-    if kind == "lua":
-        return STEP_KINDS[kind], [value, []]
-    if kind == "resize":
-        return STEP_KINDS[kind], list(value)
-    if kind == "open":
-        return STEP_KINDS[kind], [OPEN.read_text(), [value]]
-    return STEP_KINDS[kind], [value]
+    kind = next(iter(step), None)
+    if len(step) != 1 or kind not in STEP_REQUESTS:
+        raise Fail(f"a step needs exactly one of {', '.join(STEP_REQUESTS)}: {step}")
+    return STEP_REQUESTS[kind](step[kind])
 
 
 def startup(nv, cols, rows):
@@ -543,12 +541,11 @@ def startup(nv, cols, rows):
     redraws and the answers always arrive in the same order. The other two
     wait for the answer only. Until the attach nvim writes nothing else.
     """
-    first = len(nv.msgs)
-    nv.wait_response(nv.request("nvim_set_client_info", "neovim-gui", {}, "msgpack-rpc", {}, {}), first)
-    nv.wait_quiet(nv.request("nvim_ui_attach", cols, rows, {"ext_linegrid": True, "rgb": True}), first)
-    index = nv.wait_response(nv.request("nvim_get_api_info"), first)
-    channel = nv.msgs[index][0][3][0]
-    nv.wait_quiet(nv.request("nvim_exec_lua", CMDTYPE_HOOK.read_text(), [channel]), first)
+    nv.wait_response(nv.request("nvim_set_client_info", "neovim-gui", {}, "msgpack-rpc", {}, {}))
+    nv.wait_quiet(nv.request("nvim_ui_attach", cols, rows, {"ext_linegrid": True, "rgb": True}))
+    index = nv.wait_response(nv.request("nvim_get_api_info"))
+    channel = nv.msgs[index][3][0]
+    nv.wait_quiet(nv.request("nvim_exec_lua", CMDTYPE_HOOK.read_text(), [channel]))
 
 
 def check_probe(probe, replay):
@@ -587,21 +584,21 @@ def record_scenario(name):
     files = {}
     replay = Replay()
     with Nvim(sc.get("args", [])) as nv:
-        start, first = 0, 0
+        start = 0
         for index, (method, params) in enumerate(steps):
             try:
                 sent_start = len(nv.sent)
                 if method == "startup":
                     startup(nv, *params)
                 else:
-                    nv.wait_quiet(nv.request(method, *params), first)
+                    nv.wait_quiet(nv.request(method, *params))
                 data = bytes(nv.data[start:])
                 sent = bytes(nv.sent[sent_start:])
-                answer = len(nv.msgs)
                 oracle = nv.call("nvim_exec_lua", ORACLE, [], trailing=True)
-                # In a :confirm query nvim draws the cmdline again after it answers any request. What
-                # nvim writes after the answer starts the next step, whichever read it arrives in.
-                start, first = nv.msgs[answer][2], answer + 1
+                # In a :confirm query nvim draws the cmdline again after it answers any request. The
+                # answer follows this step's bytes, and what nvim writes after the answer starts the
+                # next step, whichever read it arrives in.
+                _, start = unpack(nv.data, start + len(data))
                 replay.feed(data)
                 errors = compare(replay, oracle)
                 for i, probe in enumerate(probes):
@@ -693,7 +690,7 @@ def check_text(expect, original):
             index = nv.wait_for(lambda m: m[0] == 2 and m[1] == "golden_text", first, "golden_text notification")
         except Fail as e:
             return f"{expect!r}: {e}"
-        line = nv.msgs[index][0][2][0]
+        line = nv.msgs[index][2][0]
     if line != original:
         return f"{expect!r}: insert mode gives {line!r}, want {original!r}"
     return None
