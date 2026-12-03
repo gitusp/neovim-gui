@@ -1134,6 +1134,8 @@ GUI の `nvim_takes_input_after_two_nested_requests_to_the_gui` は、同じ重�
 
 GUI は、起動時の最初の要求で `nvim_set_client_info("neovim-gui", {}, "msgpack-rpc", {}, {})` を送る。要求には、届いた順に返事をする。
 
+後に、印の約束を知らせるために、`attributes` に `neovim_gui_scale` を入れることにした ([D51](#d51-プラグインは約束を-client-info-の属性で確かめる))。
+
 次の案は採らなかった。
 
 - 種類を変えずに、届いた順に返事をする。表の 1 行目と 2 行目のとおり、nvim は毎回終了した。
@@ -2114,6 +2116,39 @@ GUI は `ext_hlstate` で attach し、グループの名前を印として読�
 - 2026-07-12 に、justinmk は、highlight の属性で足りなければ、UI のイベント (`:help ui-events`) を広げる必要があると書いた。
 
 nvim に大きさの属性が入れば、この名前の規約はその属性に置き換える。GUI が名前を読むのは `crates/core` の `Ui::handle` だけなので、GUI の置き換えは `crates/core` の中で済む。プラグインは、グループの名前の代わりに、その属性を付ける。
+
+## D51 プラグインは、約束を client info の属性で確かめる
+
+印を付けるプラグインは、GUI とは別のリポジトリに置く ([D49](#d49-大きな見出しはnvim-が空けたセルに-gui-が描く))。プラグインは、印を読む UI が attach しているかを確かめる必要がある。印を読まない UI では、空きセルと予約行が、ただの空白として見える。
+
+最初の案では、プラグインは client の名前を見た。`nvim_list_uis()` の UI のうち、client の名前が `neovim-gui` のものがあれば、印を付けた。この案は採らない。
+
+- 名前は GUI を指し、約束を指さない。同じ約束に従うほかの GUI では、プラグインが動かない。
+- 約束を変えたとき、プラグインは、GUI がどの版に従うかを知れない。
+
+GUI は、`nvim_set_client_info` の `attributes` に、約束の名前と版を入れる。
+
+- キーは `neovim_gui_scale` で、値は版の `"1"` である。
+- キーは、印のグループの名前 `NeovimGuiScale` と同じ語からなる。キーは約束を指すので、ほかの GUI も同じキーを入れられる。
+- `attributes` は、文字列から文字列への map である。そのため、版も文字列で送る。
+- GUI は、最初の要求で `SetClientInfo` をすでに送っている。キーを 1 つ足すだけで、要求は増えない。
+- client の名前 `neovim-gui` は変えない。
+- [D50](#d50-拡大の印はext_hlstate-で届くグループの名前で伝える) のとおり、nvim に大きさの属性が入れば、印の伝え方が変わる。そのときは版を上げる。
+
+プラグインが属性を読めることを、プローブで確かめた。
+
+- 2026-12-03 に、Apple M2 Pro (Mac14,12)、macOS 27.0.1 で、nvim 0.12.7 を `--embed --clean -n -i NONE` で起動した。
+- GUI と同じく、`attributes` が `{neovim_gui_scale = "1"}` の `nvim_set_client_info` を送ってから、`nvim_ui_attach` を送った。
+- `--cmd` の Lua と、起動の後の `nvim_exec_lua` で、`nvim_list_uis()` の各 UI の `chan` を `nvim_get_chan_info` に渡した。
+- どちらでも、UI は 1 つで、`client.name` は `neovim-gui`、`client.attributes` は `{neovim_gui_scale = "1"}` だった。
+- 4 回動かし、4 回とも同じだった。
+- [spec.md の約束を知らせる](spec.md#約束を知らせる-r910) の Lua の関数は、属性があれば 1 を、なければ nil を返した。各 1 回である。
+- `--cmd` は init.lua より前に動くので、init.lua でも属性を読める。
+- プローブのスクリプトは一時的なもので、コミットしていない。
+
+次の案は採らなかった。
+
+- GUI が `nvim_exec_lua` で `vim.g` の変数を設定する。要求が 1 つ増える。UI が 2 つ attach したとき、どちらの UI が印を読むのかがわからない。
 
 ## 出典
 

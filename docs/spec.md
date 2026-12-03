@@ -95,7 +95,7 @@ GUI が送る要求は、次の 9 つだけである。`rpc::Request` の値ご�
 
 | `Request` | メソッドと引数 | 送るとき |
 |---|---|---|
-| `SetClientInfo` | `nvim_set_client_info("neovim-gui", {}, "msgpack-rpc", {}, {})` | 起動。最初の要求 |
+| `SetClientInfo` | `nvim_set_client_info("neovim-gui", {}, "msgpack-rpc", {}, {neovim_gui_scale = "1"})` | 起動。最初の要求 |
 | `UiAttach { cols, rows }` | `nvim_ui_attach(cols, rows, {ext_linegrid = true, ext_hlstate = true, rgb = true})` | 起動 |
 | `GetApiInfo` | `nvim_get_api_info()` | 起動 |
 | `InstallCmdtypeHook { channel }` | `nvim_exec_lua(code, [channel])`。`code` は `crates/core/src/cmdtype_hook.lua` の中身 | 起動。`GetApiInfo` の返事の後 |
@@ -672,6 +672,31 @@ nvim は、大きな文字に要るセルを grid の中に空けて送る。GUI
 印を付けるのは、nvim のプラグインである。この節の規則は、プラグインとの約束である。GUI の規則は、印を付けたのが見出しかどうかを知らない。GUI はプラグインを読み込まない。
 
 参照のプラグインは、別のリポジトリにある。リポジトリの名前は、まだ決めていない。
+
+### 約束を知らせる (R9.10)
+
+GUI は、大きく描く文字の約束に従うことを、client info の属性でプラグインに知らせる ([D51](decisions.md#d51-プラグインは約束を-client-info-の属性で確かめる))。
+
+- `SetClientInfo` は、`nvim_set_client_info` の 5 つ目の引数 `attributes` に、キー `neovim_gui_scale` と値 `"1"` を入れる ([nvim に送る要求](#nvim-に送る要求-r21))。
+- 値は、約束の版である。版 1 は、[大きく描く文字](#大きく描く文字-r9) の今の規則である。
+- 約束を変えて、前の版に従うプラグインの印が正しく描かれなくなるなら、版を 1 つ上げる。
+- client の名前 `neovim-gui` は、約束を表さない。プラグインは、名前ではなく、この属性を見る。同じ約束に従うほかの GUI も、同じ属性を入れられる。
+- プラグインは、`nvim_list_uis()` の各 UI の `chan` を `nvim_get_chan_info` に渡し、返った `client.attributes.neovim_gui_scale` を読む。
+
+```lua
+local function scale_contract_version()
+	for _, ui in ipairs(vim.api.nvim_list_uis()) do
+		local client = vim.api.nvim_get_chan_info(ui.chan).client
+		local version = client and client.attributes and client.attributes.neovim_gui_scale
+		if version then
+			return tonumber(version)
+		end
+	end
+end
+```
+
+- GUI は、`SetClientInfo` を最初の要求として送る。nvim は、`nvim_ui_attach` を受け取ってから、`--cmd` と init.lua を読む ([起動の順序](#起動の順序-r11-r12-r18-r19-r47))。そのため、プラグインは、init.lua の中でも属性を読める。
+- 属性を入れない UI は、印を読まない。TUI は、空きセルと予約行を、ただの空白として描く。
 
 ### 拡大の印 (R9.1)
 
