@@ -122,6 +122,8 @@ impl Renderer {
     pub fn new(gpu: Gpu, layer: Retained<CAMetalLayer>, font: &Font, scale: f64) -> Renderer {
         layer.setDevice(Some(&gpu.device));
         layer.setContentsScale(scale);
+        // `background` starts as black, so the layer does too.
+        layer.setBackgroundColor(Some(&CGColor::new_srgb(0.0, 0.0, 0.0, 1.0)));
         let atlas = Atlas::new(&gpu.device, font, scale);
         Renderer {
             gpu,
@@ -154,7 +156,7 @@ impl Renderer {
     /// the atlas, the grid is built again on a cleared one before the preedit (spec.md 「atlas」).
     pub fn draw(&mut self, ui: &Ui, preedit: Option<&Preedit>) {
         let background = ui.default_colors().1;
-        if background != self.background || self.last.is_none() {
+        if background != self.background {
             self.background = background;
             let [r, g, b, _] = frame::rgba(background).map(f64::from);
             self.layer
@@ -163,7 +165,9 @@ impl Renderer {
         let metrics = self.atlas.metrics;
         let mut instances = frame::build(ui, &metrics, &mut self.atlas);
         if self.atlas.full() {
-            self.wait();
+            if let Some(commands) = &self.last {
+                commands.waitUntilCompleted();
+            }
             self.atlas.clear();
             instances = frame::build(ui, &metrics, &mut self.atlas);
         }
@@ -299,12 +303,6 @@ impl Renderer {
         drawable.present();
         CATransaction::flush();
         self.last = Some(commands);
-    }
-
-    fn wait(&self) {
-        if let Some(commands) = &self.last {
-            commands.waitUntilCompleted();
-        }
     }
 }
 
@@ -459,5 +457,38 @@ mod tests {
         assert_eq!(drawn(&renderer), None, "the last frame went with its atlas");
         renderer.draw(&ui, None);
         assert_eq!(drawn(&renderer), Some(from_a_new_atlas(&large, 2.0)));
+    }
+
+    #[test]
+    fn the_layer_has_the_default_background_from_the_first_frame_on() {
+        // The layer has no size, so nothing reaches the screen.
+        let layer = CAMetalLayer::new();
+        let font = Font::load("Menlo:h12", 0);
+        let mut renderer = Renderer::new(Gpu::new(), layer.clone(), &font, 1.0);
+        let srgb = |r: f64, g: f64, b: f64| CGColor::new_srgb(r, g, b, 1.0);
+
+        // nvim has set no colors, so the default background is black.
+        let mut ui = ui(&[]);
+        renderer.draw(&ui, None);
+        assert_eq!(
+            layer.backgroundColor().as_deref(),
+            Some(&*srgb(0.0, 0.0, 0.0))
+        );
+
+        let event = |name: &str, args: Vec<Value>| {
+            Value::Array(vec![Value::Str(name.to_owned()), Value::Array(args)])
+        };
+        let colors = [0xffffff, 0xff00ff, 0xff0000, 0, 0]
+            .map(Value::Int)
+            .to_vec();
+        ui.handle(&Message::Notification {
+            method: "redraw".to_owned(),
+            params: vec![event("default_colors_set", colors), event("flush", vec![])],
+        });
+        renderer.draw(&ui, None);
+        assert_eq!(
+            layer.backgroundColor().as_deref(),
+            Some(&*srgb(1.0, 0.0, 1.0))
+        );
     }
 }

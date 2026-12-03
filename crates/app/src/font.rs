@@ -146,17 +146,15 @@ impl Font {
     pub fn rasterize(&self, text: &str, bold: bool, italic: bool, scale: f64) -> Option<Bitmap> {
         let face = self.face(bold, italic);
         let (ct, glyphs) = face.glyphs(text);
+        let first = NonNull::from(glyphs.first()?);
         let count = glyphs.len();
         let mut advances = vec![CGSize::ZERO; count];
         let mut rects = vec![CGRect::ZERO; count];
-        // SAFETY: each buffer holds `count` elements, and `glyphs` is not empty below.
+        // SAFETY: `first` starts the `count` glyphs, and each buffer holds `count` elements.
         let (size, traits) = unsafe {
-            if count > 0 {
-                let horizontal = CTFontOrientation::Horizontal;
-                let glyphs = NonNull::from(&glyphs[0]);
-                ct.advances_for_glyphs(horizontal, glyphs, advances.as_mut_ptr(), count as _);
-                ct.bounding_rects_for_glyphs(horizontal, glyphs, rects.as_mut_ptr(), count as _);
-            }
+            let horizontal = CTFontOrientation::Horizontal;
+            ct.advances_for_glyphs(horizontal, first, advances.as_mut_ptr(), count as _);
+            ct.bounding_rects_for_glyphs(horizontal, first, rects.as_mut_ptr(), count as _);
             (ct.size(), ct.symbolic_traits())
         };
 
@@ -215,16 +213,8 @@ impl Font {
                 CGContext::set_rgb_stroke_color(Some(context), 1.0, 1.0, 1.0, 1.0);
                 CGContext::set_line_width(Some(context), stroke);
             }
-            // SAFETY: `glyphs` and `positions` both hold `count` elements, and count > 0 because
-            // `ink` is Some.
-            unsafe {
-                ct.draw_glyphs(
-                    NonNull::from(&glyphs[0]),
-                    NonNull::from(&positions[0]),
-                    count,
-                    context,
-                );
-            }
+            // SAFETY: `first` starts the `count` glyphs, and `positions` holds `count` elements.
+            unsafe { ct.draw_glyphs(first, NonNull::from(&positions[0]), count, context) };
         })?;
         Some(Bitmap {
             width,
@@ -585,6 +575,8 @@ mod tests {
         assert!(emoji.color);
 
         assert!(font.rasterize(" ", false, false, 1.0).is_none());
+        // CoreText finds no glyph for a variation selector by itself.
+        assert!(font.rasterize("\u{FE00}", false, false, 1.0).is_none());
     }
 
     #[test]
@@ -640,8 +632,6 @@ mod tests {
         for (right, down) in [(true, true), (false, true), (false, false), (true, false)] {
             let curve = arc(Corner { right, down }, metrics.cell.0, &metrics).unwrap();
             assert_eq!((curve.width, curve.height), (size, size));
-            let alpha =
-                |x: usize, y: usize| f64::from(curve.pixels[(y * size + x) * 4 + 3]) / 255.0;
             // The column that meets the horizontal arm, and the row that meets the vertical one.
             let (column, row) = (
                 if right { size - 1 } else { 0 },
@@ -649,8 +639,8 @@ mod tests {
             );
             for i in 0..size {
                 for (covered, inside) in [
-                    (alpha(column, i), band(down).contains(&i)),
-                    (alpha(i, row), band(right).contains(&i)),
+                    (alpha(&curve, column, i), band(down).contains(&i)),
+                    (alpha(&curve, i, row), band(right).contains(&i)),
                 ] {
                     assert!(
                         if inside { covered > 0.9 } else { covered < 0.1 },
@@ -659,7 +649,7 @@ mod tests {
                 }
             }
             assert_eq!(
-                alpha(size - 1 - column, size - 1 - row),
+                alpha(&curve, size - 1 - column, size - 1 - row),
                 0.0,
                 "the far corner"
             );
