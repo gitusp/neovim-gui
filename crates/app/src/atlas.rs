@@ -8,7 +8,7 @@ use objc2_metal::{
     MTLTextureUsage,
 };
 
-use crate::font::{Bitmap, Font, arc, diagonal, undercurl};
+use crate::font::{Bitmap, Font, arc, diagonal, run_wave, undercurl};
 use crate::frame::{Drawn, Glyph, Glyphs, Metrics};
 
 /// The atlas texture is SIZE x SIZE pixels (spec.md 「atlas」).
@@ -27,8 +27,9 @@ pub struct Atlas {
     font: Font,
     scale: f64,
     pub metrics: Metrics,
-    /// One map per style (bold, italic), keyed by the cell text, so a lookup allocates nothing.
-    glyphs: [HashMap<String, Option<Glyph>>; 4],
+    /// For each scale in use, as its percent, one map per style (bold, italic), keyed by the cell
+    /// text, so a lookup allocates nothing. The font's own size, 100, comes first.
+    glyphs: Vec<(u16, Styles)>,
     drawn: HashMap<Drawn, Option<Glyph>>,
     /// None when CoreGraphics cannot make it or even an empty atlas cannot hold it (spec.md
     /// 「atlas」).
@@ -42,6 +43,8 @@ pub struct Atlas {
 }
 
 struct Full;
+
+type Styles = [HashMap<String, Option<Glyph>>; 4];
 
 /// The shelf packer's cursor: images go left to right along the current shelf.
 #[derive(Clone, Copy, Default)]
@@ -71,7 +74,7 @@ impl Atlas {
             font: font.clone(),
             scale,
             metrics: font.metrics(scale),
-            glyphs: Default::default(),
+            glyphs: vec![(100, Styles::default())],
             drawn: HashMap::new(),
             undercurl: None,
             shelf: Shelf::default(),
@@ -96,7 +99,8 @@ impl Atlas {
 
     /// Drops every image. The GPU must be done with the frames that sampled them.
     pub fn clear(&mut self) {
-        self.glyphs.iter_mut().for_each(HashMap::clear);
+        self.glyphs.truncate(1);
+        self.glyphs[0].1.iter_mut().for_each(HashMap::clear);
         self.drawn.clear();
         self.shelf = Shelf::default();
         self.full = false;
@@ -125,12 +129,18 @@ impl Atlas {
                 glyph
             }
         };
-        let keys = self.glyphs.iter().map(HashMap::len).sum::<usize>() + self.drawn.len();
+        let keys = self.keys();
         if glyph.is_none() && keys >= MAX_KEYS {
             self.full = true;
             return Err(Full);
         }
         Ok(glyph)
+    }
+
+    /// How many keys the atlas remembers, with or without an image (D31).
+    fn keys(&self) -> usize {
+        let glyphs = self.glyphs.iter().flat_map(|(_, styles)| styles);
+        glyphs.map(HashMap::len).sum::<usize>() + self.drawn.len()
     }
 
     fn insert(&mut self, bitmap: &Bitmap) -> Option<Glyph> {
@@ -164,15 +174,25 @@ impl Atlas {
 }
 
 impl Glyphs for Atlas {
-    fn glyph(&mut self, text: &str, bold: bool, italic: bool) -> Option<Glyph> {
+    /// A glyph at another scale is the font's outline at `percent` of the font size, so it
+    /// rasterizes at that share of the backing scale (spec.md 「並びを描く」, 「小さく描く文字」).
+    fn glyph(&mut self, text: &str, bold: bool, italic: bool, percent: u16) -> Option<Glyph> {
         let style = usize::from(bold) | usize::from(italic) << 1;
-        if let Some(glyph) = self.glyphs[style].get(text) {
+        let index = match self.glyphs.iter().position(|(p, _)| *p == percent) {
+            Some(index) => index,
+            None => {
+                self.glyphs.push((percent, Styles::default()));
+                self.glyphs.len() - 1
+            }
+        };
+        if let Some(glyph) = self.glyphs[index].1[style].get(text) {
             return *glyph;
         }
+        let scale = self.scale * f64::from(percent) / 100.0;
         let glyph = self
-            .pack(self.font.rasterize(text, bold, italic, self.scale))
+            .pack(self.font.rasterize(text, bold, italic, scale))
             .ok()?;
-        self.glyphs[style].insert(text.to_owned(), glyph);
+        self.glyphs[index].1[style].insert(text.to_owned(), glyph);
         glyph
     }
 
@@ -183,6 +203,11 @@ impl Glyphs for Atlas {
         let bitmap = match shape {
             Drawn::Curve { corner, width } => arc(corner, width, &self.metrics),
             Drawn::Diagonal { lines, width } => diagonal(lines, width, &self.metrics),
+            Drawn::Wave {
+                width,
+                periods,
+                percent,
+            } => run_wave(width, periods, percent, &self.metrics),
         };
         let glyph = self.pack(bitmap).ok()?;
         self.drawn.insert(shape, glyph);
@@ -235,7 +260,7 @@ mod tests {
         let zapfino = Font::load("Zapfino:h500", 0);
         let mut atlas = new_atlas(&zapfino, 2.0);
         for text in ["\u{FDFD}", "G", "\u{FDFD}"] {
-            assert_eq!(atlas.glyph(text, false, false), None);
+            assert_eq!(atlas.glyph(text, false, false, 100), None);
             assert!(
                 !atlas.full(),
                 "{text} fits no cleared atlas, so a clear would not help it"
@@ -248,24 +273,24 @@ mod tests {
         wide.cell.0 = 1100.0;
         let mut atlas = new_atlas(&wide, 2.0);
         assert_eq!(atlas.undercurl(), None);
-        assert!(atlas.glyph("G", false, false).is_some());
-        assert_eq!(atlas.glyph("d", false, false), None);
+        assert!(atlas.glyph("G", false, false, 100).is_some());
+        assert_eq!(atlas.glyph("d", false, false, 100), None);
         assert!(atlas.full(), "d asks for a clear");
 
         let mut atlas = new_atlas(&Font::load("Menlo:h400", 0), 1.0);
         let unfit = ('!'..='~')
             .map(String::from)
-            .find(|text| atlas.glyph(text, false, false).is_none() && atlas.full())
+            .find(|text| atlas.glyph(text, false, false, 100).is_none() && atlas.full())
             .expect("the printable ASCII glyphs at 400 points fill the atlas");
         assert_eq!(
-            atlas.glyphs[0].get(&unfit),
+            atlas.glyphs[0].1[0].get(&unfit),
             Some(&None),
             "{unfit} finds no room until the clear, so the atlas remembers it"
         );
         atlas.clear();
         assert!(!atlas.full());
         assert!(
-            atlas.glyph(&unfit, false, false).is_some(),
+            atlas.glyph(&unfit, false, false, 100).is_some(),
             "{unfit} fits once the atlas is cleared"
         );
     }
@@ -278,28 +303,24 @@ mod tests {
         let selectors = || ('\u{FE00}'..='\u{FE0F}').chain('\u{E0100}'..='\u{E01EF}');
         for a in selectors() {
             for b in selectors() {
-                assert_eq!(atlas.glyph(&format!(" {a}{b}"), false, false), None);
+                assert_eq!(atlas.glyph(&format!(" {a}{b}"), false, false, 100), None);
             }
         }
         assert!(!atlas.full());
-        assert_eq!(atlas.glyph(" \u{FE00}\u{FE00}", false, false), None);
+        assert_eq!(atlas.glyph(" \u{FE00}\u{FE00}", false, false, 100), None);
         assert!(!atlas.full(), "a key the atlas has asks for no clear");
         // The frame built again after a clear meets the same 65536 keys before A, so A must draw
         // here.
-        assert!(atlas.glyph("A", false, false).is_some(), "A draws");
+        assert!(atlas.glyph("A", false, false, 100).is_some(), "A draws");
         assert!(
             !atlas.full(),
             "A takes room in the atlas, so it asks for no clear"
         );
-        assert_eq!(atlas.glyph(" ", false, false), None);
+        assert_eq!(atlas.glyph(" ", false, false, 100), None);
         assert!(atlas.full(), "a new key with no image asks for a clear");
-        assert_eq!(
-            atlas.glyphs.iter().map(HashMap::len).sum::<usize>(),
-            MAX_KEYS + 1,
-            "the space is not remembered"
-        );
+        assert_eq!(atlas.keys(), MAX_KEYS + 1, "the space is not remembered");
         atlas.clear();
-        assert_eq!(atlas.glyph(" ", false, false), None);
+        assert_eq!(atlas.glyph(" ", false, false, 100), None);
         assert!(
             !atlas.full(),
             "a cleared atlas remembers keys with no image again"
@@ -383,6 +404,6 @@ mod tests {
         font.cell.0 = 1100.0;
         let mut atlas = new_atlas(&font, 2.0);
         assert_eq!(atlas.undercurl(), None);
-        assert!(atlas.glyph("a", false, false).is_some());
+        assert!(atlas.glyph("a", false, false, 100).is_some());
     }
 }

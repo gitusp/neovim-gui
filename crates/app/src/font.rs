@@ -16,7 +16,7 @@ use objc2_core_text::{
 };
 use objc2_foundation::NSString;
 
-use crate::frame::{Corner, Diagonal, Metrics, band};
+use crate::frame::{Corner, Diagonal, Lines, Metrics, band};
 
 /// nvim 0.12.6's default `guifont`. It sizes the first grid, before nvim reports its own value.
 pub const STARTUP_GUIFONT: &str = "SF Mono,Menlo,Monaco,Courier New,monospace";
@@ -232,9 +232,23 @@ impl Font {
 /// quarter of the cell width, and the underline's thickness (spec.md 「書体と装飾」). Its offset
 /// centers the wave on the underline. None when CoreGraphics cannot make the bitmap.
 pub fn undercurl(metrics: &Metrics) -> Option<Bitmap> {
-    let width = f64::from(metrics.cell.0);
-    let amplitude = width / 8.0;
-    let thickness = f64::from(metrics.thickness);
+    wave(metrics.cell.0, 1, &metrics.lines())
+}
+
+/// The undercurl of a run char whose span is `width` pixels wide: `periods` periods, centered on
+/// the run's underline at `percent` and as thick (spec.md 「並びを描く」).
+pub fn run_wave(width: u32, periods: u16, percent: u16, metrics: &Metrics) -> Option<Bitmap> {
+    wave(width, periods, &metrics.run_lines(percent))
+}
+
+/// `periods` periods of a sine wave across `width` pixels, with a crest-to-trough height of a
+/// quarter of one period and the thickness of `at`'s lines. Its offset centers it on `at`'s
+/// underline. Both ends of the wave are at phase 0, so the waves of neighbors meet.
+fn wave(width: u32, periods: u16, at: &Lines) -> Option<Bitmap> {
+    let width = f64::from(width);
+    let period = width / f64::from(periods.max(1));
+    let amplitude = period / 8.0;
+    let thickness = f64::from(at.thickness);
     let height = (2.0 * amplitude + thickness).ceil() + 2.0;
     let pixels = draw(width as usize, height as usize, |context| {
         let context = Some(context);
@@ -244,7 +258,7 @@ pub fn undercurl(metrics: &Metrics) -> Option<Bitmap> {
         let steps = (width * 4.0) as usize;
         for step in 0..=steps {
             let x = width * step as f64 / steps as f64;
-            let y = height / 2.0 + amplitude * (TAU * x / width).sin();
+            let y = height / 2.0 + amplitude * (TAU * x / period).sin();
             if step == 0 {
                 CGContext::move_to_point(context, x, y);
             } else {
@@ -253,12 +267,12 @@ pub fn undercurl(metrics: &Metrics) -> Option<Bitmap> {
         }
         CGContext::stroke_path(context);
     })?;
-    let center = f64::from(metrics.underline) + thickness / 2.0;
+    let center = f64::from(at.underline) + thickness / 2.0;
     Some(Bitmap {
         width: width as usize,
         height: height as usize,
         pixels,
-        offset: (0, (center - height / 2.0).round() as i32 - metrics.baseline),
+        offset: (0, (center - height / 2.0).round() as i32 - at.baseline),
         advance: width,
         color: false,
     })

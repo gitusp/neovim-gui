@@ -4,9 +4,7 @@
 use neovim_gui_core::ui::{CursorShape, Ui};
 use unicode_width::UnicodeWidthChar;
 
-use crate::frame::{Cell, Glyphs, Instance, Metrics, cursor_rect, text};
-
-const REGULAR: (bool, bool) = (false, false);
+use crate::frame::{Cell, Glyphs, Instance, Metrics, Style, cursor_rect, text};
 
 /// The marked text that the input method has not committed yet.
 #[derive(Clone, Debug, PartialEq)]
@@ -140,7 +138,8 @@ pub fn overlay(
         let span = Cell::at(metrics, row, piece.col).rect(piece.width == 2);
         let [x, y, width, _] = span;
         instances.push(Instance::solid(span, bg));
-        text(metrics, glyphs, &piece.text, REGULAR, span, fg, &mut texts);
+        let regular = Style::regular(metrics);
+        text(metrics, glyphs, &piece.text, regular, span, fg, &mut texts);
         let underline = [
             x,
             y + metrics.underline as f32,
@@ -159,19 +158,21 @@ pub fn overlay(
     };
     // Past the end, the cursor covers one grid cell and leaves its glyph unredrawn.
     let piece = layout.pieces.iter().find(|piece| piece.col == col);
-    let cell = Cell::at(metrics, row, col);
     let wide = piece.is_some_and(|piece| piece.width == 2);
+    let span = Cell::at(metrics, row, col).rect(wide);
     // The cursor swaps the preedit's colors.
-    instances.push(Instance::solid(cursor_rect(anchor.shape, &cell, wide), fg));
+    let cell = (metrics.cell.0 as f32, metrics.cell.1 as f32);
+    instances.push(Instance::solid(cursor_rect(anchor.shape, span, cell), fg));
     if anchor.shape == CursorShape::Block
         && let Some(piece) = piece
     {
+        let regular = Style::regular(metrics);
         text(
             metrics,
             glyphs,
             &piece.text,
-            REGULAR,
-            cell.rect(wide),
+            regular,
+            span,
             bg,
             &mut instances,
         );
@@ -283,16 +284,18 @@ mod tests {
     const FG: u32 = 0xe0e0e0;
     const BG: u32 = 0x202020;
 
-    /// Hands out a 6x14 image per text that advances by 10 pixels per cell it takes.
+    /// Hands out a 6x14 image per text that advances by 10 pixels per cell it takes, times the
+    /// percent. The atlas x is the percent.
     struct FakeGlyphs;
 
     impl Glyphs for FakeGlyphs {
-        fn glyph(&mut self, text: &str, bold: bool, italic: bool) -> Option<Glyph> {
+        fn glyph(&mut self, text: &str, bold: bool, italic: bool, percent: u16) -> Option<Glyph> {
             assert!(!bold && !italic, "the preedit draws the regular face");
+            let cells = text.chars().map(|c| c.width().unwrap_or(0)).sum::<usize>();
             Some(Glyph {
-                atlas: [0.0, 0.0, 6.0, 14.0],
+                atlas: [f32::from(percent), 0.0, 6.0, 14.0],
                 offset: (2, -12),
-                advance: 10.0 * text.chars().map(|c| c.width().unwrap_or(0)).sum::<usize>() as f64,
+                advance: 10.0 * cells as f64 * f64::from(percent) / 100.0,
                 color: false,
             })
         }
