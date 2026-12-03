@@ -298,7 +298,7 @@ impl Grid {
         for r in 0..usize::from(rows.min(self.rows)) {
             let old = r * usize::from(self.cols);
             let new = r * usize::from(cols);
-            cells[new..new + keep].swap_with_slice(&mut self.cells[old..old + keep]);
+            cells[new..new + keep].copy_from_slice(&self.cells[old..old + keep]);
         }
         *self = Grid { cols, rows, cells };
     }

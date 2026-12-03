@@ -105,6 +105,7 @@ enum Head {
 
 impl Head {
     /// The header at the front of `bytes` and its length, or None while part of it is missing.
+    #[inline(always)]
     fn read(bytes: &[u8]) -> Option<(Head, usize)> {
         let tag = *bytes.first()?;
         let uint = |n: usize| {
