@@ -480,7 +480,7 @@ cargo test -p neovim-gui --test appkit
 | Dock の GUI のアイコンにファイルをドロップ | init.lua の `NeovimGuiOpen` の autocmd が、ファイルを開く | R8.2 |
 | GUI が動いていないときに、Finder の「このアプリケーションで開く」で neovim-gui を選ぶ | GUI が起動し、init.lua の `NeovimGuiOpen` の autocmd がファイルを開く | R8.3 |
 
-次の項目は、markdown の見出しに倍率の印を付けるプラグインを使う。参照のプラグインは、別のリポジトリにある。`guifont` と `linespace` は普段の値にする。
+次の項目は、markdown の見出しに倍率の印を付けるプラグインを使う。参照のプラグインは、別のリポジトリ [gitusp/markdown-style.nvim](https://github.com/gitusp/markdown-style.nvim) にある。`guifont` と `linespace` は普段の値にする。
 
 | 操作 | 期待する結果 | 要件 |
 |---|---|---|
