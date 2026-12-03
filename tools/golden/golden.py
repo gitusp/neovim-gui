@@ -367,6 +367,7 @@ class Replay:
         self.cells = []
         self.cursor = (0, 0)
         self.hl = {}
+        self.info = {}
         self.default_colors = None
         self.mode = None
         self.mode_idx = 0
@@ -425,6 +426,7 @@ class Replay:
 
     def on_hl_attr_define(self, hl_id, rgb_attr, cterm_attr, info):
         self.hl[hl_id] = rgb_attr
+        self.info[hl_id] = info
 
     def on_mode_info_set(self, enabled, mode_info):
         self.cursor_style_enabled = enabled
@@ -461,6 +463,20 @@ class Replay:
         if attr_id == 0:
             return "none"
         return self.hl.get(attr_id, {}).get("blend", 0)
+
+    def scale(self, row, col):
+        """The probe form of the cell's scale marker: the scale times 100, "pad", or "none"."""
+        pad = False
+        for item in self.info.get(self.cells[row][col][1]) or []:
+            name = item.get("hi_name", "") if isinstance(item, dict) else ""
+            if not name.startswith(SCALE_PREFIX):
+                continue
+            rest = name[len(SCALE_PREFIX):]
+            if rest == "Pad":
+                pad = True
+            elif len(rest) == 3 and rest.isascii() and rest.isdigit() and int(rest) in SCALE_PERCENTS:
+                return int(rest)
+        return "pad" if pad else "none"
 
     def row_text(self, r):
         return [text for text, _ in self.cells[r]]
@@ -518,6 +534,9 @@ STEP_REQUESTS = {
 COLOR_FIELDS = ("foreground", "background", "special")
 FLAG_FIELDS = ("bold", "italic", "underline", "undercurl", "strikethrough", "reverse", "dim", "conceal", "overline")
 # The rgb_attr keys that a flag reads, where spec.md (core の公開 API) reads more than its own key.
+# The group names that mark a scale: the prefix and 3 digits, or the prefix and Pad (spec.md, 倍率の印).
+SCALE_PREFIX = "NeovimGuiScale"
+SCALE_PERCENTS = set(range(50, 100)) | set(range(101, 201))
 FLAG_KEYS = {"underline": ("underline", "underdouble", "underdotted", "underdashed"), "reverse": ("reverse", "standout")}
 
 
@@ -559,6 +578,10 @@ def check_probe(probe, replay):
         errors.append(f"cursor_shape: probe {probe['cursor_shape']!r}, nvim {replay.cursor_shape()!r}")
     if "cursor_blend" in probe and replay.cursor_blend() != probe["cursor_blend"]:
         errors.append(f"cursor_blend: probe {probe['cursor_blend']!r}, nvim {replay.cursor_blend()!r}")
+    if "scale" in probe:
+        got = replay.scale(probe["row"], probe["col"])
+        if got != probe["scale"]:
+            errors.append(f"scale at {probe['row']},{probe['col']}: probe {probe['scale']!r}, nvim {got!r}")
     if "default_colors" in probe and list(replay.default_colors or ()) != probe["default_colors"]:
         errors.append(f"default_colors: probe {probe['default_colors']}, nvim {replay.default_colors}")
     fields = [f for f in COLOR_FIELDS + FLAG_FIELDS if f in probe]

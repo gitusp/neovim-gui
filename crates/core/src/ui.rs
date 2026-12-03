@@ -17,6 +17,20 @@ pub struct HlAttr {
     pub conceal: bool,
     pub overline: bool,
     pub blend: u8,
+    pub scale: Scale,
+}
+
+/// The scale marker that a plugin puts on a cell through the name of a highlight group (spec.md
+/// 「倍率の印」).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Scale {
+    None,
+    /// 101 to 200: the scale times 100.
+    Enlarge(u16),
+    /// 50 to 99: the scale times 100.
+    Shrink(u16),
+    /// A cell that a plugin left blank for the larger glyphs.
+    Pad,
 }
 
 const PLAIN: HlAttr = HlAttr {
@@ -33,6 +47,7 @@ const PLAIN: HlAttr = HlAttr {
     conceal: false,
     overline: false,
     blend: 0,
+    scale: Scale::None,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -195,9 +210,12 @@ impl Ui {
             ("default_colors_set", [fg, bg, sp, ..]) => {
                 self.default_colors = (fg.as_int()?, bg.as_int()?, sp.as_int()?);
             }
-            ("hl_attr_define", [id, rgb_attr, ..]) => {
+            ("hl_attr_define", [id, rgb_attr, rest @ ..]) => {
                 let id: usize = id.as_int()?;
-                let attr = hl_attr(rgb_attr.as_map()?)?;
+                let attr = HlAttr {
+                    scale: scale(rest.get(1)),
+                    ..hl_attr(rgb_attr.as_map()?)?
+                };
                 if self.hl.len() <= id {
                     self.hl.resize(id + 1, PLAIN);
                 }
@@ -253,15 +271,53 @@ fn hl_attr(rgb_attr: &[(Value, Value)]) -> Option<HlAttr> {
     Some(attr)
 }
 
+/// The marker that hl_attr_define's `info` names: the first scale name, or else Pad when a group
+/// is NeovimGuiScalePad. Any other name, and an info of any other shape, marks nothing (spec.md
+/// 「倍率の印」).
+fn scale(info: Option<&Value>) -> Scale {
+    let names = info
+        .and_then(Value::as_array)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|item| field(item, "hi_name")?.as_str());
+    let mut pad = false;
+    for name in names {
+        match marker(name) {
+            Some(Scale::Pad) => pad = true,
+            Some(scale) => return scale,
+            None => {}
+        }
+    }
+    if pad { Scale::Pad } else { Scale::None }
+}
+
+fn marker(name: &str) -> Option<Scale> {
+    let rest = name.strip_prefix("NeovimGuiScale")?;
+    if rest == "Pad" {
+        return Some(Scale::Pad);
+    }
+    if rest.len() != 3 || !rest.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    match rest.parse().ok()? {
+        n @ 101..=200 => Some(Scale::Enlarge(n)),
+        n @ 50..=99 => Some(Scale::Shrink(n)),
+        _ => None,
+    }
+}
+
+/// The value of key `name` in the map `entry`.
+fn field<'a>(entry: &'a Value, name: &str) -> Option<&'a Value> {
+    entry
+        .as_map()?
+        .iter()
+        .find(|(key, _)| key.as_str() == Some(name))
+        .map(|(_, value)| value)
+}
+
 /// Reads cursor_shape, cell_percentage, and attr_id. Everything else in the entry is ignored.
 fn mode_info_entry(entry: &Value) -> ModeInfo {
-    let field = |name: &str| {
-        entry
-            .as_map()?
-            .iter()
-            .find(|(key, _)| key.as_str() == Some(name))
-            .map(|(_, value)| value)
-    };
+    let field = |name: &str| field(entry, name);
     let percentage = || field("cell_percentage")?.as_int();
     let shape = match field("cursor_shape").and_then(Value::as_str) {
         Some("horizontal") => percentage().map(CursorShape::Horizontal),
@@ -537,6 +593,51 @@ mod tests {
         assert_eq!(ui.cell(0, 0), fits);
         assert_eq!(ui.cell(0, 1), &long[..30]);
         assert_eq!(ui.cell(0, 2), "c");
+    }
+
+    #[test]
+    fn the_first_scale_name_in_info_marks_the_hl_and_pad_marks_it_only_without_one() {
+        let group = |name: &str| {
+            Value::Map(vec![
+                (str("kind"), str("syntax")),
+                (str("hi_name"), str(name)),
+            ])
+        };
+        let define = |id: i64, names: &[&str]| {
+            let info = Value::Array(names.iter().map(|name| group(name)).collect());
+            let args = vec![int(id), Value::Map(vec![]), Value::Map(vec![]), info];
+            ("hl_attr_define", args)
+        };
+        let cases: [(&[&str], Scale); 7] = [
+            (&["Visual", "NeovimGuiScale175"], Scale::Enlarge(175)),
+            (
+                &["NeovimGuiScalePad", "NeovimGuiScale050"],
+                Scale::Shrink(50),
+            ),
+            (
+                &["NeovimGuiScale200", "NeovimGuiScale101"],
+                Scale::Enlarge(200),
+            ),
+            (
+                &["NeovimGuiScale100", "NeovimGuiScale099"],
+                Scale::Shrink(99),
+            ),
+            (&["NeovimGuiScale1x0", "NeovimGuiScalePad"], Scale::Pad),
+            (&["NeovimGuiScale+99", "NeovimGuiScalepad"], Scale::None),
+            (&[], Scale::None),
+        ];
+        let mut ui = Ui::new();
+        let mut events = vec![("grid_resize", vec![int(1), int(cases.len() as i64), int(1)])];
+        let mut cells = Vec::new();
+        for (id, (names, _)) in (1..).zip(&cases) {
+            events.push(define(id, names));
+            cells.push(Value::Array(vec![str("x"), int(id)]));
+        }
+        events.push(grid_line(0, 0, cells));
+        ui.handle(&redraw(events));
+        for (col, (names, scale)) in cases.iter().enumerate() {
+            assert_eq!(ui.hl(0, col as u16).scale, *scale, "{names:?}");
+        }
     }
 
     #[test]

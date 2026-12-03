@@ -13,7 +13,7 @@ use neovim_gui_core::font::{self, FontSpec};
 use neovim_gui_core::input::{self, Effect, Input, KeyDown, Route};
 use neovim_gui_core::keys::{self, KeyEvent, Mods};
 use neovim_gui_core::rpc::{self, Decoder, Message, Request};
-use neovim_gui_core::ui::{CursorShape, Ui};
+use neovim_gui_core::ui::{CursorShape, Scale, Ui};
 use serde::Deserialize;
 use serde::de::{DeserializeOwned, IgnoredAny};
 
@@ -209,6 +209,36 @@ struct Probe {
     default_colors: Option<[u32; 3]>,
     cursor_shape: Option<String>,
     cursor_blend: Option<OrNone<u8>>,
+    scale: Option<ScaleProbe>,
+}
+
+/// The scale times 100 for an enlarge or shrink marker, "pad", or "none" (testing.md
+/// 「scenario.toml」).
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ScaleProbe {
+    Percent(u16),
+    Name(String),
+}
+
+impl ScaleProbe {
+    fn text(&self) -> String {
+        match self {
+            ScaleProbe::Percent(n) => n.to_string(),
+            ScaleProbe::Name(name) if name == "pad" || name == "none" => name.clone(),
+            ScaleProbe::Name(name) => {
+                panic!("scale must be an integer, \"pad\", or \"none\", got {name:?}")
+            }
+        }
+    }
+}
+
+fn scale_text(scale: Scale) -> String {
+    match scale {
+        Scale::Enlarge(n) | Scale::Shrink(n) => n.to_string(),
+        Scale::Pad => "pad".to_string(),
+        Scale::None => "none".to_string(),
+    }
 }
 
 /// An integer, or "none" for a color the hl_attr_define did not set and for a cursor_blend when
@@ -239,6 +269,7 @@ enum Value {
     Text(String),
     Colors(u32, u32, u32),
     Blend(Option<u8>),
+    Scale(String),
 }
 
 impl fmt::Display for Value {
@@ -250,6 +281,7 @@ impl fmt::Display for Value {
             Value::Text(t) => write!(f, "{t:?}"),
             Value::Colors(fg, bg, sp) => write!(f, "{} {} {}", hex(*fg), hex(*bg), hex(*sp)),
             Value::Blend(b) => write!(f, "{}", b.map_or("none".to_string(), |b| b.to_string())),
+            Value::Scale(s) => write!(f, "{s}"),
         }
     }
 }
@@ -299,6 +331,11 @@ impl Probe {
                 .as_ref()
                 .map(|b| ("cursor_blend", Value::Blend(b.value()))),
         );
+        out.extend(
+            self.scale
+                .as_ref()
+                .map(|s| ("scale", Value::Scale(s.text()))),
+        );
         out
     }
 
@@ -330,6 +367,7 @@ impl Probe {
                 CursorShape::Vertical(n) => format!("vertical {n}"),
             }),
             "cursor_blend" => Value::Blend(ui.cursor_hl().map(|hl| hl.blend)),
+            "scale" => Value::Scale(scale_text(hl().scale)),
             _ => {
                 let (fg, bg, sp) = ui.default_colors();
                 Value::Colors(fg, bg, sp)
