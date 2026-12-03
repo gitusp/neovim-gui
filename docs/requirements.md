@@ -26,7 +26,7 @@
 
 | ID | 要件 | 確認 |
 |---|---|---|
-| R2.1 | GUI は `nvim_ui_attach(cols, rows, {ext_linegrid = true, rgb = true})` で接続する。ほかの `ext_*` は使わない。 | G |
+| R2.1 | GUI は `nvim_ui_attach(cols, rows, {ext_linegrid = true, ext_hlstate = true, rgb = true})` で接続する。ほかの `ext_*` は使わない。`ext_hlstate` は、[拡大の印](spec.md#拡大の印-r91) を読むために使う。 | G |
 | R2.2 | GUI は redraw イベントを届いた順に UI の状態へ適用し、画面は `flush` を受け取ったときだけ描く。 | G |
 | R2.3 | GUI は、nvim の stdout から読んだバイト列が msgpack の途中で切れていても、正しく復元する。 | G |
 | R2.4 | GUI は [spec.md の対応イベント](spec.md#対応する-redraw-イベント-r24) をすべて扱い、それ以外のイベントは無視する。 | G |
@@ -107,3 +107,17 @@
 | R8.2 | Finder の「このアプリケーションで開く」、Finder でのダブルクリック、Dock のアイコンへのドロップで届いたファイルを、GUI は自分では開かない。GUI はパスを、User autocmd `NeovimGuiOpen` の `data.paths` に入れて nvim に渡す。パスは shell にも Vim のコマンド行にも入れない。 | G, M |
 | R8.3 | 起動していない GUI でファイルを開いたときも、`NeovimGuiOpen` の autocmd は、init.lua が定義した後に起こる。 | M |
 | R8.4 | pattern が `NeovimGuiOpen` の User autocmd がなければ、何も起こらない。GUI も nvim も、ファイルを開かず、メッセージも出さない。 | G |
+
+## R9 大きく描く文字
+
+| ID | 要件 | 確認 |
+|---|---|---|
+| R9.1 | GUI は、`hl_attr_define` の `info` にあるグループの名前 `NeovimGuiScaleNNN` と `NeovimGuiScalePad` を、拡大の印として読む。規則は [spec.md の拡大の印](spec.md#拡大の印-r91) にある。 | G |
+| R9.2 | GUI は、拡大の並びの文字を、印の倍率で大きく、予約行と文字の行の 2 行にまたがって描く。文字の位置は [spec.md の拡大の並び](spec.md#拡大の並び-r92r95) の式で決める。GUI は、grid の行と列の数も、セルの大きさも変えない。 | G, M |
+| R9.3 | 並びのすぐ上の行が予約行でなければ、GUI は並びを文字の行の中だけで描く。下の行は使わない。 | G, M |
+| R9.4 | 予約行の中で、並びの列の範囲にある印のないセルは、並びの文字の上に重ねて描く。補完のメニューがこれに当たる。 | G, M |
+| R9.5 | すぐ下のセルと同じ文字列と同じ hl を持つセルは、拡大する文字として扱わない。showbreak と breakindent のセルがこれに当たる。 | G |
+| R9.6 | 並びの各文字の背景色は、その文字の区間の 2 行全体を塗る。Visual と検索の色は、文字の間で途切れない。 | M |
+| R9.7 | カーソルが並びの文字にあるとき、カーソルはその文字の区間に、並びの 2 行の高さで描く。 | G, M |
+| R9.8 | カーソルが予約行のある並びの上にあるとき、preedit は並びの倍率で、カーソルの位置から描く。grid の右端に収まらなければ、R4.3 と同じく左にずらす。 | M |
+| R9.9 | カーソルが並びの上にあるとき、`firstRectForCharacterRange` は、倍率を掛けた 2 行の高さの矩形を返す。 | M |
