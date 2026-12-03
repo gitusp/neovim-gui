@@ -93,6 +93,8 @@ pub fn encode(id: u32, request: &Request) -> Vec<u8> {
     let size = |n: u16| Value::Int(i64::from(n));
     let (method, params) = match request {
         // nvim takes answers from a "msgpack-rpc" channel in any order (spec.md 「メッセージの形」).
+        // The attribute tells plugins which version of the scale contract the GUI follows
+        // (spec.md 「約束を知らせる」).
         Request::SetClientInfo => (
             "nvim_set_client_info",
             vec![
@@ -100,7 +102,7 @@ pub fn encode(id: u32, request: &Request) -> Vec<u8> {
                 Value::Map(vec![]),
                 str("msgpack-rpc"),
                 Value::Map(vec![]),
-                Value::Map(vec![]),
+                Value::Map(vec![(str("neovim_gui_scale"), str("1"))]),
             ],
         ),
         Request::UiAttach { cols, rows } => (
@@ -110,6 +112,7 @@ pub fn encode(id: u32, request: &Request) -> Vec<u8> {
                 size(*rows),
                 Value::Map(vec![
                     (str("ext_linegrid"), Value::Bool(true)),
+                    (str("ext_hlstate"), Value::Bool(true)),
                     (str("rgb"), Value::Bool(true)),
                 ]),
             ],

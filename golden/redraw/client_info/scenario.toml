@@ -1,0 +1,13 @@
+description = "nvim_list_uis() の UI の client info に、約束の版の属性がある"
+requirements = ["R9.10"]
+size = [40, 6]
+
+[[step]]
+lua = '''
+local lines = {}
+for _, ui in ipairs(vim.api.nvim_list_uis()) do
+  local client = vim.api.nvim_get_chan_info(ui.chan).client
+  lines[#lines + 1] = tostring(client and client.attributes and client.attributes.neovim_gui_scale)
+end
+vim.api.nvim_buf_set_lines(0, 0, -1, false, lines)
+'''

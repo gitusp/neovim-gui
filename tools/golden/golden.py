@@ -541,8 +541,10 @@ def startup(nv, cols, rows):
     redraws and the answers always arrive in the same order. The other two
     wait for the answer only. Until the attach nvim writes nothing else.
     """
-    nv.wait_response(nv.request("nvim_set_client_info", "neovim-gui", {}, "msgpack-rpc", {}, {}))
-    nv.wait_quiet(nv.request("nvim_ui_attach", cols, rows, {"ext_linegrid": True, "rgb": True}))
+    attributes = {"neovim_gui_scale": "1"}
+    nv.wait_response(nv.request("nvim_set_client_info", "neovim-gui", {}, "msgpack-rpc", {}, attributes))
+    options = {"ext_linegrid": True, "ext_hlstate": True, "rgb": True}
+    nv.wait_quiet(nv.request("nvim_ui_attach", cols, rows, options))
     index = nv.wait_response(nv.request("nvim_get_api_info"))
     channel = nv.msgs[index][3][0]
     nv.wait_quiet(nv.request("nvim_exec_lua", CMDTYPE_HOOK.read_text(), [channel]))
