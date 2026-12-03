@@ -105,7 +105,7 @@ fn checks() {
     // the main queue while this block holds the main thread, so one turn of the run loop draws
     // both. The window must show the second with no further event (D19).
     let took = main_thread(|mtm| {
-        let took = press_on(mtm, CMD_R);
+        let took = press_on(mtm, cmd('r'));
         thread::sleep(Duration::from_millis(200));
         took
     });
@@ -140,7 +140,7 @@ fn checks() {
     press(ESC);
     wait("Esc leaves the cmdline", |ui| ui.mode() == "normal");
 
-    assert!(press(CMD_S), "performKeyEquivalent: takes Cmd+s");
+    assert!(press(cmd('s')), "performKeyEquivalent: takes Cmd+s");
     wait("<D-s> reaches nvim", |ui| ui.title() == "cmd-s");
     assert!(press(CTRL_TAB), "performKeyEquivalent: takes Ctrl+Tab");
     wait("<C-Tab> reaches nvim", |ui| ui.title() == "ctrl-tab");
@@ -188,11 +188,9 @@ fn checks() {
     // the window right after the commit. か covers columns 1 and 2 of row 2. Column 0 holds
     // nvim's cursor (R4.9).
     let changed = main_thread(|mtm| {
-        let window = grid_window(mtm);
         insert_text_on(mtm, "漢字");
         thread::sleep(Duration::from_millis(200));
-        let image = window_image(window.windowNumber(), window.frame().size.width);
-        start.off_background(&image, 1.0..3.0, 10.5)
+        start.off_background(&window_image(), 1.0..3.0, 10.5)
     });
     assert!(
         changed > 0,
@@ -211,7 +209,7 @@ fn checks() {
     wait_for_image("the preedit ▽あ shows after 漢字", |image| {
         after.off_background(image, 0.0..4.0, 10.5) > 0
     });
-    press(CMD_E);
+    press(cmd('e'));
     wait("a raw <D-e> leaves insert mode", |ui| ui.mode() == "normal");
     assert!(
         !has_marked_text(),
@@ -230,18 +228,18 @@ fn checks() {
     press(char_key('A'));
     wait("A appends in insert mode", |ui| ui.mode() == "insert");
     press(char_key('a'));
-    thread::sleep(Duration::from_millis(500));
-    let line = main_thread(|_| with_ui(|ui| row(ui, 2).trim_end().to_owned()));
-    println!(
-        "interpretKeyEvents: with the current input source, a made the line {line:?} with marked \
-         text {:?}",
-        has_marked_text().then(marked_range)
-    );
+    let marked = has_marked_text().then(marked_range);
     // macSKK confirms an Esc that is not bound to cancel as text (issue #4).
     insert_text("\u{1b}");
     wait("insertText of ESC leaves insert mode", |ui| {
         ui.mode() == "normal"
     });
+    // nvim takes its input in order, so the line already holds whatever a put there.
+    let line = main_thread(|_| with_ui(|ui| row(ui, 2).trim_end().to_owned()));
+    println!(
+        "interpretKeyEvents: with the current input source, a made the line {line:?} with marked \
+         text {marked:?}"
+    );
 
     // かな from the last column moves 4 columns left, so that its end cursor takes the last
     // column. With no preedit, firstRectForCharacterRange gives the cursor's cell, so the cursor
@@ -274,7 +272,7 @@ fn checks() {
         "firstRectForCharacterRange gives the moved preedit's first cell {fifth:?}: {moved:?}"
     );
     println!("ok: firstRectForCharacterRange gives the first cell of a preedit moved left");
-    press(CMD_E);
+    press(cmd('e'));
     wait("a raw <D-e> leaves insert mode over かな", |ui| {
         ui.mode() == "normal"
     });
@@ -310,7 +308,7 @@ fn checks() {
         (size.width / 2.0, size.height / 2.0)
     });
     let pressed = Instant::now();
-    assert!(press(CMD_J), "performKeyEquivalent: takes Cmd+j");
+    assert!(press(cmd('j')), "performKeyEquivalent: takes Cmd+j");
     wait_for_window_within(
         "the window shows the background that <D-j> sets after its 2 s wait",
         center,
@@ -320,7 +318,7 @@ fn checks() {
     );
 
     let window = main_thread(|_| with_ui(|ui| ui.size()));
-    assert!(press(CMD_G), "performKeyEquivalent: takes Cmd+g");
+    assert!(press(cmd('g')), "performKeyEquivalent: takes Cmd+g");
     wait(
         "the grid goes back to the window's size after set columns and lines",
         |ui| ui.title() == "resized" && ui.size() == window,
@@ -459,12 +457,7 @@ fn wait_for_window_within(
     limit: Duration,
 ) {
     loop {
-        let (number, width) = main_thread(|mtm| {
-            assert!(!NSApplication::sharedApplication(mtm).isActive());
-            let window = grid_window(mtm);
-            (window.windowNumber(), window.frame().size.width)
-        });
-        let shown = window_image(number, width).color(point);
+        let shown = window_image().color(point);
         let late = start.elapsed() > limit;
         if shown == color && !late {
             break;
@@ -483,12 +476,7 @@ fn wait_for_window_within(
 fn wait_for_image(what: &str, done: impl Fn(&WindowImage) -> bool) {
     let start = Instant::now();
     loop {
-        let (number, width) = main_thread(|mtm| {
-            assert!(!NSApplication::sharedApplication(mtm).isActive());
-            let window = grid_window(mtm);
-            (window.windowNumber(), window.frame().size.width)
-        });
-        if done(&window_image(number, width)) {
+        if done(&window_image()) {
             break;
         }
         assert!(start.elapsed() <= WAIT, "no {what} within {WAIT:?}");
@@ -555,9 +543,14 @@ impl WindowImage {
     }
 }
 
-/// The window server's image of the window `number`, which is `width` points wide. It runs on
-/// any thread, so a block that holds the main thread can call it.
-fn window_image(number: isize, width: f64) -> WindowImage {
+/// The window server's image of the GUI's window. A block that holds the main thread can call it
+/// too. Every image also asserts that the app is not active.
+fn window_image() -> WindowImage {
+    let (number, width) = main_thread(|mtm| {
+        assert!(!NSApplication::sharedApplication(mtm).isActive());
+        let window = grid_window(mtm);
+        (window.windowNumber(), window.frame().size.width)
+    });
     let null = CGRect::new(
         CGPoint::new(f64::INFINITY, f64::INFINITY),
         CGSize::new(0.0, 0.0),
@@ -672,36 +665,6 @@ const CTRL_TAB: Key = Key {
     chars_ignoring_mods: "\t",
     flags: NSEventModifierFlags::Control,
 };
-const CMD_S: Key = Key {
-    code: 0x01,
-    chars: "s",
-    chars_ignoring_mods: "s",
-    flags: NSEventModifierFlags::Command,
-};
-const CMD_R: Key = Key {
-    code: 0x0F,
-    chars: "r",
-    chars_ignoring_mods: "r",
-    flags: NSEventModifierFlags::Command,
-};
-const CMD_J: Key = Key {
-    code: 0x26,
-    chars: "j",
-    chars_ignoring_mods: "j",
-    flags: NSEventModifierFlags::Command,
-};
-const CMD_G: Key = Key {
-    code: 0x05,
-    chars: "g",
-    chars_ignoring_mods: "g",
-    flags: NSEventModifierFlags::Command,
-};
-const CMD_E: Key = Key {
-    code: 0x0E,
-    chars: "e",
-    chars_ignoring_mods: "e",
-    flags: NSEventModifierFlags::Command,
-};
 
 /// A key that types `c` on a US keyboard.
 fn char_key(c: char) -> Key {
@@ -711,10 +674,12 @@ fn char_key(c: char) -> Key {
         'c' => (0x08, "c", NONE),
         'd' => (0x02, "d", NONE),
         'e' => (0x0E, "e", NONE),
+        'g' => (0x05, "g", NONE),
         'j' => (0x26, "j", NONE),
         'm' => (0x2E, "m", NONE),
         'n' => (0x2D, "n", NONE),
         'o' => (0x1F, "o", NONE),
+        'r' => (0x0F, "r", NONE),
         's' => (0x01, "s", NONE),
         't' => (0x11, "t", NONE),
         'w' => (0x0D, "w", NONE),
@@ -727,6 +692,14 @@ fn char_key(c: char) -> Key {
         chars,
         chars_ignoring_mods: chars,
         flags,
+    }
+}
+
+/// Cmd with the key that types `c`.
+fn cmd(c: char) -> Key {
+    Key {
+        flags: NSEventModifierFlags::Command,
+        ..char_key(c)
     }
 }
 

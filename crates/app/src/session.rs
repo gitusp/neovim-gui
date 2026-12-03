@@ -100,13 +100,10 @@ impl Session {
         self.flushed_size = Some(size);
     }
 
-    /// Whether the last flush may show (spec.md 「描く flush」).
+    /// Whether `ui` holds a whole flush that may show, so a frame can be built from it now (spec.md
+    /// 「描く flush」).
     pub fn drawable(&self) -> bool {
-        self.ui.size() == self.window || self.resize.is_none()
-    }
-
-    pub fn at_flush(&self) -> bool {
-        self.at_flush
+        self.at_flush && (self.ui.size() == self.window || self.resize.is_none())
     }
 
     /// Whether nvim has answered `GetApiInfo`, which shows that nvim started (spec.md
@@ -328,7 +325,6 @@ mod tests {
             h.session.drawable(),
             "follow_window sends nothing after nvim clamps 1x1"
         );
-        assert!(h.session.at_flush());
         assert_eq!(h.session.ui.size(), (12, 3));
 
         h.send(Request::Command("qa!".to_owned()));
@@ -464,10 +460,6 @@ mod tests {
         h.flush_until("hellobye after rpcrequest", |ui| {
             row(ui, 0).starts_with("hellobye")
         });
-
-        h.send(Request::Command("qa!".to_owned()));
-        let deadline = Instant::now() + WAIT;
-        while !matches!(h.recv("Exited after qa!", deadline), Output::Exited(_)) {}
     }
 
     #[test]
@@ -495,9 +487,5 @@ mod tests {
         h.flush_until("hello after both answers", |ui| {
             row(ui, 0).starts_with("hello")
         });
-
-        h.send(Request::Command("qa!".to_owned()));
-        let deadline = Instant::now() + WAIT;
-        while !matches!(h.recv("Exited after qa!", deadline), Output::Exited(_)) {}
     }
 }
