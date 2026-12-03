@@ -102,8 +102,8 @@ pub fn build(ui: &Ui, metrics: &Metrics, glyphs: &mut impl Glyphs) -> Vec<Instan
                 );
             }
             let line = |top: i32| {
-                let y = cell.y0 + top as f32;
-                [cell.x0, y, cell.x1 - cell.x0, metrics.thickness as f32]
+                let y = cell.y + top as f32;
+                [cell.x, y, cell.width, metrics.thickness as f32]
             };
             if hl.underline {
                 lines.push(Instance::solid(line(metrics.underline), colors.special));
@@ -174,7 +174,7 @@ pub fn cursor_rect(shape: CursorShape, cell: &Cell, wide: bool) -> [f32; 4] {
             let h = percent(height, n);
             [x, y + height - h, width, h]
         }
-        CursorShape::Vertical(n) => [x, y, percent(cell.x1 - cell.x0, n), height],
+        CursorShape::Vertical(n) => [x, y, percent(cell.width, n), height],
     }
 }
 
@@ -189,7 +189,7 @@ impl Instance {
         }
     }
 
-    pub fn image(rect: [f32; 4], glyph: &Glyph, color: u32) -> Instance {
+    fn image(rect: [f32; 4], glyph: &Glyph, color: u32) -> Instance {
         Instance {
             rect,
             atlas: glyph.atlas,
@@ -200,14 +200,12 @@ impl Instance {
     }
 }
 
-/// A cell's pixel edges.
+/// A cell's top left corner and size in pixels (spec.md 「セルの位置」).
 pub struct Cell {
-    x0: f32,
-    x1: f32,
-    /// The right edge of the next cell, where a wide cell ends.
-    x2: f32,
-    y0: f32,
-    y1: f32,
+    x: f32,
+    y: f32,
+    width: f32,
+    height: f32,
 }
 
 impl Cell {
@@ -215,17 +213,17 @@ impl Cell {
         let edge = |i: u16, size: u32| (metrics.padding + f64::from(i) * f64::from(size)) as f32;
         let (width, height) = metrics.cell;
         Cell {
-            x0: edge(col, width),
-            x1: edge(col + 1, width),
-            x2: edge(col + 2, width),
-            y0: edge(row, height),
-            y1: edge(row + 1, height),
+            x: edge(col, width),
+            y: edge(row, height),
+            width: width as f32,
+            height: height as f32,
         }
     }
 
+    /// The cell's rect, or with `wide` the rect of this cell and the next.
     pub fn rect(&self, wide: bool) -> [f32; 4] {
-        let x1 = if wide { self.x2 } else { self.x1 };
-        [self.x0, self.y0, x1 - self.x0, self.y1 - self.y0]
+        let cells = if wide { 2.0 } else { 1.0 };
+        [self.x, self.y, cells * self.width, self.height]
     }
 }
 
@@ -320,7 +318,7 @@ fn block_element(text: &str) -> Option<(&'static [[u8; 4]], u8)> {
 
 /// What one box drawing character is made of (spec.md 「罫線」).
 #[derive(Clone, Copy)]
-pub enum BoxDrawing {
+enum BoxDrawing {
     /// The thickness of the up, right, down, and left arms, in thin lines.
     Arms([u8; 4]),
     /// A straight line, with arms as in `Arms`, cut into `n` short lines.
@@ -357,7 +355,7 @@ pub enum Drawn {
 
 /// The shape of a cell whose text is one box drawing character (spec.md 「罫線」). The arms follow
 /// the Unicode names.
-pub fn box_drawing(text: &str) -> Option<BoxDrawing> {
+fn box_drawing(text: &str) -> Option<BoxDrawing> {
     use BoxDrawing::{Arc, Arms, Dashes, Double};
     let shape = match only_char(text)? {
         '─' => Arms([0, 1, 0, 1]),
@@ -600,17 +598,15 @@ fn box_lines(
             let size = metrics.arc_size() as f32;
             let [x0, x1] = band(x, width, t);
             let [y0, y1] = band(y, height, t);
-            let left = if corner.right { x0 } else { x1 - size };
-            let top = if corner.down { y0 } else { y1 - size };
             let across = if corner.right {
-                [left + size, x + width]
+                [x0 + size, x + width]
             } else {
-                [x, left]
+                [x, x1 - size]
             };
             let along = if corner.down {
-                [top + size, y + height]
+                [y0 + size, y + height]
             } else {
-                [y, top]
+                [y, y1 - size]
             };
             fill(across, [y0, y1]);
             fill([x0, x1], along);
@@ -705,28 +701,25 @@ mod tests {
         box_line: 1,
     };
 
-    /// Hands out a 6x14 image per text. The advance comes from the table, or 10 (one cell). The
-    /// undercurl and the images that the GUI draws are the real ones for `metrics`, at a made-up
-    /// place in the atlas.
+    /// Hands out a 6x14 image per text, in an atlas row for its style, even for a space, so a
+    /// frame that asks for one shows it. The advance is 10 (one cell), but 16 for あ and 22 for
+    /// 😀. The undercurl and the images that the GUI draws are the real ones for `metrics`, at a
+    /// made-up place in the atlas.
     struct FakeGlyphs {
-        advances: Vec<(&'static str, f64)>,
         metrics: Metrics,
         drawn_images: bool,
     }
 
     impl Glyphs for FakeGlyphs {
         fn glyph(&mut self, text: &str, bold: bool, italic: bool) -> Option<Glyph> {
-            if text == " " {
-                return None;
-            }
-            let advance = self
-                .advances
-                .iter()
-                .find(|(t, _)| *t == text)
-                .map_or(10.0, |(_, advance)| *advance);
-            let row = if bold || italic { 300.0 } else { 200.0 };
+            let advance = match text {
+                "あ" => 16.0,
+                "😀" => 22.0,
+                _ => 10.0,
+            };
+            let style = u8::from(bold) + 2 * u8::from(italic);
             Some(Glyph {
-                atlas: [100.0, row, 6.0, 14.0],
+                atlas: [100.0, 200.0 + 100.0 * f32::from(style), 6.0, 14.0],
                 offset: (2, -12),
                 advance,
                 color: text == "😀",
@@ -744,7 +737,6 @@ mod tests {
 
     fn glyphs(metrics: Metrics) -> FakeGlyphs {
         FakeGlyphs {
-            advances: vec![("あ", 16.0), ("😀", 22.0)],
             metrics,
             drawn_images: true,
         }
@@ -1059,6 +1051,30 @@ mod tests {
                 ([30.0, 17.0, 10.0, 1.0], rgba(0x00ff00)),
             ]
         );
+    }
+
+    #[test]
+    fn bold_and_italic_of_the_cells_hl_pick_the_glyph() {
+        let on = Value::Bool(true);
+        let hls = vec![
+            (1, map(&[("bold", on.clone())])),
+            (2, map(&[("italic", on.clone())])),
+            (3, map(&[("bold", on.clone()), ("italic", on)])),
+            (5, map(&[("foreground", int(0x111111))])),
+        ];
+        let cells = vec![cell("a", 0), cell("b", 1), cell("c", 2), cell("d", 3)];
+        let mut ui = ui(DEFAULTS, hls, cells);
+        let atlas_rows = |ui: &Ui| -> Vec<f32> {
+            let frame = build(ui, &METRICS, &mut glyphs(METRICS));
+            of_kind(&frame, Kind::Mask)
+                .iter()
+                .map(|i| i.atlas[1])
+                .collect()
+        };
+        assert_eq!(atlas_rows(&ui), [200.0, 300.0, 400.0, 500.0]);
+        // The Block cursor redraws d in the cell's style. cursor_hl is neither bold nor italic.
+        cursor_at(&mut ui, (0, 3), 3);
+        assert_eq!(atlas_rows(&ui), [200.0, 300.0, 400.0, 500.0, 500.0]);
     }
 
     #[test]
