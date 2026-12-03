@@ -173,15 +173,17 @@ impl Renderer {
             self.atlas.clear();
             instances = frame::build(ui, &layout, &metrics, &mut self.atlas);
         }
-        self.frame = Some((instances, Anchor::of(ui)));
+        self.frame = Some((instances, Anchor::of(ui, &layout)));
         self.show(preedit, Some(ui));
     }
 
-    /// The cell where `preedit` starts over the last frame (spec.md 「NSTextInputClient」).
-    pub fn preedit_start(&self, preedit: Option<&Preedit>) -> Option<(u16, u16)> {
+    /// The rect in pixels that firstRectForCharacterRange reports over the last frame (spec.md
+    /// 「NSTextInputClient」).
+    pub fn preedit_rect(&self, preedit: Option<&Preedit>) -> Option<[f32; 4]> {
+        let metrics = &self.atlas.metrics;
         self.frame
             .as_ref()
-            .map(|(_, anchor)| preedit::start(preedit, anchor))
+            .map(|(_, anchor)| preedit::rect(preedit, anchor, metrics))
     }
 
     /// Shows the last frame again with `preedit` on top. If the preedit fills the atlas, the frame
@@ -218,7 +220,7 @@ impl Renderer {
         let metrics = atlas.metrics;
         let layout = scale::layout(ui, metrics.cell.0);
         frame::build(ui, &layout, &metrics, &mut atlas);
-        preedit::overlay(preedit, &Anchor::of(ui), &metrics, &mut atlas);
+        preedit::overlay(preedit, &Anchor::of(ui, &layout), &metrics, &mut atlas);
         (!atlas.full()).then_some(atlas)
     }
 
