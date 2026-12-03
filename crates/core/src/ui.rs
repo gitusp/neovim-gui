@@ -179,6 +179,18 @@ impl Ui {
         self.busy
     }
 
+    /// The hl_attr_define id of the cell, which tells two cells with the same attributes apart.
+    pub(crate) fn hl_id(&self, row: u16, col: u16) -> u32 {
+        self.grid.at(row, col).hl
+    }
+
+    /// Whether any hl enlarges, so the grid may hold a run (spec.md 「拡大の並び」).
+    pub(crate) fn enlarges(&self) -> bool {
+        self.hl
+            .iter()
+            .any(|hl| matches!(hl.scale, Scale::Enlarge(_)))
+    }
+
     /// The mode_info entry that shapes the cursor, or None when the GUI picks the shape itself.
     fn mode_info(&self) -> Option<&ModeInfo> {
         if !self.cursor_style_enabled {

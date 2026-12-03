@@ -2,6 +2,7 @@
 //! Each test prints `category: X/Y passed` and the first five failures.
 
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::fmt;
 use std::fs;
 use std::panic::{self, AssertUnwindSafe};
@@ -13,9 +14,11 @@ use neovim_gui_core::font::{self, FontSpec};
 use neovim_gui_core::input::{self, Effect, Input, KeyDown, Route};
 use neovim_gui_core::keys::{self, KeyEvent, Mods};
 use neovim_gui_core::rpc::{self, Decoder, Message, Request};
+use neovim_gui_core::scale::{self, Role};
 use neovim_gui_core::ui::{CursorShape, Scale, Ui};
 use serde::Deserialize;
 use serde::de::{DeserializeOwned, IgnoredAny};
+use unicode_width::UnicodeWidthChar;
 
 // ---------------------------------------------------------------- runner
 
@@ -958,4 +961,237 @@ fn layout() {
         })
         .collect();
     run("layout", cases);
+}
+
+// ---------------------------------------------------------------- scale
+
+#[derive(Deserialize)]
+struct ScaleFile {
+    case: Vec<ScaleCase>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScaleCase {
+    name: String,
+    #[serde(rename = "req")]
+    _req: IgnoredAny,
+    cell_width: u32,
+    #[serde(default)]
+    scales: BTreeMap<String, u16>,
+    rows: Vec<String>,
+    marks: Vec<String>,
+    cursor: [u16; 2],
+    roles: Vec<String>,
+    #[serde(default)]
+    run: Vec<RunSpec>,
+    cursor_span: Option<CursorSpanSpec>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RunSpec {
+    row: u16,
+    col: u16,
+    end: u16,
+    percent: u16,
+    reserved: bool,
+    /// col, width, left, and right of each char.
+    chars: Vec<[u32; 4]>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CursorSpanSpec {
+    run: usize,
+    char: Option<usize>,
+    left: u32,
+    right: u32,
+}
+
+fn run_line(
+    row: u16,
+    col: u16,
+    end: u16,
+    percent: u16,
+    reserved: bool,
+    chars: &[[u32; 4]],
+) -> String {
+    format!(
+        "run row {row} col {col} end {end} percent {percent} reserved {reserved} chars {chars:?}"
+    )
+}
+
+fn cursor_line(span: Option<(usize, Option<usize>, u32, u32)>) -> String {
+    match span {
+        Some((run, char, left, right)) => {
+            format!("cursor_span run {run} char {char:?} left {left} right {right}")
+        }
+        None => "cursor_span none".to_string(),
+    }
+}
+
+impl ScaleCase {
+    fn expected(&self) -> String {
+        let mut lines = vec!["roles".to_string()];
+        lines.extend(self.roles.iter().cloned());
+        lines.extend(
+            self.run
+                .iter()
+                .map(|r| run_line(r.row, r.col, r.end, r.percent, r.reserved, &r.chars)),
+        );
+        let span = self
+            .cursor_span
+            .as_ref()
+            .map(|s| (s.run, s.char, s.left, s.right));
+        lines.push(cursor_line(span));
+        lines.join("\n")
+    }
+
+    /// The redraw that puts `rows` with `marks` on the grid: each mark letter is one hl whose info
+    /// names its group (testing.md 「scale.toml」).
+    fn ui(&self) -> Ui {
+        let str = |s: &str| rpc::Value::Str(s.to_owned());
+        let int = |n: i64| rpc::Value::Int(n);
+        let mut letters: Vec<char> = self.marks.iter().flat_map(|m| m.chars()).collect();
+        letters.sort_unstable();
+        letters.dedup();
+        letters.retain(|&letter| letter != '.');
+        let id = |letter: char| match letter {
+            '.' => 0,
+            _ => 1 + letters.iter().position(|&l| l == letter).unwrap() as i64,
+        };
+        let group = |letter: char| match letter {
+            'p' => "NeovimGuiScalePad".to_string(),
+            _ => {
+                let percent = self
+                    .scales
+                    .get(&letter.to_string())
+                    .unwrap_or_else(|| panic!("mark {letter:?} is neither p nor in scales"));
+                format!("NeovimGuiScale{percent:03}")
+            }
+        };
+        let mut events = Vec::new();
+        let rows: Vec<Vec<String>> = self
+            .rows
+            .iter()
+            .map(|row| {
+                row.chars()
+                    .flat_map(|c| match c.width() {
+                        Some(2) => vec![c.to_string(), String::new()],
+                        _ => vec![c.to_string()],
+                    })
+                    .collect()
+            })
+            .collect();
+        let cols = rows[0].len();
+        events.push((
+            "grid_resize",
+            vec![int(1), int(cols as i64), int(rows.len() as i64)],
+        ));
+        for &letter in &letters {
+            let info = rpc::Value::Array(vec![rpc::Value::Map(vec![
+                (str("kind"), str("syntax")),
+                (str("hi_name"), str(&group(letter))),
+            ])]);
+            let empty = rpc::Value::Map(vec![]);
+            events.push((
+                "hl_attr_define",
+                vec![int(id(letter)), empty.clone(), empty, info],
+            ));
+        }
+        for (r, (cells, marks)) in rows.iter().zip(&self.marks).enumerate() {
+            let marks: Vec<char> = marks.chars().collect();
+            assert_eq!(
+                cells.len(),
+                cols,
+                "row {r} has {} cells, not {cols}",
+                cells.len()
+            );
+            assert_eq!(
+                marks.len(),
+                cols,
+                "marks of row {r} have {} cells, not {cols}",
+                marks.len()
+            );
+            let cells = cells
+                .iter()
+                .zip(marks)
+                .map(|(text, mark)| rpc::Value::Array(vec![str(text), int(id(mark))]))
+                .collect();
+            let line = vec![
+                int(1),
+                int(r as i64),
+                int(0),
+                rpc::Value::Array(cells),
+                rpc::Value::Bool(false),
+            ];
+            events.push(("grid_line", line));
+        }
+        let [row, col] = self.cursor;
+        events.push((
+            "grid_cursor_goto",
+            vec![int(1), int(row.into()), int(col.into())],
+        ));
+        events.push(("flush", vec![]));
+        let params = events
+            .into_iter()
+            .map(|(name, args)| rpc::Value::Array(vec![str(name), rpc::Value::Array(args)]))
+            .collect();
+        let mut ui = Ui::new();
+        ui.handle(&Message::Notification {
+            method: "redraw".to_owned(),
+            params,
+        });
+        ui
+    }
+}
+
+/// The layout in the form `ScaleCase::expected` writes.
+fn layout_text(ui: &Ui, cell_width: u32) -> String {
+    let layout = scale::layout(ui, cell_width);
+    let (cols, rows) = ui.size();
+    let mut lines = vec!["roles".to_string()];
+    for row in 0..rows {
+        let roles = (0..cols).map(|col| match layout.role(row, col) {
+            Role::Plain => '.',
+            Role::Run => 'r',
+            Role::Over => 'o',
+        });
+        lines.push(roles.collect());
+    }
+    for run in &layout.runs {
+        let chars: Vec<[u32; 4]> = run
+            .chars
+            .iter()
+            .map(|c| [c.col.into(), c.width.into(), c.left, c.right])
+            .collect();
+        lines.push(run_line(
+            run.row,
+            run.col,
+            run.end,
+            run.percent,
+            run.reserved,
+            &chars,
+        ));
+    }
+    let span = layout.cursor.map(|s| (s.run, s.char, s.left, s.right));
+    lines.push(cursor_line(span));
+    lines.join("\n")
+}
+
+#[test]
+fn scale() {
+    let file: ScaleFile = load(&golden().join("scale.toml"));
+    let cases = file
+        .case
+        .into_iter()
+        .map(|c| {
+            let expected = c.expected();
+            case(c.name.clone(), expected, move || {
+                layout_text(&c.ui(), c.cell_width)
+            })
+        })
+        .collect();
+    run("scale", cases);
 }
