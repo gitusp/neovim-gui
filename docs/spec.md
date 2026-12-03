@@ -9,8 +9,6 @@ GUI は 2 つの crate からなる。
 - `crates/core` は AppKit と Metal に依存しない純粋なロジックを持つ。nvim との msgpack-rpc の変換、redraw の適用、キーの変換、IME の扱い、`guifont` の解釈、レイアウトの計算、拡大の並びの計算がここにある。ゴールデンテストはこの crate の公開 API だけを使う。
 - `crates/app` は AppKit、Metal、CoreText、プロセス起動を持つ。core の結果を画面とキーボードにつなぐ。今あるのは、nvim の起動と接続、ウィンドウ、フォントの読み込み、描画、キー入力と IME、ファイルを開く Apple Event である。
 
-リポジトリの `lua/` には、markdown の見出しに拡大の印を付けるプラグインがある ([見出しのプラグイン](#見出しのプラグイン-r10))。GUI はプラグインを読み込まない。使う人が init.lua で有効にする。
-
 release ビルドは、ルートの `Cargo.toml` の `lto = true` で作る。`crates/app` は、フレームを作るときに、セルごとに `crates/core` の関数を呼ぶ。LTO がなければ、その呼び出しは展開されない ([D48](decisions.md#d48-release-ビルドは-lto-で作る))。
 
 ### スレッド (R2.5, R2.6)
@@ -669,7 +667,11 @@ U+2500 から U+257F の 128 文字を、この文書では罫線と呼ぶ。罫
 
 ## 大きく描く文字 (R9)
 
-nvim は、大きな文字に要るセルを grid の中に空けて送る。GUI は、印の付いたセルの上に、文字を大きく描く。GUI は配置を決めない。grid の行と列の数も、セルの大きさも変えない ([D49](decisions.md#d49-大きな見出しはnvim-が空けたセルに-gui-が描く))。印を付けるのは、[見出しのプラグイン](#見出しのプラグイン-r10) である。GUI の規則は見出しを知らない。
+nvim は、大きな文字に要るセルを grid の中に空けて送る。GUI は、印の付いたセルの上に、文字を大きく描く。GUI は配置を決めない。grid の行と列の数も、セルの大きさも変えない ([D49](decisions.md#d49-大きな見出しはnvim-が空けたセルに-gui-が描く))。
+
+印を付けるのは、nvim のプラグインである。この節の規則は、プラグインとの約束である。GUI の規則は、印を付けたのが見出しかどうかを知らない。GUI はプラグインを読み込まない。
+
+参照のプラグインは、別のリポジトリにある。リポジトリの名前は、まだ決めていない。
 
 ### 拡大の印 (R9.1)
 
@@ -954,170 +956,6 @@ vim.api.nvim_create_autocmd("User", {
 
 - `open -n` で GUI を 2 つ起動しているとき、どちらに Apple Event が届くかは macOS が決める。GUI は、ほかの GUI と調整しない。届いた GUI が、自分の nvim に渡す ([D42](decisions.md#apple-event-の届き方))。
 - ウィンドウへのドロップは扱わない。ドロップは、ビューがドラッグの受け先になる別の仕組みで届く。[philosophy.md](philosophy.md#やらないこと) は、マウス操作を作らないと決めている。
-
-## 見出しのプラグイン (R10)
-
-markdown の見出しに拡大の印を付けるのは、このリポジトリの `lua/neovim_gui/heading.lua` である。markdown に関することは、すべてこのプラグインが決める。GUI は、このプラグインを読み込まない。GUI の規則は [大きく描く文字](#大きく描く文字-r9) にある。
-
-### 有効にする (R10.1, R10.2)
-
-使う人は、このリポジトリを 'runtimepath' に入れ、init.lua で `setup` を呼ぶ。リポジトリは、プラグインの管理ツールで入れても、`vim.opt.runtimepath:append()` でパスを足してもよい。
-
-```lua
-require("neovim_gui.heading").setup()
-```
-
-- `setup` は、GUI の UI が attach しているかを確かめる。`nvim_list_uis()` の各 UI について、`nvim_get_chan_info(ui.chan).client.name` が `neovim-gui` なら、その UI は GUI である。GUI は、起動時に `nvim_set_client_info` でこの名前を付ける ([nvim に送る要求](#nvim-に送る要求-r21))。
-- nvim は、`nvim_ui_attach` を受け取ってから init.lua を読む。そのため、`setup` のときには、GUI の UI がすでに見える。
-- GUI の UI がなければ、`setup` は何もしない。印も、mapping も、autocmd も作らず、窓の設定も変えない。TUI だけの nvim がこれに当たる。
-- GUI の UI を確かめるのは、`setup` のときの 1 回だけである。後から attach した UI と、外れた UI は見ない。
-- 2 回目からの `setup` は、何もしない。
-
-`setup` は、オプションの table を 1 つ受け取る。省いてもよい。
-
-| キー | 既定値 | 意味 |
-|---|---|---|
-| `scales` | `{ 2.0, 1.75, 1.5, 1.4, 1.25, 1.17 }` | H1 から H6 の倍率。要素は 6 つで、各値は 1.01 から 2.00 の、小数点以下 2 桁までの数である |
-
-- `scales` が上の形でなければ、`setup` はエラーにする。GUI は、101 から 200 の倍率しか読まないからである ([拡大の印](#拡大の印-r91))。
-
-### 見出しを見つける (R10.3)
-
-- プラグインは、filetype が `markdown` のバッファだけを扱う。`FileType` の autocmd で、バッファごとに始める。`setup` のときに開いている markdown のバッファも扱う。
-- 見出しは、treesitter の `markdown` の parser で見つける。`(atx_heading)` のノードのうち、`heading_content` を持つものを見出しとする。
-- 見出しのレベルは、最初の子のノードの種類 `atx_h1_marker` から `atx_h6_marker` の数字である。
-- setext の見出し (`===` と `---` の下線) は扱わない。
-
-### ハイライトのグループ
-
-- プラグインは、使う倍率ごとに、`nvim_set_hl(0, "NeovimGuiScaleNNN", {bold = true})` を定義する。NNN は倍率の 100 倍である。
-- 空けたセルには、`nvim_set_hl(0, "NeovimGuiScalePad", {bold = true})` を使う。
-- どちらも `link` を使わない。link のグループの名前は、GUI に届かないからである ([D50](decisions.md#d50-拡大の印はext_hlstate-で届くグループの名前で伝える))。
-- `bold` は、名前を GUI に届けるための属性で、見出しを太字にする。空けたセルは空白なので、bold でも何も描かれない。
-- `ColorScheme` の後に、グループを定義し直す。colorscheme は、`:hi clear` でグループを消すからである。
-- 見出しの行の全体に、`hl_group` が `NeovimGuiScaleNNN` の extmark を付ける。見出しの色は、treesitter と colorscheme のハイライトのままである。
-
-### 空きセルと予約行 (R10.4, R10.5)
-
-プラグインは、見出しの行を単位に分ける。
-
-- 単位は、見えている文字、隠した文字、置き換えの文字を持つ conceal のどれかである。
-- 置き換えの文字を持つ conceal は、隠す範囲の全体で 1 つの単位である。表示幅は、置き換えの文字の幅である。
-- 隠した文字の表示幅は 0 である。
-
-見えている文字の後ろに、空白の inline の virt_text を置く。
-
-- セグメントの k 番目の見えている文字の表示幅を w_k、W_k = w_1 + … + w_k とする。W_0 は 0 である。
-- 文字 k の後ろに置く空白の数は、`round(g × W_k) − round(g × W_{k−1}) − w_k` である。round は四捨五入する。倍率の 100 倍を P として、`round(g × W) = floor((P × W + 50) / 100)` で計算する。
-- 空白は、`NeovimGuiScalePad` の hl で、`virt_text_pos = "inline"` と `right_gravity = false` で、文字 k の次のバイトに置く。
-- 空白の数が 0 なら、virt_text を置かない。
-- この空白で、文字 k は、セグメントの最初の列から `round(g × W_{k−1})` 列目に来る。文字の境目は、g × W から半セル以内に収まる (R10.4)。
-- 隠した文字の後ろには置かない。
-
-各セグメントの上に、予約行を 1 行置く (R10.5)。
-
-- 最初のセグメントの予約行は、見出しの行の `virt_lines` で、`virt_lines_above = true` である。中身は、`NeovimGuiScalePad` の空白で、窓の幅と同じ数である。
-- 2 つ目からのセグメントの予約行は、[折り返し](#折り返し-r106) の空白が埋める続きの行である。
-- 見出しが窓の topline にあり、`topfill` が 0 なら、プラグインは `topfill` を 1 にする。nvim 0.12.7 は、`topfill` が 0 なら topline の virt_lines_above を描かないからである ([D49](decisions.md#d49-大きな見出しはnvim-が空けたセルに-gui-が描く))。
-- ただし、使う人が `<C-e>` などで予約行だけを上に送ったときは、1 に戻さない。同じ topline のまま、`topfill` が 1 から 0 になったときがこれに当たる。
-- `topfill` は、`WinScrolled`、`WinNew`、`BufWinEnter`、`FileType` の後に確かめる。
-
-### 折り返し (R10.6)
-
-窓の 'wrap' が入っていれば、見出しは倍率を保ったまま折り返す ([D52](decisions.md#d52-窓より広い見出しは大きいまま折り返す))。
-
-- 行の幅は、nvim と同じく、隠していない vcol で数える。隠した文字も、行の幅を使う ([D53](decisions.md#d53-見出しの-conceal-はプラグインが持つ))。
-- 最初の行の幅は、窓の幅から `textoff` を引いた値である。
-- 続きの行の幅は、最初の行の幅から 'showbreak' の幅と 'breakindent' の字下げを引いた値である。'cpoptions' に `n` があり、行番号を表示していて、'statuscolumn' が空なら、行番号の列の幅を足す。
-- 単位を左から置き、単位とその後ろの空白が行の残りに入らなければ、そこで折り返す。
-- 折り返すときは、直前の単位の後ろの空白を延ばし、行の残りと、続きの行の 1 行分の幅を埋める。延ばして埋めた続きの行が、次のセグメントの予約行になる。
-- 直前の単位が隠した文字でも、折り返しの空白はその後ろに置く。
-- 次のセグメントは、その次の続きの行の先頭から始まる。W は 0 に戻す。
-- 空の行に、単位 1 つとその後ろの空白が入らなければ、折り返せない。そのときは 1 行に縮める。
-- 行の端をまたぐのが、隠した文字だけの末尾なら、折り返さない。nvim は、その末尾を描くもののない行に折り返すので、予約行は要らない。
-- 'wrap' が切れていれば、折り返さない。
-
-同じバッファを幅の違う窓に出すと、窓ごとに配置が違う。
-
-- プラグインは、窓ごとに namespace を作り、`nvim__ns_set(ns, {wins = {win}})` でその窓だけに効かせる。
-- `WinClosed` で、その窓の namespace の印を消す。
-- 起動時に `nvim__ns_set` が使えなければ、namespace を 1 つにする。同じバッファが幅の違う窓にあるときは、見出しを 1 行に縮める。
-
-配置した後で、nvim の折り返しと合うかを確かめる。
-
-- `nvim_win_text_height(win, {start_row = row, end_row = row, start_vcol = 0}).all` が、計画の行数と同じでなければならない。
-- 2 つ目からの各セグメントについて、最初の文字の `virtcol` が、計画の位置と同じでなければならない。
-- どちらかが違えば、その見出しの印を消し、1 行に縮める。
-
-1 行に縮めるときは、次のようにする。
-
-- レベルの倍率から 0.01 ずつ下げ、見出しが折り返さずに 1 行に収まる最大の倍率を使う。予約行も置く。
-- 1.01 でも収まらなければ、印を付けない。見出しは 1 倍で描かれる。conceal は付ける。
-
-### conceal と見せる行 (R10.7)
-
-- プラグインは、markdown のバッファを出す窓に、'conceallevel' を 2 で、窓に局所的に設定する。
-- 'concealcursor' は変えない。値は、使う人が決める。
-
-見出しの中で隠すのは、次の 2 つである ([D53](decisions.md#d53-見出しの-conceal-はプラグインが持つ))。
-
-- 行頭の `#` の印。行頭の空白、`#` の並び、その後の空白をまとめて、プラグインの extmark の `conceal = ""` で隠す。
-- treesitter の markdown_inline の conceal。nvim の highlighter と同じく、各 tree の `highlights` のクエリの capture のうち、conceal の metadata を持つものを読む。範囲は、`#offset!` などの指示を適用し、tree の範囲で切った後のものである。
-
-- 置き換えの文字を持つ conceal には、同じ範囲に、`conceal` と `hl_group` が `NeovimGuiScaleNNN` の extmark を、優先度 200 で重ねる。nvim は置き換えの文字を conceal の hl で描くので、重ねないと GUI の並びが切れる。
-- 'conceallevel' が 3 なら、置き換えの文字も隠した文字として数える。
-- ほかの conceal は数えない。syntax、`matchadd`、ほかのプラグインの conceal と、'conceallevel' が 1 のときの扱いが、これに当たる。
-
-見出しの行を隠さずに見せるかどうかは、nvim の規則で決める。次のどれかなら、見せる。
-
-- 窓の 'conceallevel' が 0 である。
-- 今の窓のカーソルの行で、今のモードの文字が、窓の 'concealcursor' にない。モードの文字は、normal、select、`r` の 1 文字の入力が `n`、Visual が `v`、insert と replace が `i`、cmdline が `c` である。
-- Visual モードで選んだ行の範囲にあり、同じバッファを出す窓の行で、窓の 'concealcursor' に `v` がない。
-
-- 'concealcursor' が既定の空なら、カーソルの行は、どのモードでも見せる。
-- 'concealcursor' が `n` なら、normal モードのカーソルの行は隠し、insert と Visual と cmdline では見せる。
-- 'concealcursor' が `nc` なら、`n` に加えて、cmdline のカーソルの行も隠す。違いが見えるのは、'incsearch' で検索を打っている間のカーソルの行だけである。
-- 見せる行では、`#` の印も含め、すべての文字に空白を置く。
-
-### 配置し直す時機 (R10.8)
-
-プラグインは、`vim.schedule` を使わず、イベントのその場で配置し直す ([D51](decisions.md#d51-プラグインは変更があったその場で配置し直す))。
-
-| 変わったもの | 配置し直す時機 | 配置し直す見出し |
-|---|---|---|
-| バッファの中身 | `nvim_buf_attach` の `on_lines` | 変わった行と、treesitter が変わったと知らせた範囲の見出し |
-| バッファの中身 | `TextChanged`、`TextChangedI`、`TextChangedP` | 前の `TextChanged` から後に、`on_lines` が知らせた行の見出し |
-| 見せる行 | `CursorMoved`、`CursorMovedI`、`ModeChanged`、`WinEnter`、`BufEnter` | 見せるかどうかが、配置したときと違う見出し |
-| 窓の幅と設定 | `WinResized`、`WinNew`、`BufWinEnter`、`OptionSet` | 幅か設定が配置したときと違う窓のすべての見出し |
-| イベントのない窓の幅 | decoration provider の `on_end` | 幅か設定が配置したときと違う窓のすべての見出しと、見せるかどうかが違う見出し |
-
-- `OptionSet` で見るのは、'number'、'relativenumber'、'signcolumn'、'foldcolumn'、'showbreak'、'breakindent'、'breakindentopt'、'linebreak'、'wrap'、'numberwidth'、'breakat'、'cpoptions'、'statuscolumn'、'conceallevel'、'concealcursor' である。
-- `on_end` は、nvim が画面を描いた後、`flush` の前に呼ばれる。そこで配置し直すと、nvim はその `flush` の前に描き直す。`signcolumn=auto` で sign の列が現れたときは、`on_end` だけが新しい幅を見る ([D51](decisions.md#d51-プラグインは変更があったその場で配置し直す))。
-
-### gj と gk (R10.9)
-
-- プラグインは、markdown のバッファに、normal と Visual のモードで、バッファに局所的な `gj` と `gk` を割り当てる。
-- 折り返した見出しの中では、1 回で予約行を越え、次か前のセグメントへ動く。動く先は、覚えている見た目の列以下で、最も右の文字である。そのような文字がなければ、セグメントの最初の文字である。
-- 見た目の列は、続けて押す間は覚えておく。
-- それ以外の行では、`normal! gj` と `normal! gk` で動く。動いた先が折り返した見出しなら、`gj` は最初のセグメントに、`gk` は最後のセグメントに置く。
-- count を受け付ける。
-- `j` を `gj` に割り当てるときは、`remap = true` を付ける。
-
-```lua
-vim.keymap.set({ "n", "x" }, "j", "gj", { remap = true })
-vim.keymap.set({ "n", "x" }, "k", "gk", { remap = true })
-```
-
-### 既知の制限
-
-次の制限は、試作で見つけた。本番で直すかは、使ってから決める。
-
-- syntax、`matchadd`、ほかのプラグインの conceal と、'conceallevel' が 1 の扱いは、数えない。見出しにこれらがあると、配置が合わず、1 行に縮めることがある。
-- topline にある見出しに `zt` を打つと、予約行が切れたフレームが 1 つ描かれる。
-- 一番下の見出しに `zb` を打つと、カーソルが予約行に来る。
-- showbreak の文字は、予約行と、その下のセグメントの行の両方に出る。
-- `nvim__ns_set` は EXPERIMENTAL である。変わったときの扱いは [折り返し](#折り返し-r106) にある。
-- `noremap` の割り当ては、プラグインの `gj` を通らない。`nnoremap j gj` の `j` は、予約行で止まる。
 
 ## core の公開 API
 

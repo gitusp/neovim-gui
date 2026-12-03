@@ -1,6 +1,6 @@
 # テスト
 
-この文書は、ゴールデンテストの形式、期待値の決め方、実行方法、見出しのプラグインのテスト、`crates/app` の接続テストと AppKit テスト、手動で確認する項目を定める。
+この文書は、ゴールデンテストの形式、期待値の決め方、実行方法、`crates/app` の接続テストと AppKit テスト、手動で確認する項目を定める。
 
 ## 方針
 
@@ -23,12 +23,11 @@ golden/
 	guifont.toml
 	layout.toml
 	scale.toml
-	heading/<scenario>.toml
 crates/core/tests/golden.rs
 tools/golden/golden.py
 ```
 
-`scenario.toml`、`keys.toml`、`input.toml`、`guifont.toml`、`layout.toml`、`scale.toml`、`heading/<scenario>.toml` は手で書く。`NN.msgpack`、`NN.sent.msgpack`、`NN.screen`、`NVIM_VERSION` は `tools/golden/golden.py` が生成する。
+`scenario.toml`、`keys.toml`、`input.toml`、`guifont.toml`、`layout.toml`、`scale.toml` は手で書く。`NN.msgpack`、`NN.sent.msgpack`、`NN.screen`、`NVIM_VERSION` は `tools/golden/golden.py` が生成する。
 
 ## 実行する
 
@@ -46,12 +45,11 @@ cargo test -p neovim-gui-core --test golden
 python3 tools/golden/golden.py check
 ```
 
-`check` は次の 4 つを確かめ、どれかが失敗すると 0 以外で終わる。
+`check` は次の 3 つを確かめ、どれかが失敗すると 0 以外で終わる。
 
 1. すべてのシナリオを一時ディレクトリに記録し直し、コミット済みのファイルとバイト単位で一致する。
 2. `keys.toml` の `expect` と `[[text]]`、`input.toml` の `send_key` が、nvim で確かめた結果と一致する。
 3. 記録に使った nvim のバージョンが `golden/NVIM_VERSION` と一致する。
-4. `golden/heading/` のシナリオで、見出しのプラグインを動かした nvim のどの `flush` も、監査を通る ([見出しのプラグインのテスト](#見出しのプラグインのテスト))。
 
 nvim を更新した後やシナリオを追加した後は、次のコマンドで記録し直す。
 
@@ -368,64 +366,6 @@ right = 56
 - 印のない文字で、並びが終わる。
 - カーソルが拡大文字のセル、空きセル、並びの最後のセルの右隣、並びの外にある場合。
 
-## 見出しのプラグインのテスト
-
-`lua/neovim_gui/heading.lua` は、`golden.py check` が headless の nvim で動かして確かめる。期待値の画面は記録しない。どの `flush` も監査を通ることと、手で書いた probe を確かめる。
-
-```toml
-description = "見出しの中で文字を打つ"
-requirements = ["R10.4", "R10.8"]
-size = [60, 20]
-file = """
-# 見出し一 **大きな** 見出し
-本文の行
-## 見出し二
-"""
-
-[[step]]
-input = "ggA追加<Esc>"
-
-[[probe]]
-step = 1
-row = 1
-percent = 200
-text = "# 見出し一 **大きな** 見出し追加"
-```
-
-- nvim は、redraw のゴールデンと同じく `--clean -n -i NONE` で起動する。`--cmd` で、リポジトリを 'runtimepath' の先頭に足す。
-- 手順 0 は、redraw のゴールデンの手順 0 と同じ要求を送る。client の名前は `neovim-gui` になる。続けて、`nvim_exec_lua` で `require("neovim_gui.heading").setup()` を呼び、`file` を書いた一時ファイルを開く。filetype は、nvim の検出で `markdown` になる。
-- `client = "other"` を書くと、`nvim_set_client_info` の名前を `other` にする。プラグインは何もしない (R10.2)。
-- `setup` に渡すオプションは、`setup = { scales = [...] }` で書く。
-- 'concealcursor' は変えない。既定の空のまま動かす。
-- 手順の種類と、手順が終わる条件は、redraw のゴールデンと同じである。
-- テストの nvim は、手順が終わったら終了させる。
-
-`golden.py` は、nvim が送った redraw の通知を順に再生し、`flush` のたびに次の監査をする。並びは、`golden.py` が [spec.md の拡大の並び](spec.md#拡大の並び-r92r95) の規則で、`crates/core` とは別に作る。
-
-1. どの並びにも、予約行がある。
-2. 並びの k 番目の拡大文字は、並びの最初の列から `round(g × W_{k−1})` 列目にある。古い幅や、古い見せる状態で作った配置は、空きセルの数が合わないので、ここで見つかる。
-3. 並びは、空きセルのすぐ右から始まらない。空きセルの右に並びの外の文字があるのは、別の幅で作った配置である。
-4. normal モードでは、カーソルは空きセルにも予約行にもない。
-
-- 監査に失敗した `flush` があれば、`check` は失敗する。手順の番号、`flush` の番号、失敗した監査を表示する。
-- シナリオには、[spec.md の既知の制限](spec.md#既知の制限) の操作を入れない。`zt` と `zb` がこれに当たる。監査の 1 と 4 に失敗するからである。
-- `[[probe]]` は、その手順の後に nvim が静かになったときの並びを比べる。上の例では、カーソルが見出しの行にあるので、`#` と `**` も見える。`row` の行に、倍率の 100 倍が `percent` の並びがあり、その拡大文字をつなげた文字列が `text` である。`cursor = [row, col]` は grid のカーソルと比べる。`runs = 0` は、並びが 1 つもないことを確かめる。
-
-最低限、次のシナリオを含める。
-
-| シナリオ | 確かめること | 要件 |
-|---|---|---|
-| `levels` | H1 から H6 の倍率。カーソルの行の見出しだけ `#` が見える | R10.3, R10.4, R10.5, R10.7 |
-| `scales` | `setup` の `scales` で倍率が変わる | R10.3 |
-| `typing` | 見出しの中で文字を打ち、消す。どの `flush` も監査を通る | R10.4, R10.8 |
-| `wrap` | 窓より広い見出しが倍率を保って折り返す。打った文字でセグメントが増え、減る。セグメントの中で折り返す位置が動く。`resize` で幅を変える | R10.6, R10.8 |
-| `split` | 同じバッファを、幅の違う 2 つの窓に出す。窓ごとに折り返す位置が違う | R10.6 |
-| `signcolumn` | `signcolumn=auto` で、`lua` の手順が sign を置く。sign の列が現れた `flush` も監査を通る | R10.8 |
-| `reveal` | カーソルが見出しに出入りする。insert、Visual、`/` の cmdline に入る | R10.7, R10.8 |
-| `topline` | 1 行目の見出しの予約行が、画面の行 0 に見える。`<C-e>` で予約行だけを上に送る | R10.5 |
-| `gjgk` | 折り返した見出しで、`gj` と `gk` が 1 回でセグメントを移る | R10.9 |
-| `tui` | `client = "other"` で、並びが 1 つもなく、'conceallevel' も変わらない | R10.2 |
-
 ## crates/app の接続テスト
 
 `crates/app` のテストは、本物の nvim を GUI と同じ経路で起動し、`nvim::spawn` と `Session` だけで動かす。AppKit は使わない。次のコマンドで実行する。
@@ -536,31 +476,22 @@ cargo test -p neovim-gui --test appkit
 | Dock の GUI のアイコンにファイルをドロップ | init.lua の `NeovimGuiOpen` の autocmd が、ファイルを開く | R8.2 |
 | GUI が動いていないときに、Finder の「このアプリケーションで開く」で neovim-gui を選ぶ | GUI が起動し、init.lua の `NeovimGuiOpen` の autocmd がファイルを開く | R8.3 |
 
-次の項目は、見出しのプラグインを使う。init.lua で `require("neovim_gui.heading").setup()` を呼び、'concealcursor' は既定の空のままにする。`guifont` と `linespace` は普段の値にする。
+次の項目は、markdown の見出しに拡大の印を付けるプラグインを使う。参照のプラグインは、別のリポジトリにある。`guifont` と `linespace` は普段の値にする。
 
 | 操作 | 期待する結果 | 要件 |
 |---|---|---|
-| H1 から H6 と本文を持つ markdown のファイルを開く | 見出しが、レベルごとの大きさで、太字で描かれる。カーソルの行の見出しだけ `#` が見える | R9.2, R10.1, R10.7 |
-| `setup` を呼ばない init.lua で、同じファイルを開く | 見出しは 1 倍で描かれ、空白は入らない | R10.1 |
-| 同じ init.lua の nvim を terminal の中で開く | 見出しは 1 倍で描かれ、空白は入らない | R10.2 |
+| H1 から H6 と本文を持つ markdown のファイルを開く | 見出しが、印の倍率の大きさで描かれる | R9.2 |
 | normal と insert で、カーソルを見出しの文字に置く | カーソルは文字の大きさで、2 行の高さで描かれる | R9.7 |
 | 見出しを Visual で選び、見出しの語を `/` で検索する | 選んだ色と検索の色が、文字の間で途切れない | R9.6 |
 | 見出しの末尾で `<C-n>` | 補完のメニューが見出しの下に出て、見出しを覆わない | R9.4 |
 | 見出しのすぐ上の本文の行で `<C-n>` | 補完のメニューが予約行に重なり、見出しの上の部分を覆う | R9.4 |
 | 見出しの中で、かなモードの `Kanji` から変換 | preedit が見出しの大きさで、カーソルの位置に出る。候補ウィンドウは見出しの下に出る | R9.8, R9.9 |
 | 見出しの末尾を右端の近くに置き、`Kanji` から変換 | preedit は左にずれ、右隣のカーソルが grid に収まる | R9.8 |
-| 窓より広い見出しを開き、窓の幅を変える | 見出しは大きいまま折り返し、各セグメントの上に予約行がある | R9.3, R10.6 |
+| 窓より広い見出しを開き、窓の幅を変える | 折り返した見出しの各行が、大きいまま切れずに描かれる | R9.2 |
+| 見出しを画面の 1 行目に置き、`<C-e>` で予約行だけを画面の上に送る | 見出しは文字の行の中で切れて描かれ、下の行に重ならない | R9.3 |
 | `set showbreak=> breakindent` で、窓より広い見出しを開く | showbreak の文字は 1 倍で描かれ、見出しの文字は切れない | R9.5 |
 | `setlocal spell` で、見出しに綴りの誤りを書く | 波線が見出しの大きさで、誤りの語の下に引かれる | R9.2 |
 
 ## 速さの測定
 
 R7 の予算は、`crates/app` を作った後で測る。測る項目は、nvim の最初の `flush` から最初のフレームまでの時間、GPU の初期化時間、キーを押してから画面が変わるまでの時間である。測るときは、回数、ばらつき、何が時間を決めているかを数字と一緒に記録する。R7.1 と R7.2 の結果は [D16](decisions.md#d16-起動の速さ-r71-r72) にある。
-
-R10.10 は、見出しのプラグインを作った後で測る。
-
-- 5000 行で、見出しを 500 個持つ markdown のバッファを使う。
-- headless の nvim に、`--clean -n -i NONE` で、1 文字ずつキーを送る。見出しの中で打つ場合と、先頭に ```` ``` ```` を入れる場合を測る。
-- プラグインに一時的な計測コードを入れ、`on_lines` から配置を終えるまでの時間を測る。
-- プラグインを有効にしない nvim でも同じキーを送り、treesitter の parse がプラグインの分だけ増えるかを測る。[D51](decisions.md#d51-プラグインは変更があったその場で配置し直す) では測っていない。
-- 回数、ばらつき、条件、nvim の版を記録し、予算を R10.10 に書く。
