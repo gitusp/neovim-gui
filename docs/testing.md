@@ -337,7 +337,7 @@ percent = 200
 reserved = true
 chars = [[0, 1, 0, 28], [2, 1, 28, 56], [4, 1, 56, 84]]
 
-[case.cursor]
+[case.cursor_span]
 run = 0
 char = 1
 left = 28
@@ -351,7 +351,7 @@ right = 56
 - `cursor` は、`Ui::cursor` の行と列である。
 - `roles` は、各セルの `Layout::role` を書く。`r` は `Run`、`o` は `Over`、`.` は `Plain` である。
 - `[[case.run]]` は、`Layout::runs` を順に比べる。`chars` の各要素は、`col`、`width`、`left`、`right` である。`[[case.run]]` がなければ、並びは 1 つもない。
-- `[case.cursor]` は、`Layout::cursor` と比べる。`char` を省くと `None` である。`[case.cursor]` がなければ、`Layout::cursor` は `None` である。
+- `[case.cursor_span]` は、`Layout::cursor` と比べる。`char` を省くと `None` である。`[case.cursor_span]` がなければ、`Layout::cursor` は `None` である。TOML では、`cursor` の値と `[case.cursor]` の表を同じ case に書けないので、名前を分ける。
 
 最低限、次の場面を含める。
 
