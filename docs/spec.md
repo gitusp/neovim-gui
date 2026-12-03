@@ -119,7 +119,7 @@ nvim は `[2, "redraw", [[name, args…], …]]` の形で通知を送る。1 �
 | `grid_scroll grid top bot left right rows cols` | 範囲 `[top, bot) × [left, right)` の中身を `rows` 行だけ動かす。`rows > 0` なら上へ、`rows < 0` なら下へ動かす。空いたセルは変えない。nvim が後で `grid_line` を送る。 |
 | `grid_cursor_goto grid row col` | カーソルを動かす。 |
 | `default_colors_set rgb_fg rgb_bg rgb_sp cterm_fg cterm_bg` | 既定の色を変える。 |
-| `hl_attr_define id rgb_attr cterm_attr info` | `rgb_attr` と、`info` から読んだ [拡大の印](#拡大の印-r91) を hl の表に入れる。`cterm_attr` は無視する。 |
+| `hl_attr_define id rgb_attr cterm_attr info` | `rgb_attr` と、`info` から読んだ [倍率の印](#倍率の印-r91) を hl の表に入れる。`cterm_attr` は無視する。 |
 | `mode_info_set enabled mode_info` | カーソルの形の表を入れ替える。 |
 | `mode_change mode mode_idx` | 現在のモードと `mode_idx` を変える。`Input` への伝え方は [スレッド](#スレッド-r25-r26) にある。 |
 | `option_set name value` | `guifont` と `linespace` を覚える。ほかは無視する。 |
@@ -589,6 +589,7 @@ U+2500 から U+257F の 128 文字を、この文書では罫線と呼ぶ。罫
 
 - `Ui::busy` が true の間は、カーソルを描かない。
 - カーソルが拡大の並びの上にあるときは、[並びの上のカーソル](#並びの上のカーソル-r97) の規則で描く。
+- セルの印が縮小なら、`Block` の中の文字は、[小さく描く文字](#小さく描く文字-r911) の大きさと位置で描き直す。
 - カーソルの位置が grid の外なら、カーソルを描かない。
 - `Ui::cursor_hl` の `blend` が 100 なら、カーソルを描かない。nvim の TUI も、このときカーソルを隠す ([D43](decisions.md#カーソルの-blend))。100 より小さい `blend` は使わない。
 - `Block` はセル全体を覆う矩形である。`Vertical(n)` はセルの左端から幅の n % の矩形で、`Horizontal(n)` はセルの下端から高さの n % の矩形である。幅と高さは 1 ピクセルより細くしない。
@@ -665,9 +666,11 @@ U+2500 から U+257F の 128 文字を、この文書では罫線と呼ぶ。罫
 - 表示倍率が変わったら、atlas を作り直し、grid の大きさを計算し直す。大きさが変われば `TryResize` を送る。ポイントで見たセルの大きさが、表示倍率で変わることがあるからである ([レイアウト](#レイアウト-r61))。
 - その後、`Ui` が最後の `flush` の時点の状態で、[描く flush](#描く-flush-r47) の条件を満たしていれば、すぐに描き直す。そうでなければ、次に描く `flush` で描き直す。`TryResize` を送ったときは、nvim が新しい大きさを伝えるまで、条件を満たさない。
 
-## 大きく描く文字 (R9)
+## 大きさを変えて描く文字 (R9)
 
 nvim は、大きな文字に要るセルを grid の中に空けて送る。GUI は、印の付いたセルの上に、文字を大きく描く。GUI は配置を決めない。grid の行と列の数も、セルの大きさも変えない ([D49](decisions.md#d49-大きな見出しはnvim-が空けたセルに-gui-が描く))。
+
+本文より小さい文字には、nvim はセルを空けない。GUI は、その文字を、自分のセルの中に小さく描く ([D52](decisions.md#d52-本文より小さい文字はその文字のセルの中に小さく描く))。
 
 印を付けるのは、nvim のプラグインである。この節の規則は、プラグインとの約束である。GUI の規則は、印を付けたのが見出しかどうかを知らない。GUI はプラグインを読み込まない。
 
@@ -675,10 +678,10 @@ nvim は、大きな文字に要るセルを grid の中に空けて送る。GUI
 
 ### 約束を知らせる (R9.10)
 
-GUI は、大きく描く文字の約束に従うことを、client info の属性でプラグインに知らせる ([D51](decisions.md#d51-プラグインは約束を-client-info-の属性で確かめる))。
+GUI は、大きさを変えて描く文字の約束に従うことを、client info の属性でプラグインに知らせる ([D51](decisions.md#d51-プラグインは約束を-client-info-の属性で確かめる))。
 
 - `SetClientInfo` は、`nvim_set_client_info` の 5 つ目の引数 `attributes` に、キー `neovim_gui_scale` と値 `"1"` を入れる ([nvim に送る要求](#nvim-に送る要求-r21))。
-- 値は、約束の版である。版 1 は、[大きく描く文字](#大きく描く文字-r9) の今の規則である。
+- 値は、約束の版である。版 1 は、[大きさを変えて描く文字](#大きさを変えて描く文字-r9) の今の規則である。
 - 約束を変えて、前の版に従うプラグインの印が正しく描かれなくなるなら、版を 1 つ上げる。
 - client の名前 `neovim-gui` は、約束を表さない。プラグインは、名前ではなく、この属性を見る。同じ約束に従うほかの GUI も、同じ属性を入れられる。
 - プラグインは、`nvim_list_uis()` の各 UI の `chan` を `nvim_get_chan_info` に渡し、返った `client.attributes.neovim_gui_scale` を読む。
@@ -698,19 +701,23 @@ end
 - GUI は、`SetClientInfo` を最初の要求として送る。nvim は、`nvim_ui_attach` を受け取ってから、`--cmd` と init.lua を読む ([起動の順序](#起動の順序-r11-r12-r18-r19-r47))。そのため、プラグインは、init.lua の中でも属性を読める。
 - 属性を入れない UI は、印を読まない。TUI は、空きセルと予約行を、ただの空白として描く。
 
-### 拡大の印 (R9.1)
+### 倍率の印 (R9.1)
 
-GUI は `ext_hlstate` で attach する (R2.1)。nvim は、`hl_attr_define` の 4 つ目の引数 `info` に、その hl を作ったハイライトを配列で送る。各要素は map で、`hi_name` にグループの名前がある。GUI は、この名前を拡大の印として読む ([D50](decisions.md#d50-拡大の印はext_hlstate-で届くグループの名前で伝える))。
+GUI は `ext_hlstate` で attach する (R2.1)。nvim は、`hl_attr_define` の 4 つ目の引数 `info` に、その hl を作ったハイライトを配列で送る。各要素は map で、`hi_name` にグループの名前がある。GUI は、この名前を倍率の印として読む ([D50](decisions.md#d50-倍率の印はext_hlstate-で届くグループの名前で伝える))。
 
 | `hi_name` | 印 |
 |---|---|
 | `NeovimGuiScale` の後に 3 桁の数字。数は 101 から 200 | 拡大。倍率 g は、数を 100 で割った値である |
+| `NeovimGuiScale` の後に 3 桁の数字。数は 050 から 099 | 縮小。倍率 g は、数を 100 で割った値である |
 | `NeovimGuiScalePad` | 空き |
 | それ以外 | なし |
 
-- `info` の要素を先頭から見る。拡大の名前が 1 つでもあれば、印は拡大になる。倍率は、最初に見つけた拡大の名前で決める。
-- 拡大の名前がなく、`NeovimGuiScalePad` があれば、印は空きになる。
-- `NeovimGuiScale100`、`NeovimGuiScale250`、4 桁の数の名前は、印にしない。倍率の上限が 2 なのは、文字を予約行と文字の行の 2 行に描くからである。
+- 拡大と縮小の名前を、倍率の名前と呼ぶ。
+- `info` の要素を先頭から見る。倍率の名前が 1 つでもあれば、最初に見つけた倍率の名前で、印と倍率を決める。
+- 倍率の名前がなく、`NeovimGuiScalePad` があれば、印は空きになる。
+- `NeovimGuiScale049`、`NeovimGuiScale100`、`NeovimGuiScale201`、2 桁と 4 桁の数の名前は、印にしない。
+- 倍率が 1 の文字には、印を付けない。印のないセルと同じに描くからである。
+- 倍率の上限が 2 なのは、拡大の文字を、予約行と文字の行の 2 行に描くからである。下限の 0.5 は、描き方からは決まらない。
 - 要素の `kind` は見ない。プラグインのグループは、`kind` が `syntax` で届く。
 - link のグループは、`info` ではリンク先の名前になる。属性のないグループは、`info` に残らない。そのため、印のグループは、自分の属性を 1 つ以上持つ必要がある。
 - 印は `HlAttr::scale` に入れる。印のある hl も、属性は今までどおり読んで描く。
@@ -718,7 +725,7 @@ GUI は `ext_hlstate` で attach する (R2.1)。nvim は、`hl_attr_define` の
 
 ### 拡大の並び (R9.2–R9.5)
 
-GUI は、描く `flush` のたびに、grid 全体から拡大の並びを作る。計算は `crates/core` の `scale::layout` が行う ([core の公開 API](#core-の公開-api))。
+GUI は、描く `flush` のたびに、grid 全体から拡大の並びを作る。計算は `crates/core` の `scale::layout` が行う ([core の公開 API](#core-の公開-api))。並びを作るときは、印が縮小のセルを、印のないセルとして扱う。
 
 セルを、次の 2 つに分ける。
 
@@ -763,7 +770,7 @@ GUI は、描く `flush` のたびに、grid 全体から拡大の並びを作�
 
 - 各文字の背景色で、文字の区間の 2 行全体を塗る。背景色が既定の背景色なら、塗らない。
 - 最後の文字の区間の右端から、並びの最後のセルの右端までは、最後の文字の背景色で塗る。
-- 空きセルの背景色は使わない。inline の virt_text の空白は、Visual と検索の色を受けないからである ([D50](decisions.md#d50-拡大の印はext_hlstate-で届くグループの名前で伝える))。文字の背景色が区間を塗るので、Visual と検索の色は文字の間で途切れない (R9.6)。
+- 空きセルの背景色は使わない。inline の virt_text の空白は、Visual と検索の色を受けないからである ([D50](decisions.md#d50-倍率の印はext_hlstate-で届くグループの名前で伝える))。文字の背景色が区間を塗るので、Visual と検索の色は文字の間で途切れない (R9.6)。
 - 文字の形は、フォントの大きさに g を掛けてラスタライズする。atlas のキーには、倍率も入れる。
 - 文字の形は、送り幅の中央が区間の中央に来るように置く。ずれはピクセルに丸める。
 - baseline は、並びの上端から `round((2 − g) × cell_height + g × b)` ピクセル下にある。b は、1 倍の行の上端から baseline までのピクセル数である ([セルの位置](#セルの位置))。g 倍にした行を、2 行の下端に揃えて置く形である。g が 2 なら、2 行をちょうど埋める。
@@ -821,6 +828,19 @@ GUI は、描く `flush` のたびに、grid 全体から拡大の並びを作�
 - preedit を倍率 g で描いているときは、preedit の最初の文字の区間で、並びの 2 行の高さの矩形を返す。
 - preedit がなく、カーソルが並びの上にあるときは、カーソルの横の範囲で、並びの 2 行の高さの矩形を返す。
 - 矩形の下端は文字の行の下端なので、候補ウィンドウは大きな文字の下に出る。
+
+### 小さく描く文字 (R9.11)
+
+印が縮小のセルは、並びを作らない。セルの役は、印のないセルと同じ規則で決める。GUI は、各文字を、その文字のセルの中に小さく描く ([D52](decisions.md#d52-本文より小さい文字はその文字のセルの中に小さく描く))。
+
+- 文字の形は、フォントの大きさに g を掛けてラスタライズする。atlas のキーには、倍率も入れる。
+- 文字の形は、送り幅の中央がセルの横幅の中央に来るように置く。全角文字では、2 セル分の横幅の中央に合わせる。ずれはピクセルに丸める。
+- baseline は、行の上端から `round((1 − g) × cell_height / 2 + g × b)` ピクセル下にある。b は、1 倍の行の上端から baseline までのピクセル数である ([セルの位置](#セルの位置))。g 倍にした行を、セルの高さの中央に置く形である。
+- bold、italic、色付きの文字、NFC の正規化、代わりのフォント、`conceal` は、1 倍の文字と同じ規則である ([書体と装飾](#書体と装飾-r44-r54))。
+- ブロック要素と罫線は、1 倍の規則で描く ([ブロック要素](#ブロック要素-r410)、[罫線](#罫線-r411))。隣のセルとつながる形なので、小さくしない。
+- 背景、下線、波線、取り消し線、上線は、1 倍のセルと同じ位置と太さで描く。
+- カーソルの矩形は、1 倍のセルと同じ規則で描く。`Block` の中の文字は、上の規則の大きさと位置で描き直す。
+- preedit は、1 倍の規則で描く ([preedit](#preedit-r43-r48-r49))。
 
 ## 見た目
 
@@ -1052,7 +1072,8 @@ pub mod ui {
 	}
 	pub enum Scale {
 		None,
-		Glyph(u16),
+		Enlarge(u16),
+		Shrink(u16),
 		Pad,
 	}
 	pub fn flushes(msg: &rpc::Message) -> bool;
@@ -1162,7 +1183,7 @@ pub mod scale {
 - `Ui::cell` は、全角文字の右半分に空文字列を返す。
 - `Ui::hl` は、そのセルの `hl_attr_define` の内容を返す。色が指定されていなければ `None` になる。
 - `HlAttr` の真偽値は、`rgb_attr` にキーがなければ false である。`blend` は、キーがなければ 0 である。nvim は `blend` を 0 から 100 の整数で送る。
-- `HlAttr::scale` は、`info` から読んだ [拡大の印](#拡大の印-r91) である。`Glyph` の値は、倍率の 100 倍で、101 から 200 である。印がなければ `None` である。
+- `HlAttr::scale` は、`info` から読んだ [倍率の印](#倍率の印-r91) である。`Enlarge` と `Shrink` の値は、倍率の 100 倍である。`Enlarge` は 101 から 200、`Shrink` は 50 から 99 である。印がなければ `None` である。
 - `underdouble`、`underdotted`、`underdashed` は、`underline` として読む。nvim の TUI も、下線の種類を受け付けない terminal では、普通の下線で描かせる ([D43](decisions.md#下線の種類))。
 - `standout` は、`reverse` として読む。nvim の TUI が使う Ghostty と xterm の terminfo は、`standout` を `reverse` と同じ SGR 7 にする ([D43](decisions.md#standout))。
 - `Ui::cursor` と `Ui::cell` の行と列は 0 から数える。
@@ -1175,10 +1196,10 @@ pub mod scale {
 - `Input::do_command` は selector を受け取らない。どの selector でも、`finish_ime` が元のキーを生のキーとして送る (R3.7)。
 - `Effect` の並びは、起きた順にする。preedit を消してから文字列を送る場合は、`ClearPreeditAtFlush` が `Send` より前に来る。`set_mode` と `set_cmdtype` で preedit を破棄する場合は、`DiscardMarkedText` が `ClearPreeditAtFlush` より前に来る。経路が IME のまま変わる場合は、preedit を残す。
 - `set_mode` と `set_cmdtype` が返す効果は、`DiscardMarkedText` と `ClearPreeditAtFlush` だけである。どちらも描き直さないので、main がブロックの中で描くのは、手元の最後の `flush` のときだけになる ([D36](decisions.md#d36-経路の変化で破棄した-preedit-は次の-flush-まで描く))。
-- `scale::layout` は、`ui` の grid 全体から、[拡大の並び](#拡大の並び-r92r95) の規則で並びを作る。`cell_width` は、[セルの位置](#セルの位置) のセルの幅のピクセル数である。AppKit、Metal、CoreText を使わないので、ゴールデンテストで確かめられる。
+- `scale::layout` は、`ui` の grid 全体から、[拡大の並び](#拡大の並び-r92r95) の規則で並びを作る。`Shrink` のセルは、`None` のセルと同じに扱う。`cell_width` は、[セルの位置](#セルの位置) のセルの幅のピクセル数である。AppKit、Metal、CoreText を使わないので、ゴールデンテストで確かめられる。
 - `Layout::runs` は、行の順、行の中では左からの順に並ぶ。
 - `Run::row` は文字の行である。`Run::col` は並びの最初の列で、`Run::end` は並びの最後の列の次の列である。
-- `Run::percent` は、並びの倍率の 100 倍である。
+- `Run::percent` は、並びの倍率の 100 倍で、101 から 200 である。
 - `Run::reserved` は、文字の行のすぐ上の行が予約行なら true である。false の並びは、文字の行の中だけを描く。
 - `RunChar` は、並びの拡大文字を左から並べる。`col` は grid の列、`width` は表示幅の 1 か 2 である。
 - `RunChar::left` と `RunChar::right` は、文字の区間の両端である。並びの左端からのピクセル数で、`off(W_{k−1})` と `off(W_k)` である。

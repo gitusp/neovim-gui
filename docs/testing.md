@@ -99,8 +99,8 @@ bold = true
 	- `title` は `Ui::title` と比べる。
 	- `cursor_shape` は `"block"`、`"horizontal N"`、`"vertical N"` のどれかを書き、`Ui::cursor_shape` と比べる。`N` は `cell_percentage` である。
 	- `cursor_blend` は `Ui::cursor_hl` の `blend` の整数を書く。`Ui::cursor_hl` が `None` なら `"none"` を書く。
-	- `scale` は、`Ui::hl(row, col)` の [拡大の印](spec.md#拡大の印-r91) を書く。拡大なら倍率の 100 倍の整数、空きなら `"pad"`、印がなければ `"none"` である。
-	- `golden.py` は、記録したバイト列を再生した結果が probe と一致することも確かめる。再生器も、[spec.md の core の公開 API](spec.md#core-の公開-api) の規則で属性を読む。たとえば `underdouble` は `underline` として読む。`hl_attr_define` の `info` からは、拡大の印を読む。
+	- `scale` は、`Ui::hl(row, col)` の [倍率の印](spec.md#倍率の印-r91) を書く。拡大と縮小なら倍率の 100 倍の整数、空きなら `"pad"`、印がなければ `"none"` である。
+	- `golden.py` は、記録したバイト列を再生した結果が probe と一致することも確かめる。再生器も、[spec.md の core の公開 API](spec.md#core-の公開-api) の規則で属性を読む。たとえば `underdouble` は `underline` として読む。`hl_attr_define` の `info` からは、倍率の印を読む。
 - R2.1 で `ext_hlstate` を足すと、手順 0 の `nvim_ui_attach` の引数と、nvim が送る `hl_attr_define` の `info` が変わる。R9.10 で `attributes` を足すと、手順 0 の `nvim_set_client_info` の引数が変わる。そのため、すべてのシナリオを記録し直す。CLAUDE.md の「シナリオを変えたとき」に当たる。
 - `terminal` のシナリオは `laststatus=0` にする。statusline にプロセスの番号が出て、記録のたびに変わるからである。
 - `:confirm` の問い合わせの間、nvim は要求を処理するたびに cmdline を描き直し、問い合わせの文を消す。期待値の問い合わせも要求なので、その描き直しは次の手順の `NN.msgpack` の先頭に入る。描き直しが返事と同じ読み取りで届くか、後の読み取りで届くかは、実行ごとに変わる。どちらでも同じ手順に入るので、記録は変わらない。nvim 0.12.6、40x8、`cmdheight=3` で測った。要求を送った 140 回 (期待値の問い合わせで 60 回、`return 1` だけの Lua で 80 回) のすべてで描き直しが届いた。要求を送らなかった 20 回では、0.5 秒待っても届かなかった。
@@ -174,7 +174,7 @@ linespace 0
 | `terminal` | `:terminal cat` で terminal モードに入る | R2.4, R3.1 |
 | `title` | `set title titlestring=…` で `set_title` を通す | R6.3 |
 | `confirm` | 変更のあるバッファで `:confirm qa` を実行すると、問い合わせの種類が `-` になる。`c` で取り消す | R3.1, R3.13, R6.4 |
-| `scale_marker` | `lua` の手順で、`{bold = true}` の `NeovimGuiScale175` と `NeovimGuiScalePad` を定義し、extmark で印を付ける。`scale` は 175 と `"pad"` になる。`NeovimGuiScale100`、`NeovimGuiScale201`、`NeovimGuiScale1750` は `"none"` になる。link の `NeovimGuiScale150` と、属性のない `NeovimGuiScale125` も `"none"` になる。Visual で選んでも、`scale` は 175 のままである | R2.1, R9.1 |
+| `scale_marker` | `lua` の手順で、`{bold = true}` の `NeovimGuiScale175`、`NeovimGuiScale085`、`NeovimGuiScalePad` を定義し、extmark で印を付ける。`scale` は 175、85、`"pad"` になる。`NeovimGuiScale049`、`NeovimGuiScale100`、`NeovimGuiScale201`、`NeovimGuiScale85`、`NeovimGuiScale1750` は `"none"` になる。link の `NeovimGuiScale150` と、属性のない `NeovimGuiScale125` も `"none"` になる。Visual で選んでも、`scale` は 175 のままである | R2.1, R9.1, R9.11 |
 | `client_info` | `lua` の手順で、`nvim_list_uis()` の各 UI の `chan` から `client.attributes.neovim_gui_scale` を読み、バッファの行にする。行は `1` になる | R9.10 |
 | `open` | `NeovimGuiOpen` の autocmd がないとき、画面は変わらない。autocmd を定義した後は、`'`、`"`、`$(…)`、`\|`、`%`、`#`、`*`、日本語、空白を含むパスが、変わらずに `data.paths` に届く。autocmd は届いたパスをバッファの行にする | R8.2, R8.4 |
 
@@ -345,7 +345,7 @@ right = 56
 ```
 
 - `rows` は grid の各行の文字列である。表示幅が 2 の文字は、その文字と、右半分の空文字列の 2 つのセルになる。
-- `marks` は、各セルの印を 1 文字で書く。`.` は印なし、`p` は空き、ほかの英小文字は `scales` で決めた倍率の拡大である。
+- `marks` は、各セルの印を 1 文字で書く。`.` は印なし、`p` は空き、ほかの英小文字は `scales` で決めた倍率の印である。`scales` の値は倍率の 100 倍で、100 より大きければ拡大、小さければ縮小である。
 - 同じ英小文字のセルは、同じ hl の id を持つ。倍率が同じで hl の違うセルは、別の英小文字で書く。showbreak のセルがこれに当たる。
 - テストは、`grid_resize`、`hl_attr_define`、`grid_line`、`grid_cursor_goto`、`flush` の redraw の通知を作り、`Ui::handle` に渡す。`hl_attr_define` の `info` には、`NeovimGuiScaleNNN` か `NeovimGuiScalePad` を `hi_name` に持つ要素を 1 つ入れる。
 - `cursor` は、`Ui::cursor` の行と列である。
@@ -365,6 +365,9 @@ right = 56
 - 空白だけの並びは、並びにならない。breakindent のセルである。
 - 倍率の違う拡大文字が隣り合うと、別の並びになる。
 - 印のない文字で、並びが終わる。
+- 縮小の文字で、並びが終わる。縮小の文字は、並びに入らず、`Plain` になる。
+- 予約行の範囲に縮小の文字があり、その行のどこかに空きセルがある並び。縮小の文字は印のないセルとして扱われるので、`reserved` は true で、その文字は `Over` になる。
+- 縮小の文字のすぐ下の拡大文字は、並びを始める。
 - カーソルが拡大文字のセル、空きセル、並びの最後のセルの右隣、並びの外にある場合。
 
 ## crates/app の接続テスト
@@ -477,7 +480,7 @@ cargo test -p neovim-gui --test appkit
 | Dock の GUI のアイコンにファイルをドロップ | init.lua の `NeovimGuiOpen` の autocmd が、ファイルを開く | R8.2 |
 | GUI が動いていないときに、Finder の「このアプリケーションで開く」で neovim-gui を選ぶ | GUI が起動し、init.lua の `NeovimGuiOpen` の autocmd がファイルを開く | R8.3 |
 
-次の項目は、markdown の見出しに拡大の印を付けるプラグインを使う。参照のプラグインは、別のリポジトリにある。`guifont` と `linespace` は普段の値にする。
+次の項目は、markdown の見出しに倍率の印を付けるプラグインを使う。参照のプラグインは、別のリポジトリにある。`guifont` と `linespace` は普段の値にする。
 
 | 操作 | 期待する結果 | 要件 |
 |---|---|---|
@@ -492,6 +495,8 @@ cargo test -p neovim-gui --test appkit
 | 見出しを画面の 1 行目に置き、`<C-e>` で予約行だけを画面の上に送る | 見出しは文字の行の中で切れて描かれ、下の行に重ならない | R9.3 |
 | `set showbreak=> breakindent` で、窓より広い見出しを開く | showbreak の文字は 1 倍で描かれ、見出しの文字は切れない | R9.5 |
 | `setlocal spell` で、見出しに綴りの誤りを書く | 波線が見出しの大きさで、誤りの語の下に引かれる | R9.2 |
+| H5 と H6 を見る | 文字が本文より小さく、各文字が自分のセルの中央に描かれる。字の間の広がりが読みにくくないかを見て、[D52](decisions.md#d52-本文より小さい文字はその文字のセルの中に小さく描く) に記録する | R9.11 |
+| H5 と H6 の文字に、normal で `Block` のカーソルを置く | カーソルは 1 セルの大きさで、中の文字は小さいまま描かれる | R9.11 |
 
 ## 速さの測定
 
