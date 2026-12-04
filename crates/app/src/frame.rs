@@ -178,8 +178,8 @@ pub fn build(
     for row in 0..rows {
         for col in 0..cols {
             match layout.role(row, col) {
-                Role::Plain => cell(ui, metrics, glyphs, (row, col), &mut plain),
-                Role::Over => cell(ui, metrics, glyphs, (row, col), &mut over),
+                Role::Plain => cell(ui, metrics, glyphs, (row, col), false, &mut plain),
+                Role::Over => cell(ui, metrics, glyphs, (row, col), true, &mut over),
                 Role::Run => {}
             }
         }
@@ -202,18 +202,21 @@ pub fn build(
 }
 
 /// One cell at its own size, or smaller for a shrink marker (spec.md 「描画」, 「小さく描く文字」).
+/// An `opaque` cell paints even the default background, so a cell over a run hides the run's
+/// glyphs (spec.md 「拡大の並び」).
 fn cell(
     ui: &Ui,
     metrics: &Metrics,
     glyphs: &mut impl Glyphs,
     (row, col): (u16, u16),
+    opaque: bool,
     out: &mut Layers,
 ) {
     let (fg, bg, _) = ui.default_colors();
     let cell = Cell::at(metrics, row, col);
     let hl = ui.hl(row, col);
     let colors = Colors::of(hl, (fg, bg));
-    if colors.bg != bg {
+    if opaque || colors.bg != bg {
         out.backgrounds
             .push(Instance::solid(cell.rect(false), colors.bg));
     }
@@ -2485,8 +2488,9 @@ mod tests {
 
     #[test]
     fn a_cell_over_the_reserved_row_draws_after_the_runs_glyphs() {
-        // The menu cell m sits on the reserved row in the run's columns.
-        let menu = map(&[color("background", GREEN)]);
+        // The menu cell m sits on the reserved row in the run's columns. Its background is the
+        // default one, which a plain cell leaves unpainted.
+        let menu = map(&[color("background", DEFAULTS.1)]);
         let ui = marked(
             &["m   ", "A B "],
             &["mppp", "apap"],
@@ -2503,7 +2507,7 @@ mod tests {
             [
                 (Kind::Mask, [2.0, 18.0, 6.0, 14.0], fg),
                 (Kind::Mask, [22.0, 18.0, 6.0, 14.0], fg),
-                (Kind::Solid, [0.0, 0.0, 10.0, 20.0], rgba(GREEN)),
+                (Kind::Solid, [0.0, 0.0, 10.0, 20.0], rgba(DEFAULTS.1)),
                 (Kind::Mask, [2.0, 3.0, 6.0, 14.0], fg),
             ]
         );
