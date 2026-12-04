@@ -216,16 +216,19 @@ pub fn build(ui: &Ui, layout: &Layout, metrics: &Metrics, glyphs: &mut impl Glyp
     frame.extend(plain.lines);
     frame.extend(runs.lines);
     let cursor = cursor(ui, layout, metrics, glyphs);
-    let mut over = [over.backgrounds, over.texts, over.lines].concat();
+    let over = [over.backgrounds, over.texts, over.lines];
     // The cursor on a run belongs to the run, so the cells over the run cover it too. A 1x cursor
     // can be inside one of those cells, so it goes last.
-    if layout.cursor.is_none() {
-        frame.append(&mut over);
+    let on_run = layout.cursor.is_some();
+    if !on_run {
+        frame.extend(over.iter().flatten());
     }
     let start = frame.len();
     frame.extend(cursor);
     let cursor = start..frame.len();
-    frame.append(&mut over);
+    if on_run {
+        frame.extend(over.iter().flatten());
+    }
     Frame {
         instances: frame,
         cursor,
