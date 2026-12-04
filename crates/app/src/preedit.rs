@@ -702,7 +702,7 @@ mod tests {
     }
 
     #[test]
-    fn a_scaled_preedit_wider_than_the_grid_draws_only_what_ends_inside_it() {
+    fn a_scaled_preedit_wider_than_the_grid_ends_its_glyphs_underlines_and_cursor_inside_it() {
         // abcde and its end cursor at 2x take 120 pixels, more than the 80-pixel grid. s stops at
         // x0 − L = 40, so a starts at 0, a to d end inside the grid, and e and the cursor do not.
         let at = on_run(CursorShape::Block, true);

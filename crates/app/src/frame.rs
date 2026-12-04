@@ -2422,8 +2422,8 @@ mod tests {
 
     #[test]
     fn a_run_chars_undercurl_takes_one_period_per_cell_of_its_width_on_the_scaled_underline() {
-        // At 1.5, a spans 0 to 15 and あ spans 15 to round(45.5) = 45. Each wave is 8 pixels high,
-        // centered on the scaled underline at 36 + 2 / 2 = 37.
+        // At 1.5, a spans 0 to 15 and あ spans 15 to off(3) = 1.5 × 3 × 10 = 45. Each wave is 8
+        // pixels high, centered on the scaled underline at 36 + 2 / 2 = 37.
         let heading = map(&[flag("undercurl")]);
         let ui = marked(
             &["      ", "a あ  "],
