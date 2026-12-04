@@ -146,17 +146,19 @@ impl App {
         }
     }
 
-    /// The cell where the preedit starts, in the view's coordinates (spec.md 「NSTextInputClient」).
+    /// Where the preedit starts, in the view's coordinates (spec.md 「NSTextInputClient」). Before
+    /// the first frame, it is the cursor's cell.
     fn preedit_rect(&self) -> NSRect {
-        let start = match &self.drawing {
-            Drawing::Ready(renderer) => renderer.preedit_start(self.preedit.as_ref()),
+        let rect = match &self.drawing {
+            Drawing::Ready(renderer) => renderer.preedit_rect(self.preedit.as_ref()),
             Drawing::Starting(_) => None,
         };
-        let (row, col) = start.unwrap_or_else(|| self.session.ui.cursor());
         let scale = self.window.backingScaleFactor();
-        let [x, y, width, height] = Cell::at(&self.font.metrics(scale), row, col)
-            .rect(false)
-            .map(|n| f64::from(n) / scale);
+        let cursor = || {
+            let (row, col) = self.session.ui.cursor();
+            Cell::at(&self.font.metrics(scale), row, col).rect(false)
+        };
+        let [x, y, width, height] = rect.unwrap_or_else(cursor).map(|n| f64::from(n) / scale);
         // The cell's y is from the top, and the view's y axis points up.
         let bottom = self.view.bounds().size.height - y - height;
         NSRect::new(NSPoint::new(x, bottom), NSSize::new(width, height))

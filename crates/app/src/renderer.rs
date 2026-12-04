@@ -1,5 +1,6 @@
 use std::ptr::NonNull;
 
+use neovim_gui_core::scale;
 use neovim_gui_core::ui::Ui;
 use objc2::rc::Retained;
 use objc2::runtime::ProtocolObject;
@@ -163,23 +164,26 @@ impl Renderer {
                 .setBackgroundColor(Some(&CGColor::new_srgb(r, g, b, 1.0)));
         }
         let metrics = self.atlas.metrics;
-        let mut instances = frame::build(ui, &metrics, &mut self.atlas);
+        let layout = scale::layout(ui, metrics.cell.0);
+        let mut instances = frame::build(ui, &layout, &metrics, &mut self.atlas);
         if self.atlas.full() {
             if let Some(commands) = &self.last {
                 commands.waitUntilCompleted();
             }
             self.atlas.clear();
-            instances = frame::build(ui, &metrics, &mut self.atlas);
+            instances = frame::build(ui, &layout, &metrics, &mut self.atlas);
         }
-        self.frame = Some((instances, Anchor::of(ui)));
+        self.frame = Some((instances, Anchor::of(ui, &layout)));
         self.show(preedit, Some(ui));
     }
 
-    /// The cell where `preedit` starts over the last frame (spec.md 「NSTextInputClient」).
-    pub fn preedit_start(&self, preedit: Option<&Preedit>) -> Option<(u16, u16)> {
+    /// The rect in pixels that firstRectForCharacterRange reports over the last frame (spec.md
+    /// 「NSTextInputClient」).
+    pub fn preedit_rect(&self, preedit: Option<&Preedit>) -> Option<[f32; 4]> {
+        let metrics = &self.atlas.metrics;
         self.frame
             .as_ref()
-            .map(|(_, anchor)| preedit::start(preedit, anchor))
+            .map(|(_, anchor)| preedit::rect(preedit, anchor, metrics))
     }
 
     /// Shows the last frame again with `preedit` on top. If the preedit fills the atlas, the frame
@@ -214,8 +218,9 @@ impl Renderer {
     fn atlas_for(&self, ui: &Ui, preedit: &Preedit) -> Option<Atlas> {
         let mut atlas = Atlas::new(&self.gpu.device, self.atlas.font(), self.atlas.scale());
         let metrics = atlas.metrics;
-        frame::build(ui, &metrics, &mut atlas);
-        preedit::overlay(preedit, &Anchor::of(ui), &metrics, &mut atlas);
+        let layout = scale::layout(ui, metrics.cell.0);
+        frame::build(ui, &layout, &metrics, &mut atlas);
+        preedit::overlay(preedit, &Anchor::of(ui, &layout), &metrics, &mut atlas);
         (!atlas.full()).then_some(atlas)
     }
 
@@ -364,7 +369,7 @@ mod tests {
         let fit = texts
             .iter()
             .position(|text| {
-                atlas.glyph(text, false, false);
+                atlas.glyph(text, false, false, 100);
                 atlas.full()
             })
             .expect("the glyphs fill the atlas");
@@ -374,7 +379,8 @@ mod tests {
         let ui = ui(&grid);
         let mut cleared = Atlas::new(&device, &font, 2.0);
         let metrics = cleared.metrics;
-        frame::build(&ui, &metrics, &mut cleared);
+        let layout = scale::layout(&ui, metrics.cell.0);
+        frame::build(&ui, &layout, &metrics, &mut cleared);
         assert!(
             cleared.full(),
             "a cleared atlas holds fewer of the grid's glyphs"
@@ -424,7 +430,7 @@ mod tests {
         let last = &kanji[200..];
         assert!(
             last.iter()
-                .all(|k| renderer.atlas.glyph(k, false, false).is_some()),
+                .all(|k| renderer.atlas.glyph(k, false, false, 100).is_some()),
             "the last preedit's kanji are all in the atlas"
         );
     }
@@ -438,7 +444,12 @@ mod tests {
         let from_a_new_atlas = |font: &Font, scale: f64| {
             let mut atlas = Atlas::new(&device, font, scale);
             let metrics = atlas.metrics;
-            frame::build(&ui, &metrics, &mut atlas)
+            frame::build(
+                &ui,
+                &scale::layout(&ui, metrics.cell.0),
+                &metrics,
+                &mut atlas,
+            )
         };
         let drawn = |renderer: &Renderer| renderer.frame.as_ref().map(|(frame, _)| frame.clone());
 

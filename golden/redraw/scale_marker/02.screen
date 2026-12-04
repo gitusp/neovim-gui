@@ -1,0 +1,13 @@
+size 40x6
+cursor 0 1
+mode visual
+cmdtype 
+guifont SF Mono,Menlo,Monaco,Courier New,monospace
+linespace 0
+--
+|ABCDEFGHIJ                              |
+|~                                       |
+|~                                       |
+|~                                       |
+|[No Name] [+]         1,2            All|
+|-- VISUAL --                 2          |

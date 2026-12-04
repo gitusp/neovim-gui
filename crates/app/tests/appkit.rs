@@ -47,6 +47,8 @@ const NVIM_ARGS: &[&str] = &[
     "nnoremap <D-j> <Cmd>let j = jobstart(['sleep', '2']) <Bar> while jobwait([j], 1)[0] == -1 <Bar> endwhile <Bar> hi Normal guibg=#00fe00<CR>",
     "--cmd",
     "lua vim.api.nvim_create_autocmd('User', { pattern = 'NeovimGuiOpen', callback = function(ev) vim.o.title = true vim.o.titlestring = 'open ' .. table.concat(vim.tbl_map(vim.fs.basename, ev.data.paths), ' ') end })",
+    "--cmd",
+    SCALE_LUA,
     "-c",
     "call setline(1, ['10', 'x', '██'])",
     "-c",
@@ -68,6 +70,25 @@ const NVIM_ARGS: &[&str] = &[
     "-c",
     "nnoremap <D-g> <Cmd>set columns=300 lines=100 title titlestring=resized<CR>",
 ];
+
+/// `<D-h>` lays out the line AB as a 2x heading the way a plugin would, with no plugin (spec.md
+/// 「大きさを変えて描く文字」): a pad after each char, and a reserved row of pads above it.
+const SCALE_LUA: &str = "lua vim.keymap.set('n', '<D-h>', function() \
+    vim.wo.cursorline = false \
+    vim.api.nvim_set_hl(0, 'NeovimGuiScale200', { bold = true, fg = '#fe00fe' }) \
+    vim.api.nvim_set_hl(0, 'NeovimGuiScalePad', { bold = true }) \
+    vim.api.nvim_buf_set_lines(0, 0, -1, false, { 'body', 'AB', 'tail' }) \
+    local ns = vim.api.nvim_create_namespace('appkit_scale') \
+    local pad = { ' ', 'NeovimGuiScalePad' } \
+    vim.api.nvim_buf_set_extmark(0, ns, 1, 0, { end_col = 2, hl_group = 'NeovimGuiScale200' }) \
+    vim.api.nvim_buf_set_extmark(0, ns, 1, 0, { virt_lines_above = true, \
+        virt_lines = { { { string.rep(' ', vim.o.columns), 'NeovimGuiScalePad' } } } }) \
+    for col = 1, 2 do \
+        vim.api.nvim_buf_set_extmark(0, ns, 1, col, { virt_text = { pad }, \
+            virt_text_pos = 'inline', right_gravity = false }) \
+    end \
+    vim.cmd('normal! gg0') \
+end)";
 
 /// Set once every check has passed, so that the GUI exiting any earlier fails the test.
 static CHECKED: AtomicBool = AtomicBool::new(false);
@@ -337,6 +358,8 @@ fn checks() {
     });
     fs::remove_dir_all(&dir).unwrap();
 
+    scaled_heading(start.size);
+
     // Quitting asks nvim first, and the GUI ends only when nvim does.
     terminate();
     wait("terminate: with changes shows nvim's prompt", |ui| {
@@ -357,6 +380,81 @@ fn checks() {
     thread::sleep(WAIT);
     eprintln!("appkit: the GUI did not exit within {WAIT:?} of terminate: without changes");
     process::exit(1);
+}
+
+/// The 2x heading that `<D-h>` lays out draws over its reserved row, and so do the cursor and the
+/// preedit on it (R9.2, R9.7, R9.8, R9.9). `cell` is the cell's size in points.
+fn scaled_heading(cell: (f64, f64)) {
+    assert!(press(cmd('h')), "performKeyEquivalent: takes Cmd+h");
+    wait(
+        "<D-h> lays out AB as a 2x heading under a reserved row",
+        |ui| ui.cursor() == (0, 0) && row(ui, 2).starts_with("A B "),
+    );
+    // The grid sits inside 6 points of padding (spec.md 「レイアウト」). Row 1 is the reserved row.
+    let reserved = 6.0 + cell.1;
+    let magenta = 0xfe00fe;
+    let px = |points: f64, scale: f64| (points * scale) as usize;
+    let count = |image: &WindowImage, cols: Range<f64>, color: Option<u32>| {
+        let xs =
+            px(6.0 + cols.start * cell.0, image.scale)..px(6.0 + cols.end * cell.0, image.scale);
+        let ys = px(reserved, image.scale)..px(reserved + cell.1, image.scale);
+        // Column 20 of the reserved row is a pad, which shows the default background.
+        let background = image.color((6.0 + 20.5 * cell.0, reserved + cell.1 / 2.0));
+        ys.flat_map(|y| xs.clone().map(move |x| (x, y)))
+            .filter(|&(x, y)| match color {
+                Some(color) => image.pixel(x, y) == color,
+                None => image.pixel(x, y) != background,
+            })
+            .count()
+    };
+    wait_for_image("the 2x glyphs reach up into the reserved row", |image| {
+        count(image, 0.0..4.0, Some(magenta)) > 0
+    });
+
+    press(char_key('j'));
+    wait("j puts the cursor on A", |ui| ui.cursor() == (2, 0));
+    // A's span is 2 cells wide, and the block covers it over both rows in A's foreground.
+    wait_for_window(
+        "the block on A covers the reserved row above A",
+        (6.0 + 1.0, reserved + 1.0),
+        magenta,
+    );
+    let on_a = main_thread(preedit_cell);
+    let near = |a: f64, b: f64| (a - b).abs() < 0.01;
+    assert!(
+        near(on_a.left, 6.0)
+            && near(on_a.top, reserved)
+            && near(on_a.size.0, 2.0 * cell.0)
+            && near(on_a.size.1, 2.0 * cell.1),
+        "firstRectForCharacterRange gives A's span over both rows: {on_a:?}"
+    );
+    println!("ok: firstRectForCharacterRange gives A's span over both rows");
+
+    press(char_key('A'));
+    wait("A appends to the heading in insert mode", |ui| {
+        ui.mode() == "insert" && ui.cursor() == (2, 4)
+    });
+    // か takes columns 4 to 7 at 2x. The bar cursors of the frame and of the preedit's end are
+    // at columns 4 and 8, so columns 5 to 7 of the reserved row show only the glyph.
+    assert_eq!(count(&window_image(), 5.0..8.0, None), 0);
+    set_marked_text("か", 1);
+    wait_for_image(
+        "the preedit at 2x reaches up into the reserved row",
+        |image| count(image, 5.0..8.0, None) > 0,
+    );
+    let preedit = main_thread(preedit_cell);
+    assert!(
+        near(preedit.left, 6.0 + 4.0 * cell.0)
+            && near(preedit.top, reserved)
+            && near(preedit.size.0, 4.0 * cell.0)
+            && near(preedit.size.1, 2.0 * cell.1),
+        "firstRectForCharacterRange gives か's span at 2x over both rows: {preedit:?}"
+    );
+    println!("ok: firstRectForCharacterRange gives the 2x preedit's first char");
+    press(cmd('e'));
+    wait("a raw <D-e> leaves insert mode over the heading", |ui| {
+        ui.mode() == "normal"
+    });
 }
 
 fn open_documents(files: &[PathBuf]) {
@@ -675,6 +773,7 @@ fn char_key(c: char) -> Key {
         'd' => (0x02, "d", NONE),
         'e' => (0x0E, "e", NONE),
         'g' => (0x05, "g", NONE),
+        'h' => (0x04, "h", NONE),
         'j' => (0x26, "j", NONE),
         'm' => (0x2E, "m", NONE),
         'n' => (0x2D, "n", NONE),

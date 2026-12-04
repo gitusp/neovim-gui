@@ -1,7 +1,8 @@
 //! Turns the grid into the instances of one frame (spec.md 「描画」). Nothing here touches Metal, so
 //! the tests below check a frame without a GPU.
 
-use neovim_gui_core::ui::{CursorShape, HlAttr, Ui};
+use neovim_gui_core::scale::{Layout, Role, Run};
+use neovim_gui_core::ui::{CursorShape, HlAttr, Scale, Ui};
 
 #[repr(u32)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -41,8 +42,9 @@ pub struct Glyph {
 }
 
 pub trait Glyphs {
-    /// The font's image of one cell's text, or None when it draws nothing, such as a space.
-    fn glyph(&mut self, text: &str, bold: bool, italic: bool) -> Option<Glyph>;
+    /// The font's image of one cell's text at `percent` of the font size, or None when it draws
+    /// nothing, such as a space.
+    fn glyph(&mut self, text: &str, bold: bool, italic: bool, percent: u16) -> Option<Glyph>;
     fn drawn(&mut self, shape: Drawn) -> Option<Glyph>;
     /// One cell of the undercurl wave, or None when it cannot be drawn.
     fn undercurl(&mut self) -> Option<Glyph>;
@@ -67,69 +69,319 @@ pub struct Metrics {
     pub box_line: i32,
 }
 
+/// Where text puts its baseline and the top edges of its lines, in pixels from the top of the rows
+/// it draws over.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Lines {
+    pub baseline: i32,
+    pub underline: i32,
+    pub strikethrough: i32,
+    pub overline: i32,
+    pub thickness: i32,
+}
+
+/// How one glyph draws: its face, its scale, and its baseline from the top of its span.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Style {
+    pub bold: bool,
+    pub italic: bool,
+    /// The scale times 100.
+    pub percent: u16,
+    pub baseline: i32,
+}
+
+impl Style {
+    /// Regular at the font's own size, as the preedit draws (spec.md 「preedit」).
+    pub fn regular(metrics: &Metrics) -> Style {
+        Style {
+            bold: false,
+            italic: false,
+            percent: 100,
+            baseline: metrics.baseline,
+        }
+    }
+}
+
 impl Metrics {
     /// The side of the square that holds an arc's curve: half the smaller of the cell's width and
     /// height, rounded down (spec.md 「罫線」).
     pub fn arc_size(&self) -> usize {
         (self.cell.0.min(self.cell.1) / 2) as usize
     }
+
+    /// The lines of a cell drawn at its own size.
+    pub fn lines(&self) -> Lines {
+        Lines {
+            baseline: self.baseline,
+            underline: self.underline,
+            strikethrough: self.strikethrough,
+            overline: 0,
+            thickness: self.thickness,
+        }
+    }
+
+    /// The lines of a run at `percent`, from the top of its two rows: each 1x position y moves to
+    /// round((2 − g) × cell_height + g × y), and the thickness scales by g (spec.md 「並びを描く」).
+    pub fn run_lines(&self, percent: u16) -> Lines {
+        let p = i64::from(percent);
+        let height = i64::from(self.cell.1);
+        let at = |y: i32| ((200 - p) * height + p * i64::from(y) + 50).div_euclid(100) as i32;
+        Lines {
+            baseline: at(self.baseline),
+            underline: at(self.underline),
+            strikethrough: at(self.strikethrough),
+            overline: at(0),
+            thickness: ((p * i64::from(self.thickness) + 50) / 100).max(1) as i32,
+        }
+    }
+
+    /// The style of a grid cell with `hl`. A shrink marker makes the glyph smaller, with its
+    /// baseline at round((1 − g) × cell_height / 2 + g × b) (spec.md 「小さく描く文字」).
+    pub fn style(&self, hl: &HlAttr) -> Style {
+        let (percent, baseline) = match hl.scale {
+            Scale::Shrink(percent) => {
+                let p = i64::from(percent);
+                let height = i64::from(self.cell.1);
+                let baseline = (100 - p) * height + 2 * p * i64::from(self.baseline);
+                (percent, (baseline + 100).div_euclid(200) as i32)
+            }
+            _ => (100, self.baseline),
+        };
+        Style {
+            bold: hl.bold,
+            italic: hl.italic,
+            percent,
+            baseline,
+        }
+    }
 }
 
-/// Builds the frame in drawing order: backgrounds, glyphs, lines, then the cursor.
-pub fn build(ui: &Ui, metrics: &Metrics, glyphs: &mut impl Glyphs) -> Vec<Instance> {
+/// The instances of one part of the frame, kept apart until `build` puts them in drawing order.
+#[derive(Default)]
+struct Layers {
+    backgrounds: Vec<Instance>,
+    texts: Vec<Instance>,
+    lines: Vec<Instance>,
+}
+
+/// Builds the frame in drawing order: backgrounds, glyphs, lines, the cursor on a run, the cells
+/// over the runs, then any other cursor (spec.md 「描画」, 「並びを描く」). `layout` holds the runs
+/// of `ui`.
+pub fn build(
+    ui: &Ui,
+    layout: &Layout,
+    metrics: &Metrics,
+    glyphs: &mut impl Glyphs,
+) -> Vec<Instance> {
     let (cols, rows) = ui.size();
-    let (fg, bg, _) = ui.default_colors();
-    let mut backgrounds = Vec::new();
-    let mut texts = Vec::new();
-    let mut lines = Vec::new();
+    let mut plain = Layers::default();
+    let mut over = Layers::default();
     for row in 0..rows {
         for col in 0..cols {
-            let cell = Cell::at(metrics, row, col);
-            let hl = ui.hl(row, col);
-            let colors = Colors::of(hl, (fg, bg));
-            if colors.bg != bg {
-                backgrounds.push(Instance::solid(cell.rect(false), colors.bg));
-            }
-            if !hl.conceal {
-                text(
-                    metrics,
-                    glyphs,
-                    ui.cell(row, col),
-                    (hl.bold, hl.italic),
-                    cell.rect(wide(ui, (row, col))),
-                    colors.fg,
-                    &mut texts,
-                );
-            }
-            let line = |top: i32| {
-                let y = cell.y + top as f32;
-                [cell.x, y, cell.width, metrics.thickness as f32]
-            };
-            if hl.underline {
-                lines.push(Instance::solid(line(metrics.underline), colors.special));
-            }
-            if hl.undercurl
-                && let Some(wave) = glyphs.undercurl()
-            {
-                lines.push(place(&wave, metrics, cell.rect(false), colors.special));
-            }
-            if hl.strikethrough {
-                lines.push(Instance::solid(line(metrics.strikethrough), colors.fg));
-            }
-            if hl.overline {
-                lines.push(Instance::solid(line(0), colors.fg));
+            match layout.role(row, col) {
+                Role::Plain => cell(ui, metrics, glyphs, (row, col), false, &mut plain),
+                Role::Over => cell(ui, metrics, glyphs, (row, col), true, &mut over),
+                Role::Run => {}
             }
         }
     }
-    backgrounds.extend(texts);
-    backgrounds.extend(lines);
-    backgrounds.extend(cursor(ui, metrics, glyphs));
-    backgrounds
+    let mut runs = Layers::default();
+    for run in &layout.runs {
+        draw_run(ui, metrics, glyphs, run, &mut runs);
+    }
+    let mut frame = plain.backgrounds;
+    frame.extend(runs.backgrounds);
+    frame.extend(plain.texts);
+    frame.extend(runs.texts);
+    frame.extend(plain.lines);
+    frame.extend(runs.lines);
+    // The cursor on a run belongs to the run, so the cells over the run cover it too. A 1x cursor
+    // can be inside one of those cells, so it goes last.
+    let mut cursor = cursor(ui, layout, metrics, glyphs);
+    if layout.cursor.is_some() {
+        frame.append(&mut cursor);
+    }
+    frame.extend(over.backgrounds);
+    frame.extend(over.texts);
+    frame.extend(over.lines);
+    frame.extend(cursor);
+    frame
+}
+
+/// One cell at its own size, or smaller for a shrink marker (spec.md 「描画」, 「小さく描く文字」).
+/// An `opaque` cell paints even the default background, so a cell over a run hides the run's
+/// glyphs (spec.md 「拡大の並び」).
+fn cell(
+    ui: &Ui,
+    metrics: &Metrics,
+    glyphs: &mut impl Glyphs,
+    (row, col): (u16, u16),
+    opaque: bool,
+    out: &mut Layers,
+) {
+    let (fg, bg, _) = ui.default_colors();
+    let cell = Cell::at(metrics, row, col);
+    let hl = ui.hl(row, col);
+    let colors = Colors::of(hl, (fg, bg));
+    if opaque || colors.bg != bg {
+        out.backgrounds
+            .push(Instance::solid(cell.rect(false), colors.bg));
+    }
+    if !hl.conceal {
+        text(
+            metrics,
+            glyphs,
+            ui.cell(row, col),
+            metrics.style(hl),
+            cell.rect(wide(ui, (row, col))),
+            colors.fg,
+            &mut out.texts,
+        );
+    }
+    let span = [cell.x, cell.y, cell.width];
+    let wave = || glyphs.undercurl();
+    lines(hl, colors, &metrics.lines(), span, wave, &mut out.lines);
+}
+
+/// The underline, undercurl, strikethrough, and overline of `hl` across the span `[x, y, width]`,
+/// with `at` measured from `y` (spec.md 「書体と装飾」, 「並びを描く」). `wave` gets the undercurl's
+/// image.
+fn lines(
+    hl: &HlAttr,
+    colors: Colors,
+    at: &Lines,
+    [x, y, width]: [f32; 3],
+    wave: impl FnOnce() -> Option<Glyph>,
+    out: &mut Vec<Instance>,
+) {
+    let line =
+        |top: i32, color| Instance::solid([x, y + top as f32, width, at.thickness as f32], color);
+    if hl.underline {
+        out.push(line(at.underline, colors.special));
+    }
+    if hl.undercurl
+        && let Some(wave) = wave()
+    {
+        out.push(place(
+            &wave,
+            at.baseline,
+            [x, y, width, 0.0],
+            colors.special,
+        ));
+    }
+    if hl.strikethrough {
+        out.push(line(at.strikethrough, colors.fg));
+    }
+    if hl.overline {
+        out.push(line(at.overline, colors.fg));
+    }
+}
+
+/// Where a run's two rows lie, in pixels (spec.md 「拡大の並び」).
+struct RunRows {
+    /// The run's left edge.
+    x: f32,
+    /// The top of the reserved row. A run without one draws from there too, then cuts.
+    top: f32,
+    height: f32,
+    /// The top and bottom of the run's own row, where a run without a reserved row cuts.
+    cut: Option<(f32, f32)>,
+}
+
+impl RunRows {
+    fn of(run: &Run, metrics: &Metrics) -> RunRows {
+        let cell = Cell::at(metrics, run.row, run.col);
+        RunRows {
+            x: cell.x,
+            top: cell.y - cell.height,
+            height: 2.0 * cell.height,
+            cut: (!run.reserved).then_some((cell.y, cell.y + cell.height)),
+        }
+    }
+
+    /// The rect from `left` to `right` pixels after the run's left edge, over both rows.
+    fn span(&self, left: u32, right: u32) -> [f32; 4] {
+        let width = right.saturating_sub(left) as f32;
+        [self.x + left as f32, self.top, width, self.height]
+    }
+
+    /// Cuts `instances` to the run's own row when it has no reserved row, and an image's atlas
+    /// rect with it (spec.md 「並びを描く」).
+    fn clip(&self, instances: &mut Vec<Instance>) {
+        let Some((y0, y1)) = self.cut else {
+            return;
+        };
+        instances.retain_mut(|instance| {
+            let [x, y, width, height] = instance.rect;
+            let (top, bottom) = (y.max(y0), (y + height).min(y1));
+            if bottom <= top {
+                return false;
+            }
+            if instance.kind != Kind::Solid {
+                instance.atlas[1] += top - y;
+                instance.atlas[3] = bottom - top;
+            }
+            instance.rect = [x, top, width, bottom - top];
+            true
+        });
+    }
+}
+
+/// A run's backgrounds, glyphs, and lines over its two rows (spec.md 「並びを描く」).
+fn draw_run(ui: &Ui, metrics: &Metrics, glyphs: &mut impl Glyphs, run: &Run, out: &mut Layers) {
+    let (fg, bg, _) = ui.default_colors();
+    let rows = RunRows::of(run, metrics);
+    let at = metrics.run_lines(run.percent);
+    let mut layers = Layers::default();
+    for c in &run.chars {
+        let hl = ui.hl(run.row, c.col);
+        let colors = Colors::of(hl, (fg, bg));
+        let span = rows.span(c.left, c.right);
+        if colors.bg != bg {
+            layers.backgrounds.push(Instance::solid(span, colors.bg));
+        }
+        let style = Style {
+            bold: hl.bold,
+            italic: hl.italic,
+            percent: run.percent,
+            baseline: at.baseline,
+        };
+        if !hl.conceal
+            && let Some(glyph) = glyph(glyphs, ui.cell(run.row, c.col), style, span, colors.fg)
+        {
+            layers.texts.push(glyph);
+        }
+        let wave = || {
+            glyphs.drawn(Drawn::Wave {
+                width: c.right - c.left,
+                periods: c.width,
+                percent: run.percent,
+            })
+        };
+        let [x, y, width, _] = span;
+        lines(hl, colors, &at, [x, y, width], wave, &mut layers.lines);
+    }
+    // From the last char's span to the run's last cell, the last char's background goes on.
+    if let Some(last) = run.chars.last() {
+        let colors = Colors::of(ui.hl(run.row, last.col), (fg, bg));
+        let [x, y, _, height] = rows.span(last.right, last.right);
+        let end = Cell::at(metrics, run.row, run.end).x;
+        if end > x && colors.bg != bg {
+            let fill = Instance::solid([x, y, end - x, height], colors.bg);
+            layers.backgrounds.push(fill);
+        }
+    }
+    rows.clip(&mut layers.backgrounds);
+    rows.clip(&mut layers.texts);
+    rows.clip(&mut layers.lines);
+    out.backgrounds.extend(layers.backgrounds);
+    out.texts.extend(layers.texts);
+    out.lines.extend(layers.lines);
 }
 
 /// The cursor's rect, and for Block the glyph under it in the cursor's foreground (spec.md
-/// 「カーソル」).
-fn cursor(ui: &Ui, metrics: &Metrics, glyphs: &mut impl Glyphs) -> Vec<Instance> {
+/// 「カーソル」, 「並びの上のカーソル」).
+fn cursor(ui: &Ui, layout: &Layout, metrics: &Metrics, glyphs: &mut impl Glyphs) -> Vec<Instance> {
     let (row, col) = ui.cursor();
     let (cols, rows) = ui.size();
     let hidden = ui.cursor_hl().is_some_and(|hl| hl.blend == 100);
@@ -146,17 +398,42 @@ fn cursor(ui: &Ui, metrics: &Metrics, glyphs: &mut impl Glyphs) -> Vec<Instance>
             (colors.fg, colors.bg)
         }
     };
-    let cell = Cell::at(metrics, row, col);
     let shape = ui.cursor_shape();
-    let wide = wide(ui, (row, col));
-    let mut instances = vec![Instance::solid(cursor_rect(shape, &cell, wide), cursor_bg)];
-    if shape == CursorShape::Block && !hl.conceal {
+    let cell_size = (metrics.cell.0 as f32, metrics.cell.1 as f32);
+    let block = shape == CursorShape::Block && !hl.conceal;
+    if let Some(span) = layout.cursor {
+        let run = &layout.runs[span.run];
+        let rows = RunRows::of(run, metrics);
+        let rect = rows.span(span.left, span.right);
+        let mut instances = vec![Instance::solid(
+            cursor_rect(shape, rect, cell_size),
+            cursor_bg,
+        )];
+        if block && span.char.is_some() {
+            let style = Style {
+                bold: hl.bold,
+                italic: hl.italic,
+                percent: run.percent,
+                baseline: metrics.run_lines(run.percent).baseline,
+            };
+            instances.extend(glyph(glyphs, ui.cell(row, col), style, rect, cursor_fg));
+        }
+        rows.clip(&mut instances);
+        return instances;
+    }
+    let span = Cell::at(metrics, row, col).rect(wide(ui, (row, col)));
+    let mut instances = vec![Instance::solid(
+        cursor_rect(shape, span, cell_size),
+        cursor_bg,
+    )];
+    if block {
+        let style = metrics.style(hl);
         text(
             metrics,
             glyphs,
             ui.cell(row, col),
-            (hl.bold, hl.italic),
-            cell.rect(wide),
+            style,
+            span,
             cursor_fg,
             &mut instances,
         );
@@ -164,17 +441,21 @@ fn cursor(ui: &Ui, metrics: &Metrics, glyphs: &mut impl Glyphs) -> Vec<Instance>
     instances
 }
 
-/// The part of the cell that a cursor of `shape` covers. Vertical stays a share of one cell.
-pub fn cursor_rect(shape: CursorShape, cell: &Cell, wide: bool) -> [f32; 4] {
-    let [x, y, width, height] = cell.rect(wide);
+/// The part of `span` that a cursor of `shape` covers. Horizontal and Vertical take their share
+/// of one cell's height and width, `cell` (spec.md 「カーソル」, 「並びの上のカーソル」).
+pub fn cursor_rect(
+    shape: CursorShape,
+    [x, y, width, height]: [f32; 4],
+    (cell_width, cell_height): (f32, f32),
+) -> [f32; 4] {
     let percent = |length: f32, n: u8| (length * f32::from(n) / 100.0).round().max(1.0);
     match shape {
         CursorShape::Block => [x, y, width, height],
         CursorShape::Horizontal(n) => {
-            let h = percent(height, n);
+            let h = percent(cell_height, n);
             [x, y + height - h, width, h]
         }
-        CursorShape::Vertical(n) => [x, y, percent(cell.width, n), height],
+        CursorShape::Vertical(n) => [x, y, percent(cell_width, n), height],
     }
 }
 
@@ -234,12 +515,13 @@ fn wide(ui: &Ui, (row, col): (u16, u16)) -> bool {
 
 /// One cell's text in `color` over `span`, the rect of the one or two cells it takes. A space
 /// draws nothing (spec.md 「描画」), a block element draws as rects that fill `span` (spec.md
-/// 「ブロック要素」), and a box drawing character as lines over `span` (spec.md 「罫線」).
+/// 「ブロック要素」), and a box drawing character as lines over `span` (spec.md 「罫線」). Only the
+/// font's glyphs take the size of `style`.
 pub fn text(
     metrics: &Metrics,
     glyphs: &mut impl Glyphs,
     text: &str,
-    (bold, italic): (bool, bool),
+    style: Style,
     span: [f32; 4],
     color: u32,
     out: &mut Vec<Instance>,
@@ -262,9 +544,26 @@ pub fn text(
         }
     } else if let Some(shape) = box_drawing(text) {
         box_lines(shape, metrics, glyphs, span, color, out);
-    } else if let Some(glyph) = glyphs.glyph(text, bold, italic) {
-        out.push(place(&glyph, metrics, span, color));
+    } else {
+        out.extend(glyph(glyphs, text, style, span, color));
     }
+}
+
+/// The font's glyph of `text` in `style`, with its advance centered on `span`, or None for a space
+/// and for a text with no image (spec.md 「セルの位置」, 「並びを描く」). Block elements and box
+/// drawing characters draw as the font's glyphs here too.
+pub fn glyph(
+    glyphs: &mut impl Glyphs,
+    text: &str,
+    style: Style,
+    span: [f32; 4],
+    color: u32,
+) -> Option<Instance> {
+    if text.is_empty() || text == " " {
+        return None;
+    }
+    let glyph = glyphs.glyph(text, style.bold, style.italic, style.percent)?;
+    Some(place(&glyph, style.baseline, span, color))
 }
 
 fn only_char(text: &str) -> Option<char> {
@@ -349,8 +648,21 @@ pub enum Diagonal {
 /// 「atlas」).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Drawn {
-    Curve { corner: Corner, width: u32 },
-    Diagonal { lines: Diagonal, width: u32 },
+    Curve {
+        corner: Corner,
+        width: u32,
+    },
+    Diagonal {
+        lines: Diagonal,
+        width: u32,
+    },
+    /// A run char's undercurl: `periods` periods across its span `width` pixels wide, at the
+    /// run's scale (spec.md 「並びを描く」).
+    Wave {
+        width: u32,
+        periods: u16,
+        percent: u16,
+    },
 }
 
 /// The shape of a cell whose text is one box drawing character (spec.md 「罫線」). The arms follow
@@ -615,7 +927,7 @@ fn box_lines(
                 width: width as u32,
             };
             if let Some(curve) = glyphs.drawn(shape) {
-                out.push(place(&curve, metrics, span, color));
+                out.push(place(&curve, metrics.baseline, span, color));
             }
         }
         BoxDrawing::Diagonal(diagonal) => {
@@ -624,7 +936,7 @@ fn box_lines(
                 width: width as u32,
             };
             if let Some(line) = glyphs.drawn(shape) {
-                out.push(place(&line, metrics, span, color));
+                out.push(place(&line, metrics.baseline, span, color));
             }
         }
     }
@@ -637,11 +949,12 @@ pub fn band(start: f32, length: f32, s: f32) -> [f32; 2] {
     [from, from + s]
 }
 
-/// The glyph with its advance centered on `span` (spec.md 「セルの位置」).
-fn place(glyph: &Glyph, metrics: &Metrics, [x, y, width, _]: [f32; 4], color: u32) -> Instance {
+/// The glyph with its advance centered on `span`, on the baseline `baseline` pixels below the
+/// span's top (spec.md 「セルの位置」).
+fn place(glyph: &Glyph, baseline: i32, [x, y, width, _]: [f32; 4], color: u32) -> Instance {
     let pen = x + ((f64::from(width) - glyph.advance) / 2.0).round() as f32;
     let x = pen + glyph.offset.0 as f32;
-    let y = y + (metrics.baseline + glyph.offset.1) as f32;
+    let y = y + (baseline + glyph.offset.1) as f32;
     Instance::image([x, y, glyph.atlas[2], glyph.atlas[3]], glyph, color)
 }
 
@@ -687,6 +1000,9 @@ mod tests {
     use std::ops::Range;
 
     use neovim_gui_core::rpc::{Message, Value};
+    use neovim_gui_core::scale;
+
+    use unicode_width::UnicodeWidthChar;
 
     use super::*;
     use crate::font::{self, Bitmap};
@@ -703,23 +1019,31 @@ mod tests {
 
     /// Hands out a 6x14 image per text, in an atlas row for its style, even for a space, so a
     /// frame that asks for one shows it. The advance is 10 (one cell), but 16 for あ and 22 for
-    /// 😀. The undercurl and the images that the GUI draws are the real ones for `metrics`, at a
-    /// made-up place in the atlas.
+    /// 😀, times the percent. The atlas x is 100 at the font's own size and 1000 plus the percent
+    /// at any other. The undercurl and the images that the GUI draws are the real ones for
+    /// `metrics`, at a made-up place in the atlas.
     struct FakeGlyphs {
         metrics: Metrics,
         drawn_images: bool,
+        /// The shapes the frame asked for, in order.
+        requested: Vec<Drawn>,
     }
 
     impl Glyphs for FakeGlyphs {
-        fn glyph(&mut self, text: &str, bold: bool, italic: bool) -> Option<Glyph> {
+        fn glyph(&mut self, text: &str, bold: bool, italic: bool, percent: u16) -> Option<Glyph> {
             let advance = match text {
                 "あ" => 16.0,
                 "😀" => 22.0,
                 _ => 10.0,
-            };
+            } * f64::from(percent)
+                / 100.0;
             let style = u8::from(bold) + 2 * u8::from(italic);
+            let x = match percent {
+                100 => 100.0,
+                _ => 1000.0 + f32::from(percent),
+            };
             Some(Glyph {
-                atlas: [100.0, 200.0 + 100.0 * f32::from(style), 6.0, 14.0],
+                atlas: [x, 200.0 + 100.0 * f32::from(style), 6.0, 14.0],
                 offset: (2, -12),
                 advance,
                 color: text == "😀",
@@ -727,6 +1051,7 @@ mod tests {
         }
 
         fn drawn(&mut self, shape: Drawn) -> Option<Glyph> {
+            self.requested.push(shape);
             self.drawn_images.then(|| drawn_image(&self.metrics, shape))
         }
 
@@ -739,6 +1064,7 @@ mod tests {
         FakeGlyphs {
             metrics,
             drawn_images: true,
+            requested: Vec::new(),
         }
     }
 
@@ -764,6 +1090,11 @@ mod tests {
                 width,
                 font::diagonal(lines, width, metrics),
             ),
+            Drawn::Wave {
+                width,
+                periods,
+                percent,
+            } => (7, width, font::run_wave(width, periods, percent, metrics)),
         };
         let bitmap = bitmap.expect("CoreGraphics draws the image");
         image(bitmap, [100.0 * f32::from(spot), width as f32])
@@ -776,6 +1107,11 @@ mod tests {
 
     fn diagonal(metrics: &Metrics, lines: Diagonal, width: u32) -> [f32; 4] {
         drawn_image(metrics, Drawn::Diagonal { lines, width }).atlas
+    }
+
+    /// The frame of `ui` with its runs.
+    fn frame_of(ui: &Ui, metrics: &Metrics, glyphs: &mut impl Glyphs) -> Vec<Instance> {
+        build(ui, &scale::layout(ui, metrics.cell.0), metrics, glyphs)
     }
 
     fn str(s: &str) -> Value {
@@ -869,12 +1205,12 @@ mod tests {
 
     /// What the cursor adds to the frame: the frame minus the same frame under busy_start.
     fn cursor_of(ui: &mut Ui) -> Vec<(Kind, [f32; 4], [f32; 4])> {
-        let shown = build(ui, &METRICS, &mut glyphs(METRICS));
+        let shown = frame_of(ui, &METRICS, &mut glyphs(METRICS));
         ui.handle(&redraw(vec![
             ("busy_start", vec![vec![]]),
             ("flush", vec![vec![]]),
         ]));
-        let hidden = build(ui, &METRICS, &mut glyphs(METRICS));
+        let hidden = frame_of(ui, &METRICS, &mut glyphs(METRICS));
         ui.handle(&redraw(vec![
             ("busy_stop", vec![vec![]]),
             ("flush", vec![vec![]]),
@@ -917,7 +1253,7 @@ mod tests {
             ],
             vec![cell("a", 1), cell("b", 2), cell("c", 3), cell("d", 0)],
         );
-        let frame = build(&ui, &METRICS, &mut glyphs(METRICS));
+        let frame = frame_of(&ui, &METRICS, &mut glyphs(METRICS));
 
         // Only cells whose background differs from the default get a rect (R4.6).
         let backgrounds: Vec<_> = of_kind(&frame, Kind::Solid)
@@ -966,7 +1302,7 @@ mod tests {
             ],
             vec![cell("a", 1), cell("b", 2), cell("c", 3), cell("d", 4)],
         );
-        let frame = build(&ui, &METRICS, &mut glyphs(METRICS));
+        let frame = frame_of(&ui, &METRICS, &mut glyphs(METRICS));
 
         let lines: Vec<_> = frame
             .iter()
@@ -1019,7 +1355,7 @@ mod tests {
             ],
             vec![cell("a", 1), cell("b", 2), cell("c", 3), cell("d", 4)],
         );
-        let frame = build(&ui, &METRICS, &mut glyphs(METRICS));
+        let frame = frame_of(&ui, &METRICS, &mut glyphs(METRICS));
 
         let glyphs: Vec<_> = of_kind(&frame, Kind::Mask)
             .iter()
@@ -1065,7 +1401,7 @@ mod tests {
         let cells = vec![cell("a", 0), cell("b", 1), cell("c", 2), cell("d", 3)];
         let mut ui = ui(DEFAULTS, hls, cells);
         let atlas_rows = |ui: &Ui| -> Vec<f32> {
-            let frame = build(ui, &METRICS, &mut glyphs(METRICS));
+            let frame = frame_of(ui, &METRICS, &mut glyphs(METRICS));
             of_kind(&frame, Kind::Mask)
                 .iter()
                 .map(|i| i.atlas[1])
@@ -1099,7 +1435,7 @@ mod tests {
             ),
         ];
         let mut ui = ui(DEFAULTS, hls, vec![cell("a", 1), cell("b", 0)]);
-        let frame = build(&ui, &METRICS, &mut glyphs(METRICS));
+        let frame = frame_of(&ui, &METRICS, &mut glyphs(METRICS));
 
         let glyphs: Vec<_> = of_kind(&frame, Kind::Mask)
             .iter()
@@ -1159,7 +1495,7 @@ mod tests {
             ],
             vec![cell("a", 1), cell("b", 2), cell("c", 3), cell("d", 0)],
         );
-        let frame = build(&ui, &metrics, &mut glyphs(metrics));
+        let frame = frame_of(&ui, &metrics, &mut glyphs(metrics));
 
         assert_eq!(
             kinds_rects_colors(&of_kind(&frame, Kind::Solid)),
@@ -1181,7 +1517,7 @@ mod tests {
             vec![],
             vec![cell("あ", 0), cell("", 0), cell("😀", 0), cell("", 0)],
         );
-        let frame = build(&ui, &METRICS, &mut glyphs(METRICS));
+        let frame = frame_of(&ui, &METRICS, &mut glyphs(METRICS));
 
         let glyphs: Vec<_> = frame.iter().map(|i| (i.kind, i.rect)).collect();
         assert_eq!(
@@ -1203,7 +1539,7 @@ mod tests {
             ..METRICS
         };
         let ui = grid(map(&[("background", int(0x00ff00))]), &["   ", "   "]);
-        let rects: Vec<_> = build(&ui, &metrics, &mut glyphs(metrics))
+        let rects: Vec<_> = frame_of(&ui, &metrics, &mut glyphs(metrics))
             .iter()
             .map(|i| i.rect)
             .collect();
@@ -1307,15 +1643,15 @@ mod tests {
     #[test]
     fn busy_and_an_outside_position_hide_the_cursor() {
         let mut ui = ui(DEFAULTS, vec![], vec![cell("a", 0)]);
-        let hidden = build(&ui, &METRICS, &mut glyphs(METRICS));
+        let hidden = frame_of(&ui, &METRICS, &mut glyphs(METRICS));
         cursor_at(&mut ui, (0, 0), 0);
         assert_eq!(
-            build(&ui, &METRICS, &mut glyphs(METRICS)).len(),
+            frame_of(&ui, &METRICS, &mut glyphs(METRICS)).len(),
             hidden.len() + 2
         );
         // The cursor can sit past the grid between a grid_resize and the next grid_cursor_goto.
         cursor_at(&mut ui, (5, 9), 0);
-        assert_eq!(build(&ui, &METRICS, &mut glyphs(METRICS)), hidden);
+        assert_eq!(frame_of(&ui, &METRICS, &mut glyphs(METRICS)), hidden);
     }
 
     #[test]
@@ -1333,7 +1669,7 @@ mod tests {
         let mut ui = with_blend(100);
         assert_eq!(cursor_of(&mut ui), []);
         // A grid cell ignores blend, so b still draws its background and glyph.
-        let cells = build(&ui, &METRICS, &mut glyphs(METRICS));
+        let cells = frame_of(&ui, &METRICS, &mut glyphs(METRICS));
         assert_eq!(
             kinds_rects_colors(&cells),
             [
@@ -1375,7 +1711,7 @@ mod tests {
         );
         let red = rgba(0xff0000);
         assert_eq!(
-            kinds_rects_colors(&build(&ui, &metrics, &mut glyphs(metrics))),
+            kinds_rects_colors(&frame_of(&ui, &metrics, &mut glyphs(metrics))),
             [
                 (Kind::Solid, [0.0, 0.0, 7.0, 33.0], red),
                 (Kind::Solid, [7.0, 17.0, 6.0, 16.0], red),
@@ -1402,7 +1738,7 @@ mod tests {
             ("grid_line", vec![line]),
             ("flush", vec![vec![]]),
         ]));
-        let rects: Vec<_> = build(&ui, &metrics, &mut glyphs(metrics))
+        let rects: Vec<_> = frame_of(&ui, &metrics, &mut glyphs(metrics))
             .iter()
             .map(|i| i.rect)
             .collect();
@@ -1426,7 +1762,7 @@ mod tests {
             vec![cell("░", 1), cell("▒", 1), cell("▓", 1)],
         );
         assert_eq!(
-            kinds_rects_colors(&build(&ui, &METRICS, &mut glyphs(METRICS))),
+            kinds_rects_colors(&frame_of(&ui, &METRICS, &mut glyphs(METRICS))),
             [
                 (Kind::Solid, [0.0, 0.0, 10.0, 20.0], [0.25; 4]),
                 (Kind::Solid, [10.0, 0.0, 10.0, 20.0], [0.5; 4]),
@@ -1453,7 +1789,7 @@ mod tests {
     #[test]
     fn a_block_element_with_a_zero_width_character_draws_the_glyph() {
         let ui = ui(DEFAULTS, vec![], vec![cell("█\u{301}", 0), cell("█", 0)]);
-        let drawn: Vec<_> = build(&ui, &METRICS, &mut glyphs(METRICS))
+        let drawn: Vec<_> = frame_of(&ui, &METRICS, &mut glyphs(METRICS))
             .iter()
             .map(|i| (i.kind, i.rect))
             .collect();
@@ -1525,7 +1861,7 @@ mod tests {
                 box_line: t,
                 ..METRICS
             };
-            let frame = build(&ui, &metrics, &mut glyphs(metrics));
+            let frame = frame_of(&ui, &metrics, &mut glyphs(metrics));
             assert_eq!(
                 solid_pixels(&frame, 0xff0000),
                 pixels(band, 0..66),
@@ -1586,7 +1922,7 @@ mod tests {
                 for entry in ARMS.split_whitespace().collect::<Vec<_>>().chunks(2) {
                     let &[c, kinds] = entry else { unreachable!() };
                     let ui = grid(map(&[]), &[c]);
-                    let frame = build(&ui, &metrics, &mut glyphs(metrics));
+                    let frame = frame_of(&ui, &metrics, &mut glyphs(metrics));
                     let mut covered = solid_pixels(&frame, DEFAULTS.0);
                     // An arc's straight part can be 0 pixels long. Its square then reaches the
                     // edge, where the curve covers the band (spec.md 「罫線」).
@@ -1623,7 +1959,7 @@ mod tests {
             let mut want = pixels(0..14, across);
             want.extend(pixels(down, 0..34));
             assert_eq!(
-                solid_pixels(&build(&ui, &metrics, &mut glyphs(metrics)), DEFAULTS.0),
+                solid_pixels(&frame_of(&ui, &metrics, &mut glyphs(metrics)), DEFAULTS.0),
                 want,
                 "t = {t}"
             );
@@ -1645,7 +1981,7 @@ mod tests {
             want.extend(pixels(26..28, ys));
         }
         assert_eq!(
-            solid_pixels(&build(&ui, &metrics, &mut glyphs(metrics)), DEFAULTS.0),
+            solid_pixels(&frame_of(&ui, &metrics, &mut glyphs(metrics)), DEFAULTS.0),
             want
         );
     }
@@ -1656,7 +1992,7 @@ mod tests {
         let mut want = pixels(0..20, 10..11);
         want.extend(pixels(10..11, 0..20));
         assert_eq!(
-            solid_pixels(&build(&ui, &METRICS, &mut glyphs(METRICS)), DEFAULTS.0),
+            solid_pixels(&frame_of(&ui, &METRICS, &mut glyphs(METRICS)), DEFAULTS.0),
             want
         );
     }
@@ -1694,7 +2030,7 @@ mod tests {
             ("italic", Value::Bool(true)),
         ]);
         let ui = grid(red_bold_italic, &["╭╮╯╰"]);
-        let frame = build(&ui, &metrics, &mut glyphs(metrics));
+        let frame = frame_of(&ui, &metrics, &mut glyphs(metrics));
         assert_eq!(
             masks(&frame),
             [
@@ -1732,7 +2068,7 @@ mod tests {
             ..METRICS
         };
         let ui = ui(DEFAULTS, vec![], vec![cell("╭", 0), cell("", 0)]);
-        let frame = build(&ui, &metrics, &mut glyphs(metrics));
+        let frame = frame_of(&ui, &metrics, &mut glyphs(metrics));
         assert_eq!(
             masks(&frame),
             [([13.0, 16.0, 6.0, 6.0], curve(&metrics, 26, true, true))]
@@ -1752,7 +2088,7 @@ mod tests {
     #[test]
     fn an_arc_with_no_curve_image_draws_its_straight_parts() {
         let ui = grid(map(&[]), &["╯"]);
-        let frame = build(&ui, &METRICS, &mut no_drawn_images());
+        let frame = frame_of(&ui, &METRICS, &mut no_drawn_images());
         let mut want = pixels(0..1, 10..11);
         want.extend(pixels(5..6, 0..6));
         assert_eq!(solid_pixels(&frame, DEFAULTS.0), want);
@@ -1769,7 +2105,7 @@ mod tests {
                 box_line: t,
                 ..METRICS
             };
-            let frame = build(&ui, &metrics, &mut glyphs(metrics));
+            let frame = frame_of(&ui, &metrics, &mut glyphs(metrics));
             let (right_end, bottom_end) = (right + t, bottom + t);
             let across = left + size..right_end - size;
             let along = top + size..bottom_end - size;
@@ -1804,7 +2140,7 @@ mod tests {
         // e = ceil(√(13² + 33²) / 26) = 2, so each image starts 2 pixels above its cell and is
         // 33 + 2e pixels high.
         assert_eq!(
-            masks(&build(&ui, &metrics, &mut glyphs(metrics))),
+            masks(&frame_of(&ui, &metrics, &mut glyphs(metrics))),
             [
                 (
                     [12.0, 10.0, 13.0, 37.0],
@@ -1832,7 +2168,7 @@ mod tests {
         let ui = ui(DEFAULTS, vec![], cells);
         // Across 20 x 20 pixels, e = ceil(√(20² + 20²) / 40) = 1. Across 10 x 20, e = 2.
         assert_eq!(
-            masks(&build(&ui, &METRICS, &mut glyphs(METRICS))),
+            masks(&frame_of(&ui, &METRICS, &mut glyphs(METRICS))),
             [
                 (
                     [0.0, -1.0, 20.0, 22.0],
@@ -1858,7 +2194,7 @@ mod tests {
             (2, green_bold_italic),
         ];
         let ui = ui(DEFAULTS, hls, vec![cell("╳", 1), cell("╳", 2)]);
-        let drawn: Vec<_> = build(&ui, &METRICS, &mut glyphs(METRICS))
+        let drawn: Vec<_> = frame_of(&ui, &METRICS, &mut glyphs(METRICS))
             .iter()
             .map(|i| (i.kind, i.atlas, i.color))
             .collect();
@@ -1875,7 +2211,7 @@ mod tests {
     #[test]
     fn a_diagonal_with_no_image_draws_nothing() {
         let ui = grid(map(&[]), &["╱╲╳"]);
-        assert_eq!(build(&ui, &METRICS, &mut no_drawn_images()), []);
+        assert_eq!(frame_of(&ui, &METRICS, &mut no_drawn_images()), []);
     }
 
     #[test]
@@ -1901,7 +2237,7 @@ mod tests {
             cell("╱", 0),
         ];
         let ui = ui(DEFAULTS, vec![], cells);
-        let drawn: Vec<_> = build(&ui, &METRICS, &mut glyphs(METRICS))
+        let drawn: Vec<_> = frame_of(&ui, &METRICS, &mut glyphs(METRICS))
             .iter()
             .map(|i| (i.kind, i.rect))
             .collect();
@@ -1912,6 +2248,472 @@ mod tests {
                 (Kind::Solid, [15.0, 10.0, 5.0, 1.0]),
                 (Kind::Mask, [22.0, 3.0, 6.0, 14.0]),
                 (Kind::Mask, [30.0, -2.0, 10.0, 24.0]),
+            ]
+        );
+    }
+
+    // ---------------------------------------------------------------- runs and shrunk cells
+
+    const RED: u32 = 0xff0000;
+    const BLUE: u32 = 0x0000fe;
+    const GREEN: u32 = 0x00fe00;
+
+    fn flag(name: &str) -> (&str, Value) {
+        (name, Value::Bool(true))
+    }
+
+    fn color(name: &str, rgb: u32) -> (&str, Value) {
+        (name, int(rgb.into()))
+    }
+
+    fn pad() -> (char, &'static str, Value) {
+        ('p', "NeovimGuiScalePad", map(&[flag("bold")]))
+    }
+
+    /// A grid of `rows` whose cells take the hl of their letter in `marks`. '.' is hl 0, and each
+    /// other letter is the hl that `hls` gives it, with the group's name in its info. A wide
+    /// character takes two cells. The cursor stays hidden until `cursor_at`.
+    fn marked(rows: &[&str], marks: &[&str], hls: &[(char, &str, Value)]) -> Ui {
+        let id = |letter: char| match letter {
+            '.' => 0,
+            _ => 1 + hls.iter().position(|(l, _, _)| *l == letter).unwrap() as i64,
+        };
+        let defines = hls
+            .iter()
+            .map(|(letter, group, attr)| {
+                let info = map(&[("kind", str("syntax")), ("hi_name", str(group))]);
+                vec![
+                    int(id(*letter)),
+                    attr.clone(),
+                    map(&[]),
+                    Value::Array(vec![info]),
+                ]
+            })
+            .collect();
+        let lines = rows
+            .iter()
+            .zip(marks)
+            .enumerate()
+            .map(|(row, (text, marks))| {
+                let texts = text.chars().flat_map(|c| match c.width() {
+                    Some(2) => vec![c.to_string(), String::new()],
+                    _ => vec![c.to_string()],
+                });
+                let cells = texts.zip(marks.chars()).map(|(t, m)| cell(&t, id(m)));
+                let cells = Value::Array(cells.collect());
+                vec![int(1), int(row as i64), int(0), cells, Value::Bool(false)]
+            })
+            .collect();
+        let (fg, bg, sp) = DEFAULTS;
+        let colors = [fg, bg, sp].map(|c| int(c.into()));
+        let size = vec![int(1), int(marks[0].len() as i64), int(rows.len() as i64)];
+        let mut ui = Ui::new();
+        ui.handle(&redraw(vec![
+            ("grid_resize", vec![size]),
+            (
+                "default_colors_set",
+                vec![[&colors[..], &[int(-1), int(-1)]].concat()],
+            ),
+            ("hl_attr_define", defines),
+            ("grid_line", lines),
+            ("busy_start", vec![vec![]]),
+            ("flush", vec![vec![]]),
+        ]));
+        ui
+    }
+
+    /// A 2x run "A B" on row 1 under a reserved row 0, with a pad at column 4 after B's own.
+    fn heading_2x() -> Ui {
+        let heading = map(&[
+            flag("bold"),
+            color("foreground", RED),
+            color("background", BLUE),
+        ]);
+        marked(
+            &["        ", "A B     "],
+            &["pppppppp", "apapp..."],
+            &[('a', "NeovimGuiScale200", heading), pad()],
+        )
+    }
+
+    #[test]
+    fn a_run_paints_each_chars_span_over_both_rows_and_sets_its_glyph_on_the_bottom() {
+        // At 2x, off(1) = 20 and off(2) = 40. The run's rows are 0 and 1, 40 pixels tall, and its
+        // baseline is round(0 × 20 + 2 × 15) = 30 below their top.
+        let frame = frame_of(&heading_2x(), &METRICS, &mut glyphs(METRICS));
+        assert_eq!(
+            kinds_rects_colors(&frame),
+            [
+                (Kind::Solid, [0.0, 0.0, 20.0, 40.0], rgba(BLUE)),
+                (Kind::Solid, [20.0, 0.0, 20.0, 40.0], rgba(BLUE)),
+                // The run's last cell, the pad at column 4, takes B's background.
+                (Kind::Solid, [40.0, 0.0, 10.0, 40.0], rgba(BLUE)),
+                // Glyphs at 200 percent advance 20, as wide as their spans.
+                (Kind::Mask, [2.0, 18.0, 6.0, 14.0], rgba(RED)),
+                (Kind::Mask, [22.0, 18.0, 6.0, 14.0], rgba(RED)),
+            ]
+        );
+        let atlas: Vec<_> = of_kind(&frame, Kind::Mask)
+            .iter()
+            .map(|i| i.atlas)
+            .collect();
+        assert_eq!(
+            atlas,
+            [[1200.0, 300.0, 6.0, 14.0]; 2],
+            "bold at 200 percent"
+        );
+    }
+
+    #[test]
+    fn a_run_at_one_and_a_half_rounds_its_spans_and_baseline_half_up() {
+        // With 11-pixel cells, g × W × cell_width is 16.5 and 33, so the spans end at 17 and 33.
+        // The baseline is round(0.5 × 20 + 1.5 × 15) = round(32.5) = 33 below the run's top.
+        let metrics = Metrics {
+            cell: (11, 20),
+            ..METRICS
+        };
+        let heading = map(&[color("background", BLUE)]);
+        let ui = marked(
+            &["    ", "a b "],
+            &["pppp", "apa."],
+            &[('a', "NeovimGuiScale150", heading), pad()],
+        );
+        assert_eq!(
+            kinds_rects_colors(&frame_of(&ui, &metrics, &mut glyphs(metrics))),
+            [
+                (Kind::Solid, [0.0, 0.0, 17.0, 40.0], rgba(BLUE)),
+                (Kind::Solid, [17.0, 0.0, 16.0, 40.0], rgba(BLUE)),
+                // The glyphs advance 15, so each pen moves right by half of what is left.
+                (Kind::Mask, [3.0, 21.0, 6.0, 14.0], rgba(DEFAULTS.0)),
+                (Kind::Mask, [20.0, 21.0, 6.0, 14.0], rgba(DEFAULTS.0)),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_concealed_run_char_keeps_lines_moved_and_thickened_by_the_scale() {
+        // At 1.5, the 1x lines at 17, 11, and 0 move to round(0.5 × 20 + 1.5 × y): 36, 27, and 10.
+        // Their thickness is round(1.5 × 1) = 2. The spans are 0 to 15 and 15 to 30.
+        let heading = map(&[
+            flag("conceal"),
+            flag("underline"),
+            flag("strikethrough"),
+            flag("overline"),
+            color("special", GREEN),
+        ]);
+        let ui = marked(
+            &["    ", "a b "],
+            &["pppp", "apa."],
+            &[('a', "NeovimGuiScale150", heading), pad()],
+        );
+        let (fg, special) = (rgba(DEFAULTS.0), rgba(GREEN));
+        assert_eq!(
+            kinds_rects_colors(&frame_of(&ui, &METRICS, &mut glyphs(METRICS))),
+            [
+                (Kind::Solid, [0.0, 36.0, 15.0, 2.0], special),
+                (Kind::Solid, [0.0, 27.0, 15.0, 2.0], fg),
+                (Kind::Solid, [0.0, 10.0, 15.0, 2.0], fg),
+                (Kind::Solid, [15.0, 36.0, 15.0, 2.0], special),
+                (Kind::Solid, [15.0, 27.0, 15.0, 2.0], fg),
+                (Kind::Solid, [15.0, 10.0, 15.0, 2.0], fg),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_run_chars_undercurl_takes_one_period_per_cell_of_its_width_on_the_scaled_underline() {
+        // At 1.5, a spans 0 to 15 and あ spans 15 to off(3) = 1.5 × 3 × 10 = 45. Each wave is 8
+        // pixels high, centered on the scaled underline at 36 + 2 / 2 = 37.
+        let heading = map(&[flag("undercurl")]);
+        let ui = marked(
+            &["      ", "a あ  "],
+            &["pppppp", "apaap."],
+            &[('a', "NeovimGuiScale150", heading), pad()],
+        );
+        let mut glyphs = glyphs(METRICS);
+        let frame = frame_of(&ui, &METRICS, &mut glyphs);
+        assert_eq!(
+            glyphs.requested,
+            [
+                Drawn::Wave {
+                    width: 15,
+                    periods: 1,
+                    percent: 150
+                },
+                Drawn::Wave {
+                    width: 30,
+                    periods: 2,
+                    percent: 150
+                },
+            ]
+        );
+        let waves: Vec<_> = frame
+            .iter()
+            .filter(|i| i.rect[1] > 30.0)
+            .map(|i| i.rect)
+            .collect();
+        assert_eq!(waves, [[0.0, 33.0, 15.0, 8.0], [15.0, 33.0, 30.0, 8.0]]);
+    }
+
+    #[test]
+    fn a_run_without_a_reserved_row_is_cut_to_its_own_row() {
+        // On row 0 the run has no reserved row. It draws from 20 pixels above the grid, then cuts
+        // at 0 and 20: the glyph at -2 loses its top 2 rows, and the overline at -20 goes.
+        let heading = map(&[
+            color("background", BLUE),
+            flag("underline"),
+            flag("overline"),
+        ]);
+        let ui = marked(
+            &["A B ", "    "],
+            &["apap", "...."],
+            &[('a', "NeovimGuiScale200", heading), pad()],
+        );
+        let frame = frame_of(&ui, &METRICS, &mut glyphs(METRICS));
+        let fg = rgba(DEFAULTS.0);
+        assert_eq!(
+            kinds_rects_colors(&frame),
+            [
+                (Kind::Solid, [0.0, 0.0, 20.0, 20.0], rgba(BLUE)),
+                (Kind::Solid, [20.0, 0.0, 20.0, 20.0], rgba(BLUE)),
+                (Kind::Mask, [2.0, 0.0, 6.0, 12.0], fg),
+                (Kind::Mask, [22.0, 0.0, 6.0, 12.0], fg),
+                // The underline at round(2 × 17) − 20 = 14 stays.
+                (Kind::Solid, [0.0, 14.0, 20.0, 2.0], fg),
+                (Kind::Solid, [20.0, 14.0, 20.0, 2.0], fg),
+            ]
+        );
+        assert_eq!(
+            of_kind(&frame, Kind::Mask)[0].atlas,
+            [1200.0, 202.0, 6.0, 12.0]
+        );
+    }
+
+    #[test]
+    fn a_cell_over_the_reserved_row_draws_after_the_runs_glyphs() {
+        // The menu cell m sits on the reserved row in the run's columns. Its background is the
+        // default one, which a plain cell leaves unpainted.
+        let menu = map(&[color("background", DEFAULTS.1)]);
+        let ui = marked(
+            &["m   ", "A B "],
+            &["mppp", "apap"],
+            &[
+                ('a', "NeovimGuiScale200", map(&[flag("bold")])),
+                pad(),
+                ('m', "Pmenu", menu),
+            ],
+        );
+        let frame = frame_of(&ui, &METRICS, &mut glyphs(METRICS));
+        let fg = rgba(DEFAULTS.0);
+        assert_eq!(
+            kinds_rects_colors(&frame),
+            [
+                (Kind::Mask, [2.0, 18.0, 6.0, 14.0], fg),
+                (Kind::Mask, [22.0, 18.0, 6.0, 14.0], fg),
+                (Kind::Solid, [0.0, 0.0, 10.0, 20.0], rgba(DEFAULTS.1)),
+                (Kind::Mask, [2.0, 3.0, 6.0, 14.0], fg),
+            ]
+        );
+    }
+
+    /// The color of the last solid rect over the pixel at `(x, y)`, the one on top.
+    fn top_solid_at(frame: &[Instance], (x, y): (f32, f32)) -> Option<[f32; 4]> {
+        frame
+            .iter()
+            .rev()
+            .find(|i| {
+                let [rx, ry, width, height] = i.rect;
+                i.kind == Kind::Solid && rx <= x && x < rx + width && ry <= y && y < ry + height
+            })
+            .map(|i| i.color)
+    }
+
+    #[test]
+    fn a_float_on_a_pad_draws_over_the_span_of_the_char_before_it() {
+        // The float cell g covers A's pad, so A's run ends at column 1, but A's 2x span reaches
+        // column 2. Above g, the reserved row's pad still shows A's upper half.
+        let ui = marked(
+            &["    ", "A B "],
+            &["pppp", "agap"],
+            &[
+                ('a', "NeovimGuiScale200", map(&[color("background", RED)])),
+                pad(),
+                ('g', "Pmenu", map(&[color("background", GREEN)])),
+            ],
+        );
+        let frame = frame_of(&ui, &METRICS, &mut glyphs(METRICS));
+        assert_eq!(top_solid_at(&frame, (15.0, 30.0)), Some(rgba(GREEN)));
+        assert_eq!(top_solid_at(&frame, (15.0, 10.0)), Some(rgba(RED)));
+    }
+
+    #[test]
+    fn a_block_element_and_a_box_drawing_character_in_a_run_draw_as_scaled_glyphs() {
+        let ui = marked(
+            &["    ", "█ ─ "],
+            &["pppp", "apap"],
+            &[('a', "NeovimGuiScale200", map(&[flag("italic")])), pad()],
+        );
+        let frame = frame_of(&ui, &METRICS, &mut glyphs(METRICS));
+        let masks: Vec<_> = frame.iter().map(|i| (i.kind, i.rect, i.atlas)).collect();
+        assert_eq!(
+            masks,
+            [
+                (
+                    Kind::Mask,
+                    [2.0, 18.0, 6.0, 14.0],
+                    [1200.0, 400.0, 6.0, 14.0]
+                ),
+                (
+                    Kind::Mask,
+                    [22.0, 18.0, 6.0, 14.0],
+                    [1200.0, 400.0, 6.0, 14.0]
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_cursor_on_a_run_takes_the_chars_span_over_both_rows() {
+        let mut ui = heading_2x();
+        // The block covers B's span in B's foreground and redraws B at 2x in its background.
+        cursor_at(&mut ui, (1, 2), 0);
+        assert_eq!(
+            cursor_of(&mut ui),
+            [
+                (Kind::Solid, [20.0, 0.0, 20.0, 40.0], rgba(RED)),
+                (Kind::Mask, [22.0, 18.0, 6.0, 14.0], rgba(BLUE)),
+            ]
+        );
+        // A bar is a quarter of a cell wide, round(2.5) = 3, and two rows tall.
+        cursor_at(&mut ui, (1, 0), 1);
+        assert_eq!(
+            cursor_of(&mut ui),
+            [(Kind::Solid, [0.0, 0.0, 3.0, 40.0], rgba(RED))]
+        );
+        // Horizontal 20 takes round(20 × 0.2) = 4 rows of pixels at the run's bottom.
+        cursor_at(&mut ui, (1, 0), 2);
+        assert_eq!(
+            cursor_of(&mut ui),
+            [(Kind::Solid, [0.0, 36.0, 20.0, 4.0], rgba(RED))]
+        );
+        // Right after the run's last cell, the block is one cell wide from B's span's end, with no
+        // glyph. The cell under it has the default colors.
+        cursor_at(&mut ui, (1, 5), 0);
+        assert_eq!(
+            cursor_of(&mut ui),
+            [(Kind::Solid, [40.0, 0.0, 10.0, 40.0], rgba(DEFAULTS.0))]
+        );
+        // On a pad, the cursor is the pad cell's own, in the pad's default colors.
+        cursor_at(&mut ui, (1, 1), 0);
+        let on_pad = (Kind::Solid, [10.0, 20.0, 10.0, 20.0], rgba(DEFAULTS.0));
+        assert_eq!(cursor_of(&mut ui), [on_pad]);
+    }
+
+    #[test]
+    fn the_cursor_on_a_run_draws_under_a_float_that_cut_the_run_short() {
+        // The float cell x covers A's pad, so the block on A's 2x span reaches under x. x stays
+        // green, and the reserved row above x shows the block.
+        let mut ui = marked(
+            &["    ", "AxB "],
+            &["pppp", "agap"],
+            &[
+                ('a', "NeovimGuiScale200", map(&[color("background", RED)])),
+                pad(),
+                ('g', "Pmenu", map(&[color("background", GREEN)])),
+            ],
+        );
+        cursor_at(&mut ui, (1, 0), 0);
+        let frame = frame_of(&ui, &METRICS, &mut glyphs(METRICS));
+        let block = Some(rgba(DEFAULTS.0));
+        assert_eq!(top_solid_at(&frame, (5.0, 30.0)), block);
+        assert_eq!(top_solid_at(&frame, (15.0, 10.0)), block);
+        assert_eq!(top_solid_at(&frame, (15.0, 30.0)), Some(rgba(GREEN)));
+        // On x itself, the cursor is a 1x cursor in the float, so it stays on top.
+        cursor_at(&mut ui, (1, 1), 0);
+        let frame = frame_of(&ui, &METRICS, &mut glyphs(METRICS));
+        assert_eq!(top_solid_at(&frame, (15.0, 30.0)), block);
+    }
+
+    #[test]
+    fn the_block_cursor_on_a_char_right_after_a_run_keeps_its_cell_and_redraws_it() {
+        // x is unmarked, right after A's run, so the cursor is x's own 1x cell.
+        let mut ui = marked(
+            &["    ", "A x "],
+            &["pppp", "ap.."],
+            &[('a', "NeovimGuiScale200", map(&[flag("bold")])), pad()],
+        );
+        cursor_at(&mut ui, (1, 2), 0);
+        assert_eq!(
+            cursor_of(&mut ui),
+            [
+                (Kind::Solid, [20.0, 20.0, 10.0, 20.0], rgba(DEFAULTS.0)),
+                (Kind::Mask, [22.0, 23.0, 6.0, 14.0], rgba(DEFAULTS.1)),
+            ]
+        );
+    }
+
+    #[test]
+    fn the_cursor_on_a_run_without_a_reserved_row_is_cut_too() {
+        let ui = marked(
+            &["A B ", "    "],
+            &["apap", "...."],
+            &[('a', "NeovimGuiScale200", map(&[flag("bold")])), pad()],
+        );
+        let mut ui = ui;
+        cursor_at(&mut ui, (0, 0), 0);
+        let fg = rgba(DEFAULTS.0);
+        let bg = rgba(DEFAULTS.1);
+        assert_eq!(
+            cursor_of(&mut ui),
+            [
+                (Kind::Solid, [0.0, 0.0, 20.0, 20.0], fg),
+                (Kind::Mask, [2.0, 0.0, 6.0, 12.0], bg),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_shrunk_cell_draws_a_smaller_glyph_in_its_middle_and_keeps_its_lines() {
+        // At 0.85 the glyph advances 8.5, so its pen moves right by round(0.75) = 1, and its
+        // baseline sits at round(0.15 × 20 / 2 + 0.85 × 15) = round(14.25) = 14. At 0.7 the pen
+        // moves round(1.5) = 2, and the baseline round(13.5) = 14 rounds half up. The block
+        // element and the underlines keep their own size.
+        let small = map(&[flag("underline")]);
+        let smaller = map(&[flag("bold")]);
+        let mut ui = marked(
+            &["ab█c"],
+            &["ssst"],
+            &[
+                ('s', "NeovimGuiScale085", small),
+                ('t', "NeovimGuiScale070", smaller),
+            ],
+        );
+        let frame = frame_of(&ui, &METRICS, &mut glyphs(METRICS));
+        let fg = rgba(DEFAULTS.0);
+        assert_eq!(
+            kinds_rects_colors(&frame),
+            [
+                (Kind::Mask, [3.0, 2.0, 6.0, 14.0], fg),
+                (Kind::Mask, [13.0, 2.0, 6.0, 14.0], fg),
+                (Kind::Solid, [20.0, 0.0, 10.0, 20.0], fg),
+                (Kind::Mask, [34.0, 2.0, 6.0, 14.0], fg),
+                (Kind::Solid, [0.0, 17.0, 10.0, 1.0], fg),
+                (Kind::Solid, [10.0, 17.0, 10.0, 1.0], fg),
+                (Kind::Solid, [20.0, 17.0, 10.0, 1.0], fg),
+            ]
+        );
+        assert_eq!(of_kind(&frame, Kind::Mask)[0].atlas[0], 1085.0);
+        // The block cursor keeps the cell's size and redraws the glyph small.
+        cursor_at(&mut ui, (0, 0), 0);
+        let cursor: Vec<_> = cursor_of(&mut ui)
+            .iter()
+            .map(|(kind, rect, _)| (*kind, *rect))
+            .collect();
+        assert_eq!(
+            cursor,
+            [
+                (Kind::Solid, [0.0, 0.0, 10.0, 20.0]),
+                (Kind::Mask, [3.0, 2.0, 6.0, 14.0]),
             ]
         );
     }

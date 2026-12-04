@@ -1,0 +1,104 @@
+description = "倍率の印のグループの名前と、印にならない名前"
+requirements = ["R2.1", "R9.1", "R9.11"]
+size = [40, 6]
+
+# Each column takes the extmark of one group. A group must keep an attribute of its own to reach
+# the GUI's info, so a link and an empty group mark nothing.
+[[step]]
+lua = '''
+vim.api.nvim_buf_set_lines(0, 0, -1, false, { 'ABCDEFGHIJ' })
+local ns = vim.api.nvim_create_namespace('golden')
+local groups = {
+  { 'NeovimGuiScale175', { bold = true } },
+  { 'NeovimGuiScale085', { bold = true } },
+  { 'NeovimGuiScalePad', { bold = true } },
+  { 'NeovimGuiScale049', { bold = true } },
+  { 'NeovimGuiScale100', { bold = true } },
+  { 'NeovimGuiScale201', { bold = true } },
+  { 'NeovimGuiScale85', { bold = true } },
+  { 'NeovimGuiScale1750', { bold = true } },
+  { 'NeovimGuiScale150', { link = 'Title' } },
+  { 'NeovimGuiScale125', {} },
+}
+for col, group in ipairs(groups) do
+  vim.api.nvim_set_hl(0, group[1], group[2])
+  vim.api.nvim_buf_set_extmark(0, ns, 0, col - 1, { end_col = col, hl_group = group[1] })
+end
+'''
+
+# Visual from A to B adds Visual to the info of A. nvim leaves the cursor's cell B without it.
+[[step]]
+input = "0vl"
+
+[[probe]]
+step = 1
+row = 0
+col = 0
+scale = 175
+
+[[probe]]
+step = 1
+row = 0
+col = 1
+scale = 85
+
+[[probe]]
+step = 1
+row = 0
+col = 2
+scale = "pad"
+
+# NeovimGuiScale049
+[[probe]]
+step = 1
+row = 0
+col = 3
+scale = "none"
+
+# NeovimGuiScale100
+[[probe]]
+step = 1
+row = 0
+col = 4
+scale = "none"
+
+# NeovimGuiScale201
+[[probe]]
+step = 1
+row = 0
+col = 5
+scale = "none"
+
+# NeovimGuiScale85
+[[probe]]
+step = 1
+row = 0
+col = 6
+scale = "none"
+
+# NeovimGuiScale1750
+[[probe]]
+step = 1
+row = 0
+col = 7
+scale = "none"
+
+# NeovimGuiScale150, a link to Title
+[[probe]]
+step = 1
+row = 0
+col = 8
+scale = "none"
+
+# NeovimGuiScale125, with no attribute
+[[probe]]
+step = 1
+row = 0
+col = 9
+scale = "none"
+
+[[probe]]
+step = 2
+row = 0
+col = 0
+scale = 175

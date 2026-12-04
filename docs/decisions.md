@@ -47,6 +47,8 @@ GPU の初期化は約 10 ms なので、nvim の起動と並行して行えば�
 
 ユーザーの設定は ui2 を有効にしている。ui2 はコマンドラインとメッセージを grid の中に描く。`:abc` と打つと、カーソルは grid 1 の最終行に移り、列は 1 から 4 に進んだ。preedit と候補ウィンドウは、追加の拡張なしで cmdline の位置に出る。
 
+後に、倍率の印を読むために、`ext_hlstate` も使うことにした ([D50](#d50-倍率の印はext_hlstate-で届くグループの名前で伝える))。
+
 ## D5 モードで IME を通すかどうかを決める
 
 IME がキーを見るのは、アプリが `interpretKeyEvents` を呼んだときだけである。WezTerm でも、`macos_forward_to_ime_modifier_mask` に含まれない修飾付きのキーは IME を通らない。macSKK の利用者が mask に `CTRL` を足すのは、そのためである。
@@ -141,7 +143,7 @@ cmdline のモードで IME を通すのは、種類が `/`、`?`、`@` のと�
 - `:lua vim.uv.sleep(1500)` の時間は、コマンドが動いている 1500 ms とほぼ同じである。`mode_change normal` は、コマンドが終わった後に届いた。
 - [D6](#d6-モードの遅れを待ち合わせで隠さない) の約 2 ms の遅れと違い、この時間はコマンドが長く動くほど長くなる。
 
-[philosophy.md](philosophy.md#gui-を作る理由は-1-つ) は、IME を通すのを insert、検索や `input()` の cmdline、terminal の間だけと決めている。種類が空文字列の cmdline は、そのどれでもない。
+[philosophy.md](philosophy.md#キーを-ime-に通すかを決める) は、IME を通すのを insert、検索や `input()` の cmdline、terminal の間だけと決めている。種類が空文字列の cmdline は、そのどれでもない。
 
 この規則で、正しくなくなる場面が 2 つある。
 
@@ -1132,6 +1134,8 @@ GUI の `nvim_takes_input_after_two_nested_requests_to_the_gui` は、同じ重�
 
 GUI は、起動時の最初の要求で `nvim_set_client_info("neovim-gui", {}, "msgpack-rpc", {}, {})` を送る。要求には、届いた順に返事をする。
 
+後に、印の約束を知らせるために、`attributes` に `neovim_gui_scale` を入れることにした ([D51](#d51-プラグインは約束を-client-info-の属性で確かめる))。
+
 次の案は採らなかった。
 
 - 種類を変えずに、届いた順に返事をする。表の 1 行目と 2 行目のとおり、nvim は毎回終了した。
@@ -2014,6 +2018,166 @@ GUI は、release ビルドを `lto = true` で作る。
 - `codegen-units = 1` は足さない。上の測定で、時間が変わらなかった。
 - `Ui::cell` と `Ui::hl` に `#[inline]` を付ける方法も選ばなかった。crate をまたぐ呼び出しを足すたびに、付けるかどうかを決めることになる。この方法は測っていない。
 
+## D49 大きな見出しは、nvim が空けたセルに GUI が描く
+
+使う人は、Obsidian のように、markdown の見出しを大きく見ながら編集したい。見出しはレベルごとに違う大きさにし、同じバッファの中で編集する。terminal の中の nvim は、どの文字も 1 つか 2 つのセルに描くので、本文より大きな文字は GUI にしか描けない。
+
+GUI は、配置を決めない。
+
+- プラグインが、大きな文字に要るセルを、extmark で grid の中に空ける。空けるのは、見出しの文字の後ろに置く空白の inline の virt_text と、見出しの上に置く 1 行の virt_lines である。
+- nvim は、空けたセルを含めて、カーソル、折り返し、スクロール、検索、Visual、補完のメニューを、今までどおり grid のセルで扱う。
+- GUI は、印の付いたセルの上に、文字を大きく描くだけである。GUI は、markdown も、窓も、折り返しも、見出しのレベルも知らない。
+- markdown に関することは、すべてプラグインが決める。プラグインは GUI とは別のリポジトリに置き、使う人が init.lua で有効にする。GUI は、プラグインを自分では読み込まない。
+
+この形は、使い捨ての試作で決めた。
+
+- 試作は 4 回作った。ブランチは `proto/md-heading-2x`、`proto/md-heading-2x-r2`、`proto/md-heading-2x-r3`、`proto/md-heading-2x-r4` で、main には入れない。
+- 最後のプラグインは、`proto/md-heading-2x-r4` の `proto/md-heading/sync4.lua` である。
+- 最後の GUI は、同じブランチの `crates/app/src/frame.rs`、`atlas.rs`、`preedit.rs` である。r3 から r4 の間で、この 3 つは変えていない。
+
+D49 と D50 の測定は、この試作で行った。条件は次のとおりである。
+
+- 2026-12-03 に、Apple M2 Pro (Mac14,12)、macOS 27.0.1 の、表示倍率 2 のディスプレイで測った。
+- nvim は 0.12.7 で、`--clean -n -i NONE` で起動した。
+- `guifont` は `PlemolJP Console NF Medium:h12:w7`、`linespace` は 2 である。セルの幅は 14 ピクセルになる。
+- 断りがなければ、各 1 回である。
+
+配置の式は、2 つの方法を目で見て比べて決めた。
+
+- 最初の試作は、見出しの文字ごとに 2 × 2 のセルを空け、文字を 2 倍のセルに描いた。レベルごとに小さくした字形を同じ 2 倍のセルに描くと、字の間が空いて見えた。
+- レベルの倍率に合わせて空けるセルを減らすと、字の間は空かなかった。試作は、この方法を levelfit と呼んだ。今の配置の式は、この方法である。
+
+予約行は、見出しの上に置く。
+
+- 予約行を見出しの下に置くと、補完のメニューが見出しの下半分を覆った。nvim は、メニューをカーソルの行のすぐ下に出す。予約行を上に置くと、メニューは見出しを覆わなかった。
+- 予約行を上に置いたとき、メニューの左端は、どのレベルでも、描いたカーソルから 7 ピクセル以内にあった。半セル分である。
+- nvim 0.12.7 は、`topfill` が 0 なら、topline の行の virt_lines_above を描かない。見出しが topline にあると、予約行が見えない。
+- プラグインは、`topfill` を 1 にして、予約行を見せられる。それでも、使う人が `<C-e>` で予約行だけを上に送れば、予約行は見えない。そのため、GUI は、予約行のない並びも描く (R9.3)。
+- 予約行のない並びは、下の行を借りない。折り返した見出しでは、下の行が次のセグメントの予約行だからである。GUI は、借りる代わりに、文字の行の中だけを描く。
+
+nvim の幅の API は、conceal を数えない。試作の headless の nvim で確かめた。
+
+- 170 vcol の見出しで、`virtcol`、`strdisplaywidth`、`nvim_win_text_height` は、`conceallevel` が 0 でも 2 でも同じ値を返した。行数は 3 だった。
+- nvim は、隠していない vcol で折り返す。隠した文字も、行の幅を使う。そのため、隠した文字の多い行は、右に空きが残る。
+- 配置の式の W は、GUI が grid で受け取ったセルの表示幅で数える。隠した文字は grid に来ないので、W に入らない。
+- そのため、プラグインは、W を nvim の幅の API から得られない。どの文字が見えているかは、プラグインが自分で知る必要がある。
+
+次の規則は、試作になかった。本番で作るときに、目で見て確かめる。
+
+- 並びの文字の下線、波線、取り消し線、上線。試作は、並びの文字の線を描かなかった。
+- 左にずらした大きな preedit の、右隣の区間を塗ること。
+- カーソルが並びの上にあるときの `firstRectForCharacterRange` の矩形。試作は、この矩形を表示しただけで、計算は変えていない。
+
+## D50 倍率の印は、ext_hlstate で届くグループの名前で伝える
+
+試作は、セルを大きく描くことを `altfont` で伝え、倍率 g を `blend` で伝えた。g は `1 + blend / 100` だった。本番では、この形を使わない。
+
+- `blend` は、nvim と GUI にとって意味のある属性である。GUI は、カーソルの hl の `blend` が 100 なら、カーソルを描かない (R4.12)。同じ属性を、セルでは大きさとして、カーソルでは透明さとして読むことになる。
+- `altfont` と `blend` は、使う人の colorscheme も付けられる。付けたセルを、GUI は大きく描いてしまう。
+
+GUI は `ext_hlstate` で attach し、グループの名前を印として読む。
+
+- nvim は、`hl_attr_define` の `info` に、その hl を作ったハイライトを並べて送る。各要素の `hi_name` が、グループの名前である。
+- 印の名前は、`NeovimGuiScale` の後に 3 桁の数を付けたものである。数は g の 100 倍で、`NeovimGuiScale175` は g = 1.75 を表す。
+- 文字の後ろに空けたセルと予約行のセルは、`NeovimGuiScalePad` で表す。見出しの中の空白と、空けたセルを区別するためである。
+- 名前は GUI の名前で始まるので、colorscheme のグループと偶然には重ならない。
+- GUI の規則は、見出しを知らない。印を付けたのが見出しでなくても、同じ規則で描く。
+
+グループの名前が `info` に残る条件を、プローブで確かめた。
+
+- 2026-12-03 に、nvim 0.12.7 を `--embed --clean -n -i NONE` で起動し、`{ext_linegrid = true, ext_hlstate = true, rgb = true}` で attach した。
+- 1 行の 5 列に、extmark の `hl_group` で印を付けた。2 列目には、`NeovimGuiScalePad` の空白を inline の virt_text で置いた。
+- 1 回である。プローブのスクリプトは一時的なもので、コミットしていない。
+
+| 試したこと | セルの `info` にあった名前 |
+|---|---|
+| `{bold = true}` のグループ | そのグループ |
+| `{altfont = true}` のグループ | そのグループ |
+| `{link = "Title"}` のグループ | `Title` |
+| `{}` のグループ | なし。セルの hl は 0 になった |
+| 同じ `{bold = true}` を、2 つの名前で定義 | それぞれの名前。hl の id も別になった |
+| `matchaddpos` で bold の hl を重ねる | 両方の名前 |
+| Visual で選ぶ | グループと `Visual` |
+| `/` で検索する | グループと `CurSearch` |
+| `cursorline` を入れる | `CursorLine` とグループ |
+
+- link のグループは、リンク先の名前になる。空のグループは、セルに残らない。そのため、印のグループは、`link` を使わず、自分の属性を 1 つ以上持つ。
+- 試作のプラグインは、印のグループに `bold` を付けた。見出しは太字になる。空けたセルは空白なので、bold でも何も描かれない。
+- inline の virt_text の空白は、Visual と検索の色を受けなかった。`cursorline` の色は受けた。virt_lines の行は、`cursorline` の色を受けなかった。
+- そのため、GUI は、大きな文字の背景色で、文字の区間の 2 行全体を塗る。空けたセルの背景色は使わない。Visual と検索の色は、文字の間で途切れない。
+
+`ext_hlstate` を使うと、nvim は `hl_attr_define` ごとに `info` を送る。通知が長くなる分は、測っていない。
+
+上流では、文字の大きさを highlight の属性で伝える話がある。2026-12-03 に、次の 2 つのページを読んで確かめた。
+
+- [issue #32539](https://github.com/neovim/neovim/issues/32539) は、statusline などの文字の大きさを変えたいという要望である。開いている。
+- [PR #40197](https://github.com/neovim/neovim/pull/40197) は、kitty の文字の大きさの指定を TUI で試す draft である。highlight の属性に、仮の書き方で大きさを入れる。開いている。
+- 2026-07-11 に、justinmk は、PR #40197 で、仮の書き方の代わりに `fontsize` のような新しい属性を勧めた。どの論理行も、grid の行の高さの整数倍にすることも勧めた。
+- 2026-07-12 に、justinmk は、highlight の属性で足りなければ、UI のイベント (`:help ui-events`) を広げる必要があると書いた。
+
+nvim に大きさの属性が入れば、この名前の規約はその属性に置き換える。GUI が名前を読むのは `crates/core` の `Ui::handle` だけなので、GUI の置き換えは `crates/core` の中で済む。プラグインは、グループの名前の代わりに、その属性を付ける。
+
+## D51 プラグインは、約束を client info の属性で確かめる
+
+印を付けるプラグインは、GUI とは別のリポジトリに置く ([D49](#d49-大きな見出しはnvim-が空けたセルに-gui-が描く))。プラグインは、印を読む UI が attach しているかを確かめる必要がある。印を読まない UI では、空きセルと予約行が、ただの空白として見える。
+
+最初の案では、プラグインは client の名前を見た。`nvim_list_uis()` の UI のうち、client の名前が `neovim-gui` のものがあれば、印を付けた。この案は採らない。
+
+- 名前は GUI を指し、約束を指さない。同じ約束に従うほかの GUI では、プラグインが動かない。
+- 約束を変えたとき、プラグインは、GUI がどの版に従うかを知れない。
+
+GUI は、`nvim_set_client_info` の `attributes` に、約束の名前と版を入れる。
+
+- キーは `neovim_gui_scale` で、値は版の `"1"` である。
+- キーは、印のグループの名前 `NeovimGuiScale` と同じ語からなる。キーは約束を指すので、ほかの GUI も同じキーを入れられる。
+- `attributes` は、文字列から文字列への map である。そのため、版も文字列で送る。
+- GUI は、最初の要求で `SetClientInfo` をすでに送っている。キーを 1 つ足すだけで、要求は増えない。
+- client の名前 `neovim-gui` は変えない。
+- [D50](#d50-倍率の印はext_hlstate-で届くグループの名前で伝える) のとおり、nvim に大きさの属性が入れば、印の伝え方が変わる。そのときは版を上げる。
+
+プラグインが属性を読めることを、プローブで確かめた。
+
+- 2026-12-03 に、Apple M2 Pro (Mac14,12)、macOS 27.0.1 で、nvim 0.12.7 を `--embed --clean -n -i NONE` で起動した。
+- GUI と同じく、`attributes` が `{neovim_gui_scale = "1"}` の `nvim_set_client_info` を送ってから、`nvim_ui_attach` を送った。
+- `--cmd` の Lua と、起動の後の `nvim_exec_lua` で、`nvim_list_uis()` の各 UI の `chan` を `nvim_get_chan_info` に渡した。
+- どちらでも、UI は 1 つで、`client.name` は `neovim-gui`、`client.attributes` は `{neovim_gui_scale = "1"}` だった。
+- 4 回動かし、4 回とも同じだった。
+- [spec.md の約束を知らせる](spec.md#約束を知らせる-r910) の Lua の関数は、属性があれば 1 を、なければ nil を返した。各 1 回である。
+- `--cmd` は init.lua より前に動くので、init.lua でも属性を読める。
+- プローブのスクリプトは一時的なもので、コミットしていない。
+
+次の案は採らなかった。
+
+- GUI が `nvim_exec_lua` で `vim.g` の変数を設定する。要求が 1 つ増える。UI が 2 つ attach したとき、どちらの UI が印を読むのかがわからない。
+
+## D52 本文より小さい文字は、その文字のセルの中に小さく描く
+
+参照のプラグインは、見出しの大きさを GitHub の markdown の CSS に合わせる。h5 は 0.875 倍、h6 は 0.85 倍で、本文より小さい。2026-12-03 に、[github-markdown-css](https://github.com/sindresorhus/github-markdown-css) で確かめた。
+
+grid の中で、プラグインはセルを減らせない。どの文字も、1 つか 2 つのセルを使う。そのため、倍率 g が 1 より小さい印は、拡大と別の規則にする。
+
+- プラグインは、空きセルも予約行も置かない。
+- GUI は、各文字を倍率 g で、その文字のセルの中央に描く。全角文字では、2 セルの中央である。
+- 文字は、自分のセルから動かない。そのため、カーソル、Visual、検索の色のセルは、文字と同じ位置にある。
+- 代わりに、字の間が広がる。文字の送り幅は、セルの幅の g 倍である。字の間は、セルの幅の 1 − g 倍だけ広がる。g が 0.88 なら 0.12 倍、0.85 なら 0.15 倍である。
+- 広がった字の間がどう見えるかは、測っていない。本番で作るときに、画面で見て決める。
+
+次の案は採らなかった。
+
+- 拡大の並びと同じく、文字を詰めて描く。k 番目の文字を、並びの左端から g × W_{k−1} セルの位置に描く。文字は、自分のセルから左にずれる。ずれは行の右ほど大きくなり、(1 − g) × W セルになる。カーソルと Visual の色のセルは、文字と重ならなくなる。
+
+倍率の範囲は、0.5 から 2 にする。
+
+- 上限の 2 は、拡大の文字を、予約行と文字の行の 2 行に描くことから決まる。
+- 下限の 0.5 は、描き方からは決まらない。0.5 より小さい文字を使う場面が見つかるまで、範囲を広げない。
+- 倍率が 1 の文字には、印を付けない。印のないセルと同じに描くからである。
+- 名前の数は 3 桁なので、倍率は 0.01 刻みである。h5 の 0.875 のように、刻みに乗らない倍率は、プラグインが丸める。
+
+この規則は、試作になかった。字の間に加えて、次の 2 つも、本番で作るときに目で見て確かめる。
+
+- 縮小の文字の線は、1 倍のセルと同じ位置と太さで引く。文字の baseline は、1 倍の baseline より `(1 − g) × (b − cell_height / 2)` ピクセル上にある。下線は、その分だけ文字から離れる。b は、1 倍の行の上端から baseline までのピクセル数である。
+- `Block` のカーソルの中の文字を、g 倍で描き直すこと。
+
 ## 出典
 
 - [winit PR #4374](https://github.com/rust-windowing/winit/pull/4374)
@@ -2054,3 +2218,6 @@ GUI は、release ビルドを `lto = true` で作る。
 - [Ghostty src/terminal/sgr.zig (69722b9)](https://github.com/ghostty-org/ghostty/blob/69722b9e8db99056eb19cbd707b8b0ca73ce834d/src/terminal/sgr.zig)
 - [kitty kitty/cursor.c (fc466b3)](https://github.com/kovidgoyal/kitty/blob/fc466b3c2a44adb0075ff937b0e2ad98f8a012c6/kitty/cursor.c)
 - [oil.nvim lua/oil/util.lua (d3733d9)](https://github.com/stevearc/oil.nvim/blob/d3733d933833a0e59b813ecec99341527adf0c28/lua/oil/util.lua)
+- [Neovim issue #32539](https://github.com/neovim/neovim/issues/32539)
+- [Neovim PR #40197](https://github.com/neovim/neovim/pull/40197)
+- [github-markdown-css](https://github.com/sindresorhus/github-markdown-css)
