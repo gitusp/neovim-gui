@@ -261,6 +261,12 @@ pub fn overlay(
     let row = anchor.cursor.0;
     let (fg, bg) = anchor.colors;
     let mut instances = Vec::new();
+    // The frame drew its cursor on the run's span, not on the cursor's cell.
+    if let Some(run) = &anchor.run {
+        let [x, y, width, height] = run.span(metrics);
+        let own_row = [x, y + height / 2.0, width, height / 2.0];
+        instances.push(Instance::solid(own_row, bg));
+    }
     let mut texts = Vec::new();
     let mut lines = Vec::new();
     for piece in &layout.pieces {
@@ -720,9 +726,44 @@ mod tests {
     #[test]
     fn on_a_run_without_a_reserved_row_the_preedit_stays_at_its_own_size() {
         let at = on_run(CursorShape::Block, false);
+        let mut own_size = draw("a", 1, &anchor((1, 4), CursorShape::Block));
+        // First, the cursor's span in the run's own row hides the frame's cursor.
+        own_size.insert(0, (Kind::Solid, [40.0, 20.0, 10.0, 20.0], rgba(BG)));
+        assert_eq!(draw("a", 1, &at), own_size);
+    }
+
+    #[test]
+    fn on_a_run_without_a_reserved_row_the_preedit_hides_the_frames_cursor_left_of_its_cell() {
+        // A 1.5x run "AB" on row 0, which has no reserved row. B is in column 2, but its span is
+        // 15 to 30 pixels, so the frame's bar is at 15 and the preedit starts at 20.
+        let at = Anchor {
+            run: Some(RunCursor {
+                row: 0,
+                col: 0,
+                percent: 150,
+                reserved: false,
+                left: 15,
+                right: 30,
+            }),
+            ..anchor((0, 2), CursorShape::Vertical(25))
+        };
+        let drawn = draw("a", 1, &at);
+        let top_solid_at = |x: f32, y: f32| {
+            drawn
+                .iter()
+                .rev()
+                .find(|(kind, [left, top, width, height], _)| {
+                    *kind == Kind::Solid
+                        && (*left..left + width).contains(&x)
+                        && (*top..top + height).contains(&y)
+                })
+                .map(|(.., color)| *color)
+        };
+        assert_eq!(top_solid_at(15.5, 10.0), Some(rgba(BG)), "the frame's bar");
         assert_eq!(
-            draw("a", 1, &at),
-            draw("a", 1, &anchor((1, 4), CursorShape::Block))
+            top_solid_at(30.5, 10.0),
+            Some(rgba(FG)),
+            "the preedit's bar"
         );
     }
 
