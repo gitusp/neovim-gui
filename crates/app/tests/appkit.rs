@@ -298,33 +298,6 @@ fn checks() {
         ui.mode() == "normal"
     });
 
-    // A Block on a wide char covers both of its cells. Normal mode draws one, and so does insert
-    // mode with an empty guicursor (spec.md 「UI の状態」). The preedit a, with its cursor before
-    // it, covers only the left half of 漢, and the frame's cursor must not show in the right half
-    // (issue #106). The cursor line is on, so the right half is first taken with the cursor at
-    // the end of the same row.
-    let right_half = |image: &WindowImage| start.pixels(image, 1.0..2.0);
-    let off_the_line = right_half(&window_image());
-    type_keys("ggjj$");
-    wait("the cursor ends the row of 漢字", |ui| {
-        ui.cursor().0 == 2 && ui.cursor().1 >= 2
-    });
-    wait_for_image("the cursor line takes the row of 漢字", |image| {
-        right_half(image) != off_the_line
-    });
-    let bare = right_half(&window_image());
-    press(char_key('0'));
-    wait("0 puts the cursor on 漢", |ui| ui.cursor() == (2, 0));
-    wait_for_image("the Block covers the right half of 漢 too", |image| {
-        right_half(image) != bare
-    });
-    set_marked_text("a", 0);
-    wait_for_image(
-        "under the preedit a, the right half of 漢 shows without the frame's cursor",
-        |image| right_half(image) == bare,
-    );
-    set_marked_text("", 0);
-
     // Both █ are #fe0000 on #0000fe, and the dim one draws halfway to its background (D25).
     let r = main_thread(|_| {
         with_ui(|ui| {
@@ -384,6 +357,33 @@ fn checks() {
         ui.title() == "open a.txt b.txt"
     });
     fs::remove_dir_all(&dir).unwrap();
+
+    // A Block on a wide char covers both of its cells. Normal mode draws one, and so does insert
+    // mode with an empty guicursor (spec.md 「UI の状態」). The preedit a, with its cursor before
+    // it, covers only the left half of 漢, and the frame's cursor must not show in the right half
+    // (issue #106). The cursor line is on, so the right half is first taken with the cursor at
+    // the end of the same row.
+    let right_half = |image: &WindowImage| start.pixels(image, 1.0..2.0);
+    let off_the_line = right_half(&window_image());
+    type_keys("ggjj$");
+    wait("the cursor ends the row of 漢字", |ui| {
+        ui.cursor().0 == 2 && ui.cursor().1 >= 2
+    });
+    wait_for_image("the cursor line takes the row of 漢字", |image| {
+        right_half(image) != off_the_line
+    });
+    let bare = right_half(&window_image());
+    press(char_key('0'));
+    wait("0 puts the cursor on 漢", |ui| ui.cursor() == (2, 0));
+    wait_for_image("the Block covers the right half of 漢 too", |image| {
+        right_half(image) != bare
+    });
+    set_marked_text("a", 0);
+    wait_for_image(
+        "under the preedit a, the right half of 漢 shows without the frame's cursor",
+        |image| right_half(image) == bare,
+    );
+    set_marked_text("", 0);
 
     scaled_heading(start.size);
 
