@@ -164,8 +164,9 @@ struct Layers {
     lines: Vec<Instance>,
 }
 
-/// Builds the frame in drawing order: backgrounds, glyphs, lines, the cells over the runs, then
-/// the cursor (spec.md 「描画」, 「並びを描く」). `layout` holds the runs of `ui`.
+/// Builds the frame in drawing order: backgrounds, glyphs, lines, the cursor on a run, the cells
+/// over the runs, then any other cursor (spec.md 「描画」, 「並びを描く」). `layout` holds the runs
+/// of `ui`.
 pub fn build(
     ui: &Ui,
     layout: &Layout,
@@ -194,10 +195,16 @@ pub fn build(
     frame.extend(runs.texts);
     frame.extend(plain.lines);
     frame.extend(runs.lines);
+    // The cursor on a run belongs to the run, so the cells over the run cover it too. A 1x cursor
+    // can be inside one of those cells, so it goes last.
+    let mut cursor = cursor(ui, layout, metrics, glyphs);
+    if layout.cursor.is_some() {
+        frame.append(&mut cursor);
+    }
     frame.extend(over.backgrounds);
     frame.extend(over.texts);
     frame.extend(over.lines);
-    frame.extend(cursor(ui, layout, metrics, glyphs));
+    frame.extend(cursor);
     frame
 }
 
@@ -2600,6 +2607,31 @@ mod tests {
         cursor_at(&mut ui, (1, 1), 0);
         let on_pad = (Kind::Solid, [10.0, 20.0, 10.0, 20.0], rgba(DEFAULTS.0));
         assert_eq!(cursor_of(&mut ui), [on_pad]);
+    }
+
+    #[test]
+    fn the_cursor_on_a_run_draws_under_a_float_that_cut_the_run_short() {
+        // The float cell x covers A's pad, so the block on A's 2x span reaches under x. x stays
+        // green, and the reserved row above x shows the block.
+        let mut ui = marked(
+            &["    ", "AxB "],
+            &["pppp", "agap"],
+            &[
+                ('a', "NeovimGuiScale200", map(&[color("background", RED)])),
+                pad(),
+                ('g', "Pmenu", map(&[color("background", GREEN)])),
+            ],
+        );
+        cursor_at(&mut ui, (1, 0), 0);
+        let frame = frame_of(&ui, &METRICS, &mut glyphs(METRICS));
+        let block = Some(rgba(DEFAULTS.0));
+        assert_eq!(top_solid_at(&frame, (5.0, 30.0)), block);
+        assert_eq!(top_solid_at(&frame, (15.0, 10.0)), block);
+        assert_eq!(top_solid_at(&frame, (15.0, 30.0)), Some(rgba(GREEN)));
+        // On x itself, the cursor is a 1x cursor in the float, so it stays on top.
+        cursor_at(&mut ui, (1, 1), 0);
+        let frame = frame_of(&ui, &METRICS, &mut glyphs(METRICS));
+        assert_eq!(top_solid_at(&frame, (15.0, 30.0)), block);
     }
 
     #[test]
