@@ -46,7 +46,7 @@ pub struct RunChar {
 pub struct CursorSpan {
     /// The index into `Layout::runs`.
     pub run: usize,
-    /// The index into `Run::chars`, or None right after the run's last cell.
+    /// The index into `Run::chars`, or None on the space right after the run's last cell.
     pub char: Option<usize>,
     pub left: u32,
     pub right: u32,
@@ -198,8 +198,8 @@ fn offset(percent: u16, width: u32, cell_width: u32) -> u32 {
     ((pixels + 50) / 100) as u32
 }
 
-/// The cursor's span when it is on a run's character, or else right after a run's last cell
-/// (spec.md 「並びの上のカーソル」).
+/// The cursor's span when it is on a run's character, or else on a space right after a run's
+/// last cell (spec.md 「並びの上のカーソル」).
 fn cursor(ui: &Ui, runs: &[Run], cell_width: u32) -> Option<CursorSpan> {
     let (row, col) = ui.cursor();
     let on_char = runs.iter().enumerate().find_map(|(run, r)| {
@@ -213,6 +213,11 @@ fn cursor(ui: &Ui, runs: &[Run], cell_width: u32) -> Option<CursorSpan> {
         })
     });
     on_char.or_else(|| {
+        // Insert mode types at a heading's end into a space. Any other char there draws at 1x.
+        let (cols, rows) = ui.size();
+        if row >= rows || col >= cols || ui.cell(row, col) != " " {
+            return None;
+        }
         runs.iter().enumerate().find_map(|(run, r)| {
             let left = r.chars.last()?.right;
             (r.row == row && r.end == col).then_some(CursorSpan {

@@ -2607,6 +2607,24 @@ mod tests {
     }
 
     #[test]
+    fn the_block_cursor_on_a_char_right_after_a_run_keeps_its_cell_and_redraws_it() {
+        // x is unmarked, right after A's run, so the cursor is x's own 1x cell.
+        let mut ui = marked(
+            &["    ", "A x "],
+            &["pppp", "ap.."],
+            &[('a', "NeovimGuiScale200", map(&[flag("bold")])), pad()],
+        );
+        cursor_at(&mut ui, (1, 2), 0);
+        assert_eq!(
+            cursor_of(&mut ui),
+            [
+                (Kind::Solid, [20.0, 20.0, 10.0, 20.0], rgba(DEFAULTS.0)),
+                (Kind::Mask, [22.0, 23.0, 6.0, 14.0], rgba(DEFAULTS.1)),
+            ]
+        );
+    }
+
+    #[test]
     fn the_cursor_on_a_run_without_a_reserved_row_is_cut_too() {
         let ui = marked(
             &["A B ", "    "],
