@@ -165,6 +165,21 @@ pub fn layout(ui: &Ui, cell_width: u32) -> Layout {
             });
         }
     }
+    // A float over a run's last pads cuts the run short, but its last char's span still reaches
+    // the columns the plugin padded. Cells there draw over the run.
+    for run in &runs {
+        let width = run.chars.iter().map(|c| u32::from(c.width)).sum();
+        let padded = u32::from(run.col) + offset(run.percent, width, 1);
+        let missing = run.end..padded.min(u32::from(cols)) as u16;
+        let reserved = run.reserved.then(|| run.row - 1);
+        for row in std::iter::once(run.row).chain(reserved) {
+            for c in missing.clone() {
+                if roles[index(row, c)] == Role::Plain && !pad(row, c) {
+                    roles[index(row, c)] = Role::Over;
+                }
+            }
+        }
+    }
     let cursor = cursor(ui, &runs, cell_width);
     if runs.is_empty() {
         roles.clear();

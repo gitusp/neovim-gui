@@ -2513,6 +2513,36 @@ mod tests {
         );
     }
 
+    /// The color of the last solid rect over the pixel at `(x, y)`, the one on top.
+    fn top_solid_at(frame: &[Instance], (x, y): (f32, f32)) -> Option<[f32; 4]> {
+        frame
+            .iter()
+            .rev()
+            .find(|i| {
+                let [rx, ry, width, height] = i.rect;
+                i.kind == Kind::Solid && rx <= x && x < rx + width && ry <= y && y < ry + height
+            })
+            .map(|i| i.color)
+    }
+
+    #[test]
+    fn a_float_on_a_pad_draws_over_the_span_of_the_char_before_it() {
+        // The float cell g covers A's pad, so A's run ends at column 1, but A's 2x span reaches
+        // column 2. Above g, the reserved row's pad still shows A's upper half.
+        let ui = marked(
+            &["    ", "A B "],
+            &["pppp", "agap"],
+            &[
+                ('a', "NeovimGuiScale200", map(&[color("background", RED)])),
+                pad(),
+                ('g', "Pmenu", map(&[color("background", GREEN)])),
+            ],
+        );
+        let frame = frame_of(&ui, &METRICS, &mut glyphs(METRICS));
+        assert_eq!(top_solid_at(&frame, (15.0, 30.0)), Some(rgba(GREEN)));
+        assert_eq!(top_solid_at(&frame, (15.0, 10.0)), Some(rgba(RED)));
+    }
+
     #[test]
     fn a_block_element_and_a_box_drawing_character_in_a_run_draw_as_scaled_glyphs() {
         let ui = marked(
