@@ -1655,7 +1655,7 @@ GUI が起動していないときにファイルを開くと、AppKit は `app.
 
 - Vim の autocmd は、`nested` がなければ、中のコマンドが起こすイベントを起こさない。`:tabedit` が起こす `BufRead` と `FileType` も起こらない。
 - GUI が `nested` を付けることはできない。autocmd を定義するのは init.lua だからである。spec.md の例は `nested = true` を付ける。
-- 開いたバッファの名前は、40 回ともパスと同じだった。名前は `fnameescape` を通して `:tabedit` に渡した。nvim は init.lua のディレクトリで動かし、そこにも `/` にも `pwned` のファイルはできなかった。
+- 開いたバッファの名前は、40 回ともパスと同じだった。名前は `fnameescape` を通して `:tabedit` に渡した。nvim は init.lua のディレクトリで動かした。そこに `pwned` のファイルはできなかった。
 
 ### autocmd がないとき
 
