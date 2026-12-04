@@ -17,7 +17,7 @@ use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer, CATransaction};
 
 use crate::atlas::{self, Atlas};
 use crate::font::Font;
-use crate::frame::{self, Instance};
+use crate::frame::{self, Frame, Instance};
 use crate::preedit::{self, Anchor, Preedit};
 
 const SHADER: &str = r#"
@@ -110,9 +110,9 @@ pub struct Renderer {
     gpu: Gpu,
     layer: Retained<CAMetalLayer>,
     atlas: Atlas,
-    /// The instances of the last frame built from a flush, and what the preedit takes from it.
-    /// None from a change of font or scale until the next frame, because the atlas has changed.
-    frame: Option<(Vec<Instance>, Anchor)>,
+    /// The last frame built from a flush, and what the preedit takes from it. None from a change
+    /// of font or scale until the next frame, because the atlas has changed.
+    frame: Option<(Frame, Anchor)>,
     /// The default background, which fills the frame and the layer outside it (R4.6).
     background: u32,
     /// The last frame's commands, which must finish before the atlas reuses its pixels.
@@ -165,15 +165,15 @@ impl Renderer {
         }
         let metrics = self.atlas.metrics;
         let layout = scale::layout(ui, metrics.cell.0);
-        let mut instances = frame::build(ui, &layout, &metrics, &mut self.atlas);
+        let mut frame = frame::build(ui, &layout, &metrics, &mut self.atlas);
         if self.atlas.full() {
             if let Some(commands) = &self.last {
                 commands.waitUntilCompleted();
             }
             self.atlas.clear();
-            instances = frame::build(ui, &layout, &metrics, &mut self.atlas);
+            frame = frame::build(ui, &layout, &metrics, &mut self.atlas);
         }
-        self.frame = Some((instances, Anchor::of(ui, &layout)));
+        self.frame = Some((frame, Anchor::of(ui, &layout)));
         self.show(preedit, Some(ui));
     }
 
@@ -197,9 +197,8 @@ impl Renderer {
         };
         let metrics = self.atlas.metrics;
         let was_full = self.atlas.full();
-        let overlay = preedit.map_or_else(Vec::new, |preedit| {
-            preedit::overlay(preedit, &anchor, &metrics, &mut self.atlas)
-        });
+        let overlay =
+            preedit.map(|preedit| preedit::overlay(preedit, &anchor, &metrics, &mut self.atlas));
         if !was_full
             && self.atlas.full()
             && let (Some(ui), Some(preedit)) = (ui, preedit)
@@ -209,7 +208,7 @@ impl Renderer {
             self.atlas = atlas;
             self.draw(ui, Some(preedit));
         } else {
-            self.present(&overlay);
+            self.present(overlay.as_deref());
         }
     }
 
@@ -224,7 +223,7 @@ impl Renderer {
         (!atlas.full()).then_some(atlas)
     }
 
-    fn present(&mut self, overlay: &[Instance]) {
+    fn present(&mut self, overlay: Option<&[Instance]>) {
         let bounds = self.layer.bounds().size;
         let scale = self.atlas.scale();
         let size = CGSize::new(
@@ -262,7 +261,8 @@ impl Renderer {
             .renderCommandEncoderWithDescriptor(&pass)
             .expect("Metal makes a render encoder");
         let (frame, _) = self.frame.as_ref().expect("show presents a built frame");
-        let count = frame.len() + overlay.len();
+        let parts = frame.shown(overlay);
+        let count = parts.iter().map(|part| part.len()).sum();
         if count > 0 {
             let length = count * size_of::<Instance>();
             let buffer = self
@@ -270,13 +270,14 @@ impl Renderer {
                 .device
                 .newBufferWithLength_options(length, MTLResourceOptions::StorageModeShared)
                 .expect("Metal makes the instance buffer");
-            // SAFETY: the buffer holds `count` instances, and Instance is plain data.
+            // SAFETY: the buffer holds `count` instances, the parts' lengths add up to `count`,
+            // and Instance is plain data.
             unsafe {
-                let instances = buffer.contents().cast::<Instance>().as_ptr();
-                instances.copy_from_nonoverlapping(frame.as_ptr(), frame.len());
-                instances
-                    .add(frame.len())
-                    .copy_from_nonoverlapping(overlay.as_ptr(), overlay.len());
+                let mut instances = buffer.contents().cast::<Instance>().as_ptr();
+                for part in parts {
+                    instances.copy_from_nonoverlapping(part.as_ptr(), part.len());
+                    instances = instances.add(part.len());
+                }
             }
             let atlas = atlas::SIZE as f32;
             let uniforms = [size.width as f32, size.height as f32, atlas, atlas];
@@ -348,7 +349,8 @@ mod tests {
 
     /// The glyphs that the last frame built from a flush draws.
     fn grid_glyphs(renderer: &Renderer) -> usize {
-        let (instances, _) = renderer.frame.as_ref().expect("a frame was drawn");
+        let (frame, _) = renderer.frame.as_ref().expect("a frame was drawn");
+        let instances = frame.shown(None).concat();
         instances.iter().filter(|i| i.kind != Kind::Solid).count()
     }
 

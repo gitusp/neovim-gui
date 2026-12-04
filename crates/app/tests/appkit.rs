@@ -358,6 +358,33 @@ fn checks() {
     });
     fs::remove_dir_all(&dir).unwrap();
 
+    // A Block on a wide char covers both of its cells. Normal mode draws one, and so does insert
+    // mode with an empty guicursor (spec.md 「UI の状態」). The preedit a, with its cursor before
+    // it, covers only the left half of 漢, and the frame's cursor must not show in the right half
+    // (issue #106). The cursor line is on, so the right half is first taken with the cursor at
+    // the end of the same row.
+    let right_half = |image: &WindowImage| start.pixels(image, 1.0..2.0);
+    let off_the_line = right_half(&window_image());
+    type_keys("ggjj$");
+    wait("the cursor ends the row of 漢字", |ui| {
+        ui.cursor().0 == 2 && ui.cursor().1 >= 2
+    });
+    wait_for_image("the cursor line takes the row of 漢字", |image| {
+        right_half(image) != off_the_line
+    });
+    let bare = right_half(&window_image());
+    press(char_key('0'));
+    wait("0 puts the cursor on 漢", |ui| ui.cursor() == (2, 0));
+    wait_for_image("the Block covers the right half of 漢 too", |image| {
+        right_half(image) != bare
+    });
+    set_marked_text("a", 0);
+    wait_for_image(
+        "under the preedit a, the right half of 漢 shows without the frame's cursor",
+        |image| right_half(image) == bare,
+    );
+    set_marked_text("", 0);
+
     scaled_heading(start.size);
 
     // Quitting asks nvim first, and the GUI ends only when nvim does.
@@ -611,12 +638,20 @@ impl Cell {
     fn off_background(self, image: &WindowImage, cols: Range<f64>, background: f64) -> usize {
         let (width, height) = self.size;
         let background = image.color((self.left + background * width, self.top + height / 2.0));
+        self.pixels(image, cols)
+            .into_iter()
+            .filter(|&pixel| pixel != background)
+            .count()
+    }
+
+    /// The pixels inside the cells of `cols`, counted from this one, row by row.
+    fn pixels(self, image: &WindowImage, cols: Range<f64>) -> Vec<u32> {
+        let (width, height) = self.size;
         let px = |points: f64| (points * image.scale) as usize;
         let xs = px(self.left + cols.start * width)..px(self.left + cols.end * width);
         let ys = px(self.top)..px(self.top + height);
-        ys.flat_map(|y| xs.clone().map(move |x| (x, y)))
-            .filter(|&(x, y)| image.pixel(x, y) != background)
-            .count()
+        ys.flat_map(|y| xs.clone().map(move |x| image.pixel(x, y)))
+            .collect()
     }
 }
 
@@ -784,6 +819,8 @@ fn char_key(c: char) -> Key {
         'w' => (0x0D, "w", NONE),
         ' ' => (0x31, " ", NONE),
         ':' => (0x29, ":", SHIFT),
+        '$' => (0x15, "$", SHIFT),
+        '0' => (0x1D, "0", NONE),
         _ => panic!("no key for {c:?}"),
     };
     Key {

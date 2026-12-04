@@ -87,11 +87,8 @@ impl RunCursor {
 struct Scaled {
     /// The preedit's cells, counted from 0.
     layout: Layout,
-    /// The number of cells.
-    n: u16,
     /// x0 − s, where s is how far the preedit moves left.
     start: f64,
-    shift: f64,
     /// g × cell_width.
     step: f64,
     top: f32,
@@ -116,9 +113,7 @@ impl Scaled {
         let shift = over.max(0.0).min(x0 - f64::from(left));
         Scaled {
             layout,
-            n,
             start: x0 - shift,
-            shift,
             step,
             top,
             height,
@@ -159,9 +154,6 @@ struct Layout {
     pieces: Vec<Piece>,
     /// The cursor's column, or None past the right edge.
     cursor: Option<u16>,
-    /// The cell right of a preedit that moved left, painted so that the frame's cursor cannot
-    /// show there.
-    blank: Option<u16>,
 }
 
 /// Places `text` rightward from column `start` of a grid `cols` wide. If the preedit and the cell
@@ -196,12 +188,11 @@ fn layout(text: &str, cursor_utf16: usize, start: u16, cols: u16) -> Layout {
     for piece in &mut pieces {
         piece.col -= shift;
     }
-    let (cursor, end) = (cursor.unwrap_or(col) - shift, col - shift);
+    let cursor = cursor.unwrap_or(col) - shift;
     pieces.retain(|piece| u32::from(piece.col) + u32::from(piece.width) <= u32::from(cols));
     Layout {
         pieces,
         cursor: (cursor < cols).then_some(cursor),
-        blank: (shift > 0 && end < cols).then_some(end),
     }
 }
 
@@ -261,12 +252,6 @@ pub fn overlay(
     let row = anchor.cursor.0;
     let (fg, bg) = anchor.colors;
     let mut instances = Vec::new();
-    // The frame drew its cursor on the run's span, not on the cursor's cell.
-    if let Some(run) = &anchor.run {
-        let [x, y, width, height] = run.span(metrics);
-        let own_row = [x, y + height / 2.0, width, height / 2.0];
-        instances.push(Instance::solid(own_row, bg));
-    }
     let mut texts = Vec::new();
     let mut lines = Vec::new();
     for piece in &layout.pieces {
@@ -282,9 +267,6 @@ pub fn overlay(
             metrics.thickness as f32,
         ];
         lines.push(Instance::solid(underline, fg));
-    }
-    if let Some(col) = layout.blank {
-        instances.push(Instance::solid(Cell::at(metrics, row, col).rect(false), bg));
     }
     instances.extend(texts);
     instances.extend(lines);
@@ -346,9 +328,6 @@ fn overlay_scaled(
         let underline = [x, y + at.underline as f32, width, at.thickness as f32];
         lines.push(Instance::solid(underline, fg));
     }
-    if scaled.shift > 0.0 {
-        instances.push(Instance::solid(scaled.span(scaled.n, 1), bg));
-    }
     instances.extend(texts);
     instances.extend(lines);
     let Some(col) = scaled.layout.cursor.filter(|_| !anchor.busy) else {
@@ -389,7 +368,6 @@ mod tests {
             Layout {
                 pieces: vec![piece(2, 1, "▽"), piece(3, 2, "か"), piece(5, 1, "a")],
                 cursor: Some(6),
-                blank: None,
             }
         );
     }
@@ -556,16 +534,15 @@ mod tests {
     }
 
     #[test]
-    fn a_preedit_moved_left_paints_the_cell_right_of_it_over_the_frames_cursor() {
-        // From the last column of an 8-column grid, かな moves to columns 3 to 6. The cursor on か
-        // leaves column 7, where the frame's cursor is, to the background.
+    fn a_preedit_moved_left_draws_in_the_columns_it_moved_to() {
+        // From the last column of an 8-column grid, かな moves to columns 3 to 6, and the block on
+        // か covers columns 3 and 4.
         let at = anchor((0, 7), CursorShape::Block);
         assert_eq!(
             draw("かな", 0, &at),
             [
                 (Kind::Solid, [30.0, 0.0, 20.0, 20.0], rgba(BG)),
                 (Kind::Solid, [50.0, 0.0, 20.0, 20.0], rgba(BG)),
-                (Kind::Solid, [70.0, 0.0, 10.0, 20.0], rgba(BG)),
                 (Kind::Mask, [32.0, 3.0, 6.0, 14.0], rgba(FG)),
                 (Kind::Mask, [52.0, 3.0, 6.0, 14.0], rgba(FG)),
                 (Kind::Solid, [30.0, 17.0, 20.0, 1.0], rgba(FG)),
@@ -574,17 +551,6 @@ mod tests {
                 (Kind::Mask, [32.0, 3.0, 6.0, 14.0], rgba(BG)),
             ]
         );
-        let ends_before = |instances: Vec<(Kind, [f32; 4], [f32; 4])>, x: f32| {
-            instances
-                .iter()
-                .all(|(_, [left, _, width, _], _)| left + width <= x)
-        };
-        // A preedit that stays at the cursor's cell leaves the cell right of it to the frame.
-        let fits = draw("かな", 0, &anchor((0, 3), CursorShape::Block));
-        assert!(ends_before(fits, 70.0));
-        // As wide as the grid, the preedit has no cell right of it to paint.
-        let full = draw("abcdefgh", 0, &anchor((0, 5), CursorShape::Block));
-        assert!(ends_before(full, 80.0));
     }
 
     #[test]
@@ -656,8 +622,6 @@ mod tests {
             [
                 (Kind::Solid, [0.0, 0.0, 40.0, 40.0], rgba(BG)),
                 (Kind::Solid, [40.0, 0.0, 20.0, 40.0], rgba(BG)),
-                // The span right of the preedit hides the frame's cursor.
-                (Kind::Solid, [60.0, 0.0, 20.0, 40.0], rgba(BG)),
                 (Kind::Mask, [2.0, 18.0, 6.0, 14.0], rgba(FG)),
                 (Kind::Mask, [42.0, 18.0, 6.0, 14.0], rgba(FG)),
                 (Kind::Solid, [0.0, 34.0, 40.0, 2.0], rgba(FG)),
@@ -668,7 +632,7 @@ mod tests {
         );
         // The block on a redraws it at 2x in the preedit's background.
         assert_eq!(
-            draw("かa", 1, &at)[7..],
+            draw("かa", 1, &at)[6..],
             [
                 (Kind::Solid, [40.0, 0.0, 20.0, 40.0], rgba(FG)),
                 (Kind::Mask, [42.0, 18.0, 6.0, 14.0], rgba(BG)),
@@ -720,51 +684,14 @@ mod tests {
             "no glyph, underline, or cursor in the preedit's foreground ends past the grid"
         );
         let busy = Anchor { busy: true, ..at };
-        assert_eq!(draw("ab", 0, &busy).len(), 7, "no cursor while busy");
+        assert_eq!(draw("ab", 0, &busy).len(), 6, "no cursor while busy");
     }
 
     #[test]
     fn on_a_run_without_a_reserved_row_the_preedit_stays_at_its_own_size() {
         let at = on_run(CursorShape::Block, false);
-        let mut own_size = draw("a", 1, &anchor((1, 4), CursorShape::Block));
-        // First, the cursor's span in the run's own row hides the frame's cursor.
-        own_size.insert(0, (Kind::Solid, [40.0, 20.0, 10.0, 20.0], rgba(BG)));
+        let own_size = draw("a", 1, &anchor((1, 4), CursorShape::Block));
         assert_eq!(draw("a", 1, &at), own_size);
-    }
-
-    #[test]
-    fn on_a_run_without_a_reserved_row_the_preedit_hides_the_frames_cursor_left_of_its_cell() {
-        // A 1.5x run "AB" on row 0, which has no reserved row. B is in column 2, but its span is
-        // 15 to 30 pixels, so the frame's bar is at 15 and the preedit starts at 20.
-        let at = Anchor {
-            run: Some(RunCursor {
-                row: 0,
-                col: 0,
-                percent: 150,
-                reserved: false,
-                left: 15,
-                right: 30,
-            }),
-            ..anchor((0, 2), CursorShape::Vertical(25))
-        };
-        let drawn = draw("a", 1, &at);
-        let top_solid_at = |x: f32, y: f32| {
-            drawn
-                .iter()
-                .rev()
-                .find(|(kind, [left, top, width, height], _)| {
-                    *kind == Kind::Solid
-                        && (*left..left + width).contains(&x)
-                        && (*top..top + height).contains(&y)
-                })
-                .map(|(.., color)| *color)
-        };
-        assert_eq!(top_solid_at(15.5, 10.0), Some(rgba(BG)), "the frame's bar");
-        assert_eq!(
-            top_solid_at(30.5, 10.0),
-            Some(rgba(FG)),
-            "the preedit's bar"
-        );
     }
 
     #[test]

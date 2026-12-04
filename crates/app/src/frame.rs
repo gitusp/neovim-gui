@@ -1,6 +1,8 @@
 //! Turns the grid into the instances of one frame (spec.md 「描画」). Nothing here touches Metal, so
 //! the tests below check a frame without a GPU.
 
+use std::ops::Range;
+
 use neovim_gui_core::scale::{Layout, Role, Run};
 use neovim_gui_core::ui::{CursorShape, HlAttr, Scale, Ui};
 
@@ -164,15 +166,33 @@ struct Layers {
     lines: Vec<Instance>,
 }
 
+/// The instances of one frame in drawing order, and where the cursor's are among them.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Frame {
+    instances: Vec<Instance>,
+    cursor: Range<usize>,
+}
+
+impl Frame {
+    /// The instances that reach the screen, in drawing order: the whole frame, or with a
+    /// preedit's instances, the frame without its cursor and then the preedit. The preedit's
+    /// cursor is then the only one (spec.md 「preedit」).
+    pub fn shown<'a>(&'a self, preedit: Option<&'a [Instance]>) -> [&'a [Instance]; 3] {
+        match preedit {
+            None => [&self.instances, &[], &[]],
+            Some(preedit) => [
+                &self.instances[..self.cursor.start],
+                &self.instances[self.cursor.end..],
+                preedit,
+            ],
+        }
+    }
+}
+
 /// Builds the frame in drawing order: backgrounds, glyphs, lines, the cursor on a run, the cells
 /// over the runs, then any other cursor (spec.md 「描画」, 「並びを描く」). `layout` holds the runs
 /// of `ui`.
-pub fn build(
-    ui: &Ui,
-    layout: &Layout,
-    metrics: &Metrics,
-    glyphs: &mut impl Glyphs,
-) -> Vec<Instance> {
+pub fn build(ui: &Ui, layout: &Layout, metrics: &Metrics, glyphs: &mut impl Glyphs) -> Frame {
     let (cols, rows) = ui.size();
     let mut plain = Layers::default();
     let mut over = Layers::default();
@@ -195,17 +215,24 @@ pub fn build(
     frame.extend(runs.texts);
     frame.extend(plain.lines);
     frame.extend(runs.lines);
+    let cursor = cursor(ui, layout, metrics, glyphs);
+    let over = [over.backgrounds, over.texts, over.lines];
     // The cursor on a run belongs to the run, so the cells over the run cover it too. A 1x cursor
     // can be inside one of those cells, so it goes last.
-    let mut cursor = cursor(ui, layout, metrics, glyphs);
-    if layout.cursor.is_some() {
-        frame.append(&mut cursor);
+    let on_run = layout.cursor.is_some();
+    if !on_run {
+        frame.extend(over.iter().flatten());
     }
-    frame.extend(over.backgrounds);
-    frame.extend(over.texts);
-    frame.extend(over.lines);
+    let start = frame.len();
     frame.extend(cursor);
-    frame
+    let cursor = start..frame.len();
+    if on_run {
+        frame.extend(over.iter().flatten());
+    }
+    Frame {
+        instances: frame,
+        cursor,
+    }
 }
 
 /// One cell at its own size, or smaller for a shrink marker (spec.md 「描画」, 「小さく描く文字」).
@@ -1006,6 +1033,7 @@ mod tests {
 
     use super::*;
     use crate::font::{self, Bitmap};
+    use crate::preedit::{self, Anchor, Preedit};
 
     const METRICS: Metrics = Metrics {
         cell: (10, 20),
@@ -1111,7 +1139,7 @@ mod tests {
 
     /// The frame of `ui` with its runs.
     fn frame_of(ui: &Ui, metrics: &Metrics, glyphs: &mut impl Glyphs) -> Vec<Instance> {
-        build(ui, &scale::layout(ui, metrics.cell.0), metrics, glyphs)
+        build(ui, &scale::layout(ui, metrics.cell.0), metrics, glyphs).instances
     }
 
     fn str(s: &str) -> Value {
@@ -2715,6 +2743,107 @@ mod tests {
                 (Kind::Solid, [0.0, 0.0, 10.0, 20.0]),
                 (Kind::Mask, [3.0, 2.0, 6.0, 14.0]),
             ]
+        );
+    }
+
+    // ---------------------------------------------------------------- the frame under a preedit
+
+    /// What reaches the screen from the frame of `ui`, with the preedit `text` on top and its
+    /// cursor at `cursor_utf16`, or from the frame alone for None.
+    fn on_screen(ui: &Ui, preedit: Option<(&str, usize)>) -> Vec<Instance> {
+        let layout = scale::layout(ui, METRICS.cell.0);
+        let mut glyphs = glyphs(METRICS);
+        let frame = build(ui, &layout, &METRICS, &mut glyphs);
+        let overlay = preedit.map(|(text, cursor_utf16)| {
+            let preedit = Preedit {
+                text: text.to_owned(),
+                cursor_utf16,
+            };
+            preedit::overlay(&preedit, &Anchor::of(ui, &layout), &METRICS, &mut glyphs)
+        });
+        frame.shown(overlay.as_deref()).concat()
+    }
+
+    /// An hl with a red foreground, which a cursor with no cursor_hl takes as its color.
+    fn red() -> Value {
+        map(&[color("foreground", RED)])
+    }
+
+    #[test]
+    fn a_preedit_over_half_a_wide_char_leaves_the_frames_block_off_the_other_half() {
+        // The block on あ covers columns 0 and 1. The preedit a, with its cursor before it, covers
+        // only column 0 (issue #106).
+        let cells = vec![cell("あ", 1), cell("", 1), cell("x", 0), cell("y", 0)];
+        let mut ui = ui(DEFAULTS, vec![(1, red())], cells);
+        cursor_at(&mut ui, (0, 0), 0);
+        let right_half = (15.0, 10.0);
+        let block = top_solid_at(&on_screen(&ui, None), right_half);
+        assert_eq!(block, Some(rgba(RED)));
+        let with_preedit = on_screen(&ui, Some(("a", 0)));
+        let preedit_block = top_solid_at(&with_preedit, (5.0, 10.0));
+        assert_eq!(preedit_block, Some(rgba(DEFAULTS.0)));
+        assert_eq!(top_solid_at(&with_preedit, right_half), None);
+    }
+
+    #[test]
+    fn a_preedit_moved_left_leaves_the_frames_block_off_the_cell_right_of_it() {
+        // From the last column of the 4-column grid, か moves to columns 1 and 2, so that its end
+        // cursor would take column 3. Its cursor is before か, so nothing of the preedit covers
+        // column 3, where the frame's block is (issue #65).
+        let cells = vec![cell("a", 0), cell("b", 0), cell("c", 0), cell("d", 1)];
+        let mut ui = ui(DEFAULTS, vec![(1, red())], cells);
+        cursor_at(&mut ui, (0, 3), 0);
+        let last = (35.0, 10.0);
+        assert_eq!(top_solid_at(&on_screen(&ui, None), last), Some(rgba(RED)));
+        let with_preedit = on_screen(&ui, Some(("か", 0)));
+        let preedit_block = top_solid_at(&with_preedit, (15.0, 10.0));
+        assert_eq!(preedit_block, Some(rgba(DEFAULTS.0)));
+        assert_eq!(top_solid_at(&with_preedit, last), None);
+    }
+
+    #[test]
+    fn a_preedit_on_a_run_without_a_reserved_row_leaves_the_frames_bar_off_the_runs_span() {
+        // A 1.5x run "a b" on row 0, which has no reserved row. b is in column 2, but its span is
+        // 15 to 30 pixels, so the frame's bar is at 15 and the 1x preedit starts at 20.
+        let mut ui = marked(
+            &["a b ", "    "],
+            &["apa.", "...."],
+            &[('a', "NeovimGuiScale150", red()), pad()],
+        );
+        cursor_at(&mut ui, (0, 2), 1);
+        let bar = (16.0, 10.0);
+        assert_eq!(top_solid_at(&on_screen(&ui, None), bar), Some(rgba(RED)));
+        let with_preedit = on_screen(&ui, Some(("a", 1)));
+        let preedit_bar = top_solid_at(&with_preedit, (31.0, 10.0));
+        assert_eq!(preedit_bar, Some(rgba(DEFAULTS.0)));
+        assert_eq!(top_solid_at(&with_preedit, bar), None);
+    }
+
+    #[test]
+    fn a_scaled_preedit_moved_left_leaves_the_frames_block_off_the_span_right_of_it() {
+        // A 2x run "A" ends row 1 of the 8x2 grid, under the reserved row 0. The block on A covers
+        // A's span, 60 to 80 pixels, over both rows. The preedit a at 2x moves left to 40 to 60,
+        // so that its end cursor would take 60 to 80, and its cursor is before a.
+        let heading = map(&[color("foreground", RED), color("background", BLUE)]);
+        let mut ui = marked(
+            &["        ", "      A "],
+            &["pppppppp", "......ap"],
+            &[('a', "NeovimGuiScale200", heading), pad()],
+        );
+        cursor_at(&mut ui, (1, 6), 0);
+        let rows = [(70.0, 10.0), (70.0, 30.0)];
+        let frame = on_screen(&ui, None);
+        assert_eq!(
+            rows.map(|at| top_solid_at(&frame, at)),
+            [Some(rgba(RED)); 2]
+        );
+        let with_preedit = on_screen(&ui, Some(("a", 0)));
+        let preedit_block = top_solid_at(&with_preedit, (50.0, 20.0));
+        assert_eq!(preedit_block, Some(rgba(DEFAULTS.0)));
+        assert_eq!(
+            rows.map(|at| top_solid_at(&with_preedit, at)),
+            [Some(rgba(BLUE)); 2],
+            "A's background"
         );
     }
 }
