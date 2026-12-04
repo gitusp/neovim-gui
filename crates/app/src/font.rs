@@ -5,14 +5,16 @@ use std::ptr::{self, NonNull};
 use neovim_gui_core::font::{FontSpec, parse_guifont};
 use objc2_app_kit::{NSFont, NSFontWeightRegular};
 use objc2_core_foundation::{
-    CFDictionary, CFRange, CFRetained, CFString, CGAffineTransform, CGPoint, CGRect, CGSize,
+    CFAttributedString, CFBoolean, CFDictionary, CFRetained, CFString, CFType, CGAffineTransform,
+    CGPoint, CGRect, CGSize,
 };
 use objc2_core_graphics::{
     CGBitmapContextCreate, CGColorSpace, CGContext, CGImageAlphaInfo, CGImageByteOrderInfo,
     CGLineCap, CGTextDrawingMode, kCGColorSpaceSRGB,
 };
 use objc2_core_text::{
-    CTFont, CTFontDescriptor, CTFontOrientation, CTFontSymbolicTraits, kCTFontNameAttribute,
+    CTFont, CTFontDescriptor, CTFontOrientation, CTFontSymbolicTraits, CTLine, CTRun,
+    kCTFontAttributeName, kCTFontNameAttribute, kCTForegroundColorFromContextAttributeName,
 };
 use objc2_foundation::NSString;
 
@@ -65,6 +67,8 @@ pub struct Bitmap {
     pub offset: (i32, i32),
     /// The advance in pixels.
     pub advance: f64,
+    /// The image keeps its own colors. A cell's text does only when every run's font has color
+    /// glyphs (spec.md 「書体と装飾」).
     pub color: bool,
 }
 
@@ -114,20 +118,10 @@ impl Font {
                 ct.x_height(),
             )
         };
-        let (bar_font, bar) = regular.glyphs("│");
-        let bar_width = bar.first().map_or(0.0, |glyph| {
-            // SAFETY: `glyph` is the one glyph that count names, and a null pointer skips the
-            // per-glyph rects.
-            let rect = unsafe {
-                bar_font.bounding_rects_for_glyphs(
-                    CTFontOrientation::Horizontal,
-                    NonNull::from(glyph),
-                    ptr::null_mut(),
-                    1,
-                )
-            };
-            rect.size.width
-        });
+        // SAFETY: a null context measures with default settings.
+        let bar_width = regular
+            .line("│")
+            .map_or(0.0, |line| unsafe { line.image_bounds(None) }.size.width);
         let baseline = ((self.linespace / 2.0 + ascent) * scale).round();
         let thickness = (thickness * scale).round().max(1.0);
         let top_of = |center: f64| (baseline + center - thickness / 2.0).round() as i32;
@@ -147,34 +141,22 @@ impl Font {
     /// atlas or CoreGraphics cannot make it (spec.md 「書体と装飾」, 「atlas」).
     pub fn rasterize(&self, text: &str, bold: bool, italic: bool, scale: f64) -> Option<Bitmap> {
         let face = self.face(bold, italic);
-        let (ct, glyphs) = face.glyphs(text);
-        let first = NonNull::from(glyphs.first()?);
-        let count = glyphs.len();
-        let mut advances = vec![CGSize::ZERO; count];
-        let mut rects = vec![CGRect::ZERO; count];
-        // SAFETY: `first` starts the `count` glyphs, and each buffer holds `count` elements.
-        let (size, traits) = unsafe {
-            let horizontal = CTFontOrientation::Horizontal;
-            ct.advances_for_glyphs(horizontal, first, advances.as_mut_ptr(), count as _);
-            ct.bounding_rects_for_glyphs(horizontal, first, rects.as_mut_ptr(), count as _);
-            (ct.size(), ct.symbolic_traits())
+        let line = face.line(text)?;
+        // SAFETY: a null context measures with default settings, and null pointers skip the
+        // ascent, descent, and leading.
+        let (ink, advance) = unsafe {
+            (
+                line.image_bounds(None),
+                line.typographic_bounds(ptr::null_mut(), ptr::null_mut(), ptr::null_mut()),
+            )
         };
-
-        let mut positions = Vec::with_capacity(count);
-        let mut pen = 0.0;
-        let mut ink: Option<(f64, f64, f64, f64)> = None;
-        for (rect, advance) in rects.iter().zip(&advances) {
-            positions.push(CGPoint::new(pen, 0.0));
-            if rect.size.width > 0.0 && rect.size.height > 0.0 {
-                let (x0, y0) = (pen + rect.origin.x, rect.origin.y);
-                let (x1, y1) = (x0 + rect.size.width, y0 + rect.size.height);
-                ink = Some(ink.map_or((x0, y0, x1, y1), |(a, b, c, d)| {
-                    (a.min(x0), b.min(y0), c.max(x1), d.max(y1))
-                }));
-            }
-            pen += advance.width;
+        if !(ink.size.width > 0.0 && ink.size.height > 0.0) {
+            return None;
         }
-        let (mut x0, y0, mut x1, y1) = ink?;
+        let (mut x0, y0) = (ink.origin.x, ink.origin.y);
+        let (mut x1, y1) = (x0 + ink.size.width, y0 + ink.size.height);
+        // SAFETY: `face.ct` is a valid font.
+        let size = unsafe { face.ct.size() };
         if face.italic {
             x0 += SYNTHETIC_ITALIC * y0.min(0.0);
             x1 += SYNTHETIC_ITALIC * y1.max(0.0);
@@ -215,16 +197,32 @@ impl Font {
                 CGContext::set_rgb_stroke_color(Some(context), 1.0, 1.0, 1.0, 1.0);
                 CGContext::set_line_width(Some(context), stroke);
             }
-            // SAFETY: `first` starts the `count` glyphs, and `positions` holds `count` elements.
-            unsafe { ct.draw_glyphs(first, NonNull::from(&positions[0]), count, context) };
+            // SAFETY: `line` and `context` are valid.
+            unsafe { line.draw(context) };
         })?;
+        // SAFETY: a line's runs are CTRuns, and a run's kCTFontAttributeName value is a CTFont.
+        let color = unsafe {
+            line.glyph_runs()
+                .cast_unchecked::<CTRun>()
+                .to_vec()
+                .iter()
+                .all(|run| {
+                    run.attributes()
+                        .cast_unchecked::<CFString, CTFont>()
+                        .get(kCTFontAttributeName)
+                        .is_some_and(|font| {
+                            font.symbolic_traits()
+                                .contains(CTFontSymbolicTraits::TraitColorGlyphs)
+                        })
+                })
+        };
         Some(Bitmap {
             width,
             height,
             pixels,
             offset: (left, -top),
-            advance: pen * scale,
-            color: traits.contains(CTFontSymbolicTraits::TraitColorGlyphs),
+            advance: advance * scale,
+            color,
         })
     }
 }
@@ -410,10 +408,9 @@ impl Face {
             })
     }
 
-    /// The glyphs for `text` in this face, or else in the font CoreText picks for it. Text of more
-    /// than one character is composed first (spec.md 「書体と装飾」). Glyph 0 is dropped, because
-    /// CoreText puts it after the first half of a surrogate pair.
-    fn glyphs(&self, text: &str) -> (CFRetained<CTFont>, Vec<u16>) {
+    /// `text` laid out by CoreText as one line in this face, drawn in the context's fill color.
+    /// Text of more than one character is composed first (spec.md 「書体と装飾」).
+    fn line(&self, text: &str) -> Option<CFRetained<CTLine>> {
         let text = match text.chars().nth(1) {
             // NFC would turn a compatibility ideograph such as U+FA19 into another character.
             None => text.to_owned(),
@@ -421,30 +418,25 @@ impl Face {
                 .precomposedStringWithCanonicalMapping()
                 .to_string(),
         };
-        let chars: Vec<u16> = text.encode_utf16().collect();
-        let mut glyphs = vec![0; chars.len()];
-        let lookup = |ct: &CTFont, glyphs: &mut Vec<u16>| {
-            // SAFETY: `chars` and `glyphs` both hold `chars.len()` elements, and `text` is not
-            // empty.
-            unsafe {
-                ct.glyphs_for_characters(
-                    NonNull::from(&chars[0]),
-                    NonNull::from(&mut glyphs[0]),
-                    chars.len() as _,
-                )
-            }
+        // SAFETY: CoreText defines both keys before any of its functions can run.
+        let keys = unsafe {
+            [
+                kCTFontAttributeName,
+                kCTForegroundColorFromContextAttributeName,
+            ]
         };
-        let ct = if lookup(&self.ct, &mut glyphs) {
-            self.ct.clone()
-        } else {
-            let range = CFRange::new(0, chars.len() as _);
-            // SAFETY: `range` covers the string.
-            let fallback = unsafe { self.ct.for_string(&CFString::from_str(&text), range) };
-            lookup(&fallback, &mut glyphs);
-            fallback
-        };
-        glyphs.retain(|&glyph| glyph != 0);
-        (ct, glyphs)
+        let values: [&CFType; 2] = [self.ct.as_ref(), CFBoolean::new(true).as_ref()];
+        let attributes = CFDictionary::<CFString, CFType>::from_slices(&keys, &values);
+        // SAFETY: the keys take a CTFont and a CFBoolean.
+        let string = unsafe {
+            CFAttributedString::new(
+                None,
+                Some(&CFString::from_str(&text)),
+                Some(attributes.as_opaque()),
+            )
+        }?;
+        // SAFETY: `string` is a valid attributed string.
+        Some(unsafe { CTLine::with_attributed_string(&string) })
     }
 }
 
@@ -556,17 +548,9 @@ mod tests {
     fn a_stem_covers_its_outline_width_and_no_more() {
         // Font smoothing would widen it as light text on a dark background (D21).
         let font = Font::load("Menlo:h12", 0);
-        let (ct, glyphs) = font.face(false, false).glyphs("|");
-        // SAFETY: `glyphs` holds the one glyph that count names, and a null pointer skips the
-        // per-glyph rects.
-        let outline = unsafe {
-            ct.bounding_rects_for_glyphs(
-                CTFontOrientation::Horizontal,
-                NonNull::from(&glyphs[0]),
-                ptr::null_mut(),
-                1,
-            )
-        };
+        let line = font.face(false, false).line("|").unwrap();
+        // SAFETY: a null context measures with default settings.
+        let outline = unsafe { line.image_bounds(None) };
         let bar = font.rasterize("|", false, false, 2.0).unwrap();
         let middle = bar.height / 2 * bar.width * 4;
         let covered: f64 = bar.pixels[middle..middle + bar.width * 4]
@@ -636,6 +620,65 @@ mod tests {
         // One character stays as it is. NFC would turn the compatibility ideograph U+FA19 into
         // U+795E, which has another shape.
         assert!(image("\u{FA19}") != image("\u{795E}"));
+    }
+
+    #[test]
+    fn an_emoji_sequence_in_one_cell_draws_as_one_emoji() {
+        // nvim puts each of these sequences in one cell (#99).
+        let font = Font::load("Menlo:h12", 0);
+        let smile = font.rasterize("😀", false, false, 2.0).unwrap();
+        let drawn = [
+            "\u{1F1EF}\u{1F1F5}",
+            "\u{1F468}\u{200D}\u{1F469}\u{200D}\u{1F467}",
+            "\u{1F44D}\u{1F3FD}",
+            "1\u{FE0F}\u{20E3}",
+        ]
+        .map(|text| {
+            let emoji = font.rasterize(text, false, false, 2.0).unwrap();
+            (text, emoji.color, emoji.advance, emoji.width)
+        });
+        assert_eq!(
+            drawn.map(|(_, color, advance, width)| (color, advance, width)),
+            [(true, smile.advance, smile.width); 4],
+            "{drawn:?}"
+        );
+    }
+
+    #[test]
+    fn a_mark_with_no_composed_character_keeps_its_character_in_place() {
+        // No character composes か and U+309A, so NFC leaves them apart (#98).
+        let font = Font::load("Menlo:h12", 0);
+        let span = 2.0 * f64::from(font.metrics(2.0).cell.0);
+        let placed = |text: &str| {
+            let glyph = font.rasterize(text, false, false, 2.0).unwrap();
+            let pen = ((span - glyph.advance) / 2.0).round() as i32;
+            let column = (0..glyph.width)
+                .find(|&x| (0..glyph.height).any(|y| alpha(&glyph, x, y) > 0.0))
+                .unwrap();
+            (glyph.advance, pen + glyph.offset.0 + column as i32)
+        };
+        let (ka_advance, ka_left) = placed("か");
+        let (advance, left) = placed("か\u{309A}");
+        assert!(
+            (left - ka_left).abs() <= 1,
+            "the ink starts at {left}, and か's at {ka_left}"
+        );
+        assert_eq!(advance, ka_advance);
+    }
+
+    #[test]
+    fn an_enclosing_circle_draws_around_its_character() {
+        let font = Font::load("Menlo:h12", 0);
+        let a = font.rasterize("a", false, false, 2.0).unwrap();
+        let circled = font.rasterize("a\u{20DD}", false, false, 2.0).unwrap();
+        assert!(
+            circled.width > a.width && circled.height > a.height,
+            "{} by {} pixels around a's {} by {}",
+            circled.width,
+            circled.height,
+            a.width,
+            a.height
+        );
     }
 
     #[test]

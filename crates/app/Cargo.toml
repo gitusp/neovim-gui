@@ -30,8 +30,11 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
 ] }
 objc2-core-foundation = { version = "0.3", default-features = false, features = [
 	"std",
+	"CFArray",
+	"CFAttributedString",
 	"CFCGTypes",
 	"CFDictionary",
+	"CFNumber",
 	"CFString",
 ] }
 objc2-core-graphics = { version = "0.3", default-features = false, features = [
@@ -49,6 +52,9 @@ objc2-core-text = { version = "0.3", default-features = false, features = [
 	"CTFont",
 	"CTFontDescriptor",
 	"CTFontTraits",
+	"CTLine",
+	"CTRun",
+	"CTStringAttributes",
 ] }
 objc2-foundation = { version = "0.3", default-features = false, features = [
 	"std",
