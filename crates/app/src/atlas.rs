@@ -219,6 +219,11 @@ impl Glyphs for Atlas {
     }
 }
 
+/// Whether an image `width` by `height` pixels fits an empty atlas (spec.md 「atlas」).
+pub fn fits_empty(width: usize, height: usize) -> bool {
+    Shelf::default().place(width, height).is_some()
+}
+
 impl Shelf {
     fn place(&mut self, width: usize, height: usize) -> Option<(usize, usize)> {
         let (width, height) = (width + GAP, height + GAP);
