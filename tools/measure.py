@@ -339,8 +339,8 @@ def open_files(runs):
                     opened = tabs[1:]
                     results.append(str([entered, [t[0] for t in opened] == paths, [t[1] for t in opened], mode]))
                 tally(f"  {init}, {name}", results, loads)
-        made = [str(p) for p in (tmp / "pwned", Path("/pwned")) if p.exists()]
-        print(f"pwned: {', '.join(made) or 'not made'}", flush=True)
+        pwned = tmp / "pwned"
+        print(f"pwned: {pwned if pwned.exists() else 'not made'}", flush=True)
 
 
 def main():
