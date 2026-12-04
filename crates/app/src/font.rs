@@ -16,6 +16,7 @@ use objc2_core_text::{
 };
 use objc2_foundation::NSString;
 
+use crate::atlas;
 use crate::frame::{Corner, Diagonal, Lines, Metrics, band};
 
 /// nvim 0.12.6's default `guifont`. It sizes the first grid, before nvim reports its own value.
@@ -142,8 +143,8 @@ impl Font {
         }
     }
 
-    /// Rasterizes one cell's text, or returns None when it has no ink or CoreGraphics cannot make
-    /// its bitmap (spec.md 「書体と装飾」, 「atlas」).
+    /// Rasterizes one cell's text, or returns None when it has no ink, or its bitmap fits no empty
+    /// atlas or CoreGraphics cannot make it (spec.md 「書体と装飾」, 「atlas」).
     pub fn rasterize(&self, text: &str, bold: bool, italic: bool, scale: f64) -> Option<Bitmap> {
         let face = self.face(bold, italic);
         let (ct, glyphs) = face.glyphs(text);
@@ -230,7 +231,8 @@ impl Font {
 
 /// One cell of the undercurl: a sine wave with one period per cell, a crest-to-trough height of a
 /// quarter of the cell width, and the underline's thickness (spec.md 「書体と装飾」). Its offset
-/// centers the wave on the underline. None when CoreGraphics cannot make the bitmap.
+/// centers the wave on the underline. None when the bitmap fits no empty atlas or CoreGraphics
+/// cannot make it.
 pub fn undercurl(metrics: &Metrics) -> Option<Bitmap> {
     wave(metrics.cell.0, 1, &metrics.lines())
 }
@@ -281,7 +283,7 @@ fn wave(width: u32, periods: u16, at: &Lines) -> Option<Bitmap> {
 /// The curve of the arc whose arms point toward `corner`, in a square `Metrics::arc_size` pixels
 /// on a side, placed for a span `width` pixels wide. The curve is a quarter circle around the
 /// square's corner toward the arms, of radius `arc_size - box_line / 2` and `box_line` thick
-/// (spec.md 「罫線」). None when CoreGraphics cannot make the bitmap.
+/// (spec.md 「罫線」). None when the bitmap fits no empty atlas or CoreGraphics cannot make it.
 pub fn arc(corner: Corner, width: u32, metrics: &Metrics) -> Option<Bitmap> {
     let size = metrics.arc_size();
     let (side, thickness) = (size as f64, f64::from(metrics.box_line));
@@ -352,9 +354,13 @@ pub fn diagonal(diagonal: Diagonal, width: u32, metrics: &Metrics) -> Option<Bit
     })
 }
 
-/// Runs `paint` on a transparent sRGB bitmap and returns its pixels, or None when CoreGraphics
-/// cannot make the bitmap, such as one 0 pixels high (spec.md 「atlas」).
+/// Runs `paint` on a transparent sRGB bitmap and returns its pixels, or None when even an empty
+/// atlas cannot hold the bitmap or CoreGraphics cannot make it, such as one 0 pixels high (spec.md
+/// 「atlas」).
 fn draw(width: usize, height: usize, paint: impl FnOnce(&CGContext)) -> Option<Vec<u8>> {
+    if !atlas::fits_empty(width, height) {
+        return None;
+    }
     let mut pixels = vec![0; width * height * 4];
     // SAFETY: kCGColorSpaceSRGB is a valid color space name.
     let srgb = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }));
@@ -848,6 +854,37 @@ mod tests {
                     "({x}, {y}): {a:.3} and {b:.3} make {both:.3}"
                 );
             }
+        }
+    }
+
+    #[test]
+    fn a_diagonal_taller_than_the_atlas_has_no_bitmap() {
+        let base = Font::load("Menlo:h12", 0).metrics(2.0);
+        let metrics = Metrics {
+            cell: (base.cell.0, 2049),
+            ..base
+        };
+        for kind in [Diagonal::Rising, Diagonal::Falling, Diagonal::Cross] {
+            assert!(
+                diagonal(kind, metrics.cell.0, &metrics).is_none(),
+                "{kind:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn draw_makes_no_bitmap_with_a_side_past_2047_pixels() {
+        for (width, height, fits) in [
+            (2047, 1, true),
+            (1, 2047, true),
+            (2048, 1, false),
+            (1, 2048, false),
+        ] {
+            assert_eq!(
+                draw(width, height, |_| {}).is_some(),
+                fits,
+                "{width} by {height}"
+            );
         }
     }
 
