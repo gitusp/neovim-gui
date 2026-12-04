@@ -231,24 +231,20 @@ fn cell(
             &mut out.texts,
         );
     }
-    let wave = if hl.undercurl {
-        glyphs.undercurl()
-    } else {
-        None
-    };
     let span = [cell.x, cell.y, cell.width];
+    let wave = || glyphs.undercurl();
     lines(hl, colors, &metrics.lines(), span, wave, &mut out.lines);
 }
 
 /// The underline, undercurl, strikethrough, and overline of `hl` across the span `[x, y, width]`,
-/// with `at` measured from `y` (spec.md 「書体と装飾」, 「並びを描く」). `wave` is the undercurl's
+/// with `at` measured from `y` (spec.md 「書体と装飾」, 「並びを描く」). `wave` gets the undercurl's
 /// image.
 fn lines(
     hl: &HlAttr,
     colors: Colors,
     at: &Lines,
     [x, y, width]: [f32; 3],
-    wave: Option<Glyph>,
+    wave: impl FnOnce() -> Option<Glyph>,
     out: &mut Vec<Instance>,
 ) {
     let line =
@@ -256,7 +252,9 @@ fn lines(
     if hl.underline {
         out.push(line(at.underline, colors.special));
     }
-    if let Some(wave) = wave {
+    if hl.undercurl
+        && let Some(wave) = wave()
+    {
         out.push(place(
             &wave,
             at.baseline,
@@ -346,14 +344,12 @@ fn draw_run(ui: &Ui, metrics: &Metrics, glyphs: &mut impl Glyphs, run: &Run, out
         {
             layers.texts.push(glyph);
         }
-        let wave = if hl.undercurl {
+        let wave = || {
             glyphs.drawn(Drawn::Wave {
                 width: c.right - c.left,
                 periods: c.width,
                 percent: run.percent,
             })
-        } else {
-            None
         };
         let [x, y, width, _] = span;
         lines(hl, colors, &at, [x, y, width], wave, &mut layers.lines);
