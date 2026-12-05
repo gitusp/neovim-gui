@@ -449,6 +449,12 @@ fn grid_inside(content: NSSize, font: &Font, scale: f64) -> (u16, u16) {
     )
 }
 
+/// The cell's size in points: its pixels at `scale` divided by `scale` (spec.md 「セルの大きさ」).
+fn cell_points(font: &Font, scale: f64) -> (f64, f64) {
+    let (width, height) = font.metrics(scale).cell;
+    (f64::from(width) / scale, f64::from(height) / scale)
+}
+
 /// R1.3, D40.
 fn refuse_args(mut args: impl Iterator<Item = OsString>) -> Result<(), String> {
     match args.next() {
@@ -514,9 +520,10 @@ fn start(frame_name: &str, nvim_args: &[OsString], activate: bool) {
 
     let font = Font::load(STARTUP_GUIFONT, 0);
     let (window, view) = create_window(mtm, frame_name, &font);
-    let grid = grid_inside(view.frame().size, &font, window.backingScaleFactor());
+    let scale = window.backingScaleFactor();
+    let grid = grid_inside(view.frame().size, &font, scale);
     APP.set(Some(App {
-        session: Session::start(nvim, grid),
+        session: Session::start(nvim, grid, cell_points(&font, scale)),
         font,
         font_source: (STARTUP_GUIFONT.to_owned(), 0),
         window: window.clone(),
@@ -582,6 +589,16 @@ mod tests {
             let content = first_content(&font, scale);
             assert_eq!(grid_inside(content, &font, scale), (80, 24));
         }
+    }
+
+    #[test]
+    fn the_cell_in_points_is_its_whole_pixels_divided_by_the_scale() {
+        // 15 pixels at scale 2 is 7.5 points, but 7.5 points round to 8 pixels at scale 1
+        // (spec.md 「セルの大きさ」).
+        let mut font = Font::load("Menlo", 0);
+        font.cell = (7.5, 14.0);
+        assert_eq!(cell_points(&font, 2.0), (7.5, 14.0));
+        assert_eq!(cell_points(&font, 1.0), (8.0, 14.0));
     }
 
     #[test]

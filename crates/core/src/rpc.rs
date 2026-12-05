@@ -157,7 +157,7 @@ impl ExactSizeIterator for Messages<'_> {}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Request {
-    SetClientInfo,
+    SetClientInfo { cell_width: f64, cell_height: f64 },
     UiAttach { cols: u16, rows: u16 },
     GetApiInfo,
     InstallCmdtypeHook { channel: i64 },
@@ -173,16 +173,24 @@ pub fn encode(id: u32, request: &Request) -> Vec<u8> {
     let size = |n: u16| Value::Int(i64::from(n));
     let (method, params) = match request {
         // nvim takes answers from a "msgpack-rpc" channel in any order (spec.md 「メッセージの形」).
-        // The attribute tells plugins which version of the scale contract the GUI follows
-        // (spec.md 「約束を知らせる」).
-        Request::SetClientInfo => (
+        // The attributes tell plugins which versions of the scale and image contracts the GUI
+        // follows, and the cell size in points (spec.md 「約束を知らせる」, 「セルの大きさ」).
+        Request::SetClientInfo {
+            cell_width,
+            cell_height,
+        } => (
             "nvim_set_client_info",
             vec![
                 str("neovim-gui"),
                 Value::Map(vec![]),
                 str("msgpack-rpc"),
                 Value::Map(vec![]),
-                Value::Map(vec![(str("neovim_gui_scale"), str("1"))]),
+                Value::Map(vec![
+                    (str("neovim_gui_scale"), str("1")),
+                    (str("neovim_gui_image"), str("1")),
+                    (str("neovim_gui_cell_width"), str(&cell_width.to_string())),
+                    (str("neovim_gui_cell_height"), str(&cell_height.to_string())),
+                ]),
             ],
         ),
         Request::UiAttach { cols, rows } => (
@@ -608,5 +616,34 @@ mod tests {
         };
         assert_eq!(encode(7, &Request::SetFocus(true)), call(0xc3));
         assert_eq!(encode(7, &Request::SetFocus(false)), call(0xc2));
+    }
+
+    #[test]
+    fn set_client_info_writes_the_cell_size_in_points_as_decimal_strings() {
+        let request = Request::SetClientInfo {
+            cell_width: 7.5,
+            cell_height: 14.0,
+        };
+        let attributes = Value::Map(vec![
+            (s("neovim_gui_scale"), s("1")),
+            (s("neovim_gui_image"), s("1")),
+            (s("neovim_gui_cell_width"), s("7.5")),
+            (s("neovim_gui_cell_height"), s("14")),
+        ]);
+        let params = vec![
+            s("neovim-gui"),
+            Value::Map(vec![]),
+            s("msgpack-rpc"),
+            Value::Map(vec![]),
+            attributes,
+        ];
+        assert_eq!(
+            read_pieces([&encode(1, &request)[..]]),
+            [Read::Request(
+                1,
+                "nvim_set_client_info".to_owned(),
+                Value::Array(params)
+            )]
+        );
     }
 }

@@ -6,8 +6,8 @@ guifont SF Mono,Menlo,Monaco,Courier New,monospace
 linespace 0
 --
 |1                                       |
-|~                                       |
-|~                                       |
-|~                                       |
+|1                                       |
+|7                                       |
+|14                                      |
 |[No Name] [+]         1,1            All|
 |                                        |

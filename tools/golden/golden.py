@@ -560,7 +560,9 @@ def startup(nv, cols, rows):
     redraws and the answers always arrive in the same order. The other two
     wait for the answer only. Until the attach nvim writes nothing else.
     """
-    attributes = {"neovim_gui_scale": "1"}
+    # 7 x 14 points is the default font's cell at backing scale 2 (testing.md, scenario.toml).
+    attributes = {"neovim_gui_scale": "1", "neovim_gui_image": "1", "neovim_gui_cell_width": "7",
+                  "neovim_gui_cell_height": "14"}
     nv.wait_response(nv.request("nvim_set_client_info", "neovim-gui", {}, "msgpack-rpc", {}, attributes))
     options = {"ext_linegrid": True, "ext_hlstate": True, "rgb": True}
     nv.wait_quiet(nv.request("nvim_ui_attach", cols, rows, options))

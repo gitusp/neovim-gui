@@ -31,9 +31,13 @@ pub struct Session {
 }
 
 impl Session {
-    /// Sends `SetClientInfo`, `UiAttach` and `GetApiInfo` (spec.md 「起動の順序」 step 2).
-    pub fn start(mut nvim: Nvim, (cols, rows): (u16, u16)) -> Session {
-        nvim.send(&Request::SetClientInfo);
+    /// Sends `SetClientInfo` with `cell`, the cell's size in points, then `UiAttach` and
+    /// `GetApiInfo` (spec.md 「起動の順序」 step 2).
+    pub fn start(mut nvim: Nvim, (cols, rows): (u16, u16), cell: (f64, f64)) -> Session {
+        nvim.send(&Request::SetClientInfo {
+            cell_width: cell.0,
+            cell_height: cell.1,
+        });
         let resize = Some(nvim.send(&Request::UiAttach { cols, rows }));
         let api_info = Some(nvim.send(&Request::GetApiInfo));
         Session {
@@ -189,7 +193,7 @@ mod tests {
         fn start_with(extra: &[&str], size: (u16, u16)) -> Harness {
             let (nvim, output) = nvim::spawn_clean(extra, Path::new(env!("CARGO_MANIFEST_DIR")));
             Harness {
-                session: Session::start(nvim, size),
+                session: Session::start(nvim, size, (7.0, 14.0)),
                 output,
             }
         }

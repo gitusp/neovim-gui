@@ -495,6 +495,10 @@ fn redraw() {
 
 // ---------------------------------------------------------------- requests
 
+/// The cell size in points that golden.py sends in step 0: the default font's cell at backing
+/// scale 2 (testing.md 「scenario.toml」).
+const CELL: (f64, f64) = (7.0, 14.0);
+
 fn read(path: &Path) -> Vec<u8> {
     fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
@@ -561,7 +565,13 @@ fn requests() {
             let channel = channel(&replies, api_info);
             dump(
                 &[
-                    rpc::encode(client_info, &Request::SetClientInfo),
+                    rpc::encode(
+                        client_info,
+                        &Request::SetClientInfo {
+                            cell_width: CELL.0,
+                            cell_height: CELL.1,
+                        },
+                    ),
                     rpc::encode(attach, &Request::UiAttach { cols, rows }),
                     rpc::encode(api_info, &Request::GetApiInfo),
                     rpc::encode(hook, &Request::InstallCmdtypeHook { channel }),
