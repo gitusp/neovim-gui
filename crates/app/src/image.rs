@@ -1,9 +1,13 @@
-#![cfg_attr(not(test), expect(dead_code))]
-
+use std::collections::HashMap;
 use std::ffi::c_void;
 use std::fs::File;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
+use std::sync::mpsc::{self, Sender};
+use std::thread;
+
+use neovim_gui_core::image::Notification;
+use neovim_gui_core::rpc::Request;
 
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
@@ -15,8 +19,8 @@ use objc2_core_graphics::{
 use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSString, NSURL};
 use objc2_metal::{
     MTLBlitCommandEncoder, MTLCommandBuffer, MTLCommandBufferStatus, MTLCommandEncoder,
-    MTLCommandQueue, MTLDevice, MTLOrigin, MTLPixelFormat, MTLRegion, MTLSize, MTLTexture,
-    MTLTextureDescriptor, MTLTextureUsage,
+    MTLCommandQueue, MTLCreateSystemDefaultDevice, MTLDevice, MTLOrigin, MTLPixelFormat, MTLRegion,
+    MTLSize, MTLTexture, MTLTextureDescriptor, MTLTextureUsage,
 };
 
 /// The longest side of a Metal 2D texture on Apple silicon. Longer images shrink to it (spec.md
@@ -252,9 +256,154 @@ pub fn texture(
     (commands.status() == MTLCommandBufferStatus::Completed).then_some(texture)
 }
 
+/// An image that main keeps for its id: the texture with every mip level, and the natural size
+/// in points (spec.md 「読み込み」).
+pub struct Image {
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "frames draw from it in the next commit")
+    )]
+    pub texture: Retained<ProtocolObject<dyn MTLTexture>>,
+    pub natural: (f64, f64),
+}
+
+// SAFETY: the image thread waits for the GPU to finish the mip levels, then hands the texture to
+// main and keeps no reference to it, so one thread at a time uses it (spec.md 「スレッド」).
+unsafe impl Send for Image {}
+
+pub struct Loaded {
+    pub id: u16,
+    pub ticket: u64,
+    pub result: Result<Image, String>,
+}
+
+struct Job {
+    id: u16,
+    ticket: u64,
+    path: PathBuf,
+}
+
+pub struct Loader(Sender<Job>);
+
+/// Starts the image thread, which reads one load at a time in the order they come and hands each
+/// result to `on_loaded` (spec.md 「スレッド」). The thread ends when the Loader drops.
+pub fn spawn(mut on_loaded: impl FnMut(Loaded) + Send + 'static) -> Loader {
+    let (jobs, queue) = mpsc::channel::<Job>();
+    thread::spawn(move || {
+        let mut gpu = None;
+        for Job { id, ticket, path } in queue {
+            let (device, queue) = gpu.get_or_insert_with(|| {
+                let device = MTLCreateSystemDefaultDevice().expect("the Mac has a Metal device");
+                let queue = device
+                    .newCommandQueue()
+                    .expect("Metal makes a command queue");
+                (device, queue)
+            });
+            let result = read(&path).and_then(|decoded| {
+                let texture = texture(device, queue, &decoded)
+                    .ok_or("Metal cannot make a texture of the image")?;
+                Ok(Image {
+                    texture,
+                    natural: decoded.natural,
+                })
+            });
+            on_loaded(Loaded { id, ticket, result });
+        }
+    });
+    Loader(jobs)
+}
+
+enum Slot {
+    Loading(u64),
+    Ready(Image),
+}
+
+/// The images that main holds and the loads on the image thread, by id (spec.md 「読み込み」).
+pub struct Images {
+    loader: Loader,
+    slots: HashMap<u16, Slot>,
+    ticket: u64,
+}
+
+impl Images {
+    pub fn new(loader: Loader) -> Images {
+        Images {
+            loader,
+            slots: HashMap::new(),
+            ticket: 0,
+        }
+    }
+
+    /// Follows a load or an unload, and returns the reply to send now. A load that goes to the
+    /// image thread gets its reply from `loaded` (spec.md 「読み込み」 steps 1 to 3).
+    pub fn handle(&mut self, notification: Notification) -> Option<Request> {
+        match notification {
+            Notification::Load { id, .. } if self.slots.contains_key(&id) => {
+                Some(Request::ImageFailed {
+                    id,
+                    error: format!("image {id} is loaded or loading already"),
+                })
+            }
+            Notification::Load { id, path } if !Path::new(&path).is_absolute() => {
+                Some(Request::ImageFailed {
+                    id,
+                    error: format!("{path} is not an absolute path"),
+                })
+            }
+            Notification::Load { id, path } => {
+                self.ticket += 1;
+                self.slots.insert(id, Slot::Loading(self.ticket));
+                let job = Job {
+                    id,
+                    ticket: self.ticket,
+                    path: PathBuf::from(path),
+                };
+                let _ = self.loader.0.send(job);
+                None
+            }
+            Notification::Unload { id } => {
+                self.slots.remove(&id);
+                None
+            }
+        }
+    }
+
+    /// Keeps the image of a load that its id still waits for, and returns the reply. A result of
+    /// a load that was unloaded gets none (spec.md 「読み込み」 step 5).
+    pub fn loaded(&mut self, Loaded { id, ticket, result }: Loaded) -> Option<Request> {
+        let slot = self.slots.get_mut(&id)?;
+        if !matches!(*slot, Slot::Loading(waits) if waits == ticket) {
+            return None;
+        }
+        match result {
+            Ok(image) => {
+                let (width, height) = image.natural;
+                *slot = Slot::Ready(image);
+                Some(Request::ImageLoaded { id, width, height })
+            }
+            Err(error) => {
+                self.slots.remove(&id);
+                Some(Request::ImageFailed { id, error })
+            }
+        }
+    }
+
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "frames draw from it in the next commit")
+    )]
+    pub fn get(&self, id: u16) -> Option<&Image> {
+        match self.slots.get(&id)? {
+            Slot::Ready(image) => Some(image),
+            Slot::Loading(_) => None,
+        }
+    }
+}
+
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::path::PathBuf;
+    use std::sync::mpsc::Receiver;
     use std::{env, fs, process};
 
     use objc2_core_foundation::{CFString, CFURL};
@@ -291,7 +440,7 @@ mod tests {
     const WHITE: [u8; 4] = [255; 4];
 
     /// An empty directory of its own for each test.
-    fn dir(name: &str) -> PathBuf {
+    pub(crate) fn dir(name: &str) -> PathBuf {
         let dir = env::temp_dir().join(format!("neovim-gui-image-{name}-{}", process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
@@ -376,6 +525,17 @@ mod tests {
 
     fn png(path: &Path, image: &CGImage, properties: &[(&NSString, &NSNumber)]) {
         write(path, "public.png", &[image], properties);
+    }
+
+    pub(crate) fn red_png(path: &Path, (width, height): (usize, usize), dpi: Option<i32>) {
+        let dpi = dpi.map(NSNumber::numberWithInt);
+        // SAFETY: the keys are ImageIO's constants.
+        let keys = unsafe { [kCGImagePropertyDPIWidth, kCGImagePropertyDPIHeight] };
+        let properties: Vec<(&NSString, &NSNumber)> = dpi
+            .iter()
+            .flat_map(|dpi| keys.map(|key| (key, &**dpi)))
+            .collect();
+        png(path, &srgb(width, height, RED), &properties);
     }
 
     fn pixel(decoded: &Decoded, x: usize, y: usize) -> [u8; 4] {
@@ -715,5 +875,154 @@ mod tests {
             );
         }
         bytes
+    }
+
+    fn without_thread() -> (Images, Receiver<Job>) {
+        let (jobs, queue) = mpsc::channel();
+        (Images::new(Loader(jobs)), queue)
+    }
+
+    fn load(id: u16, path: &str) -> Notification {
+        Notification::Load {
+            id,
+            path: path.to_owned(),
+        }
+    }
+
+    fn ready(job: &Job, natural: (f64, f64)) -> Loaded {
+        let device = MTLCreateSystemDefaultDevice().expect("the Mac has a Metal device");
+        let queue = device
+            .newCommandQueue()
+            .expect("Metal makes a command queue");
+        let decoded = Decoded {
+            width: 1,
+            height: 1,
+            bgra: vec![255; 4],
+            natural,
+        };
+        let texture = texture(&device, &queue, &decoded).expect("Metal makes the texture");
+        Loaded {
+            id: job.id,
+            ticket: job.ticket,
+            result: Ok(Image { texture, natural }),
+        }
+    }
+
+    fn natural(images: &Images, id: u16) -> Option<(f64, f64)> {
+        images.get(id).map(|image| image.natural)
+    }
+
+    fn failed(reply: Option<Request>, id: u16) -> bool {
+        matches!(reply, Some(Request::ImageFailed { id: got, .. }) if got == id)
+    }
+
+    #[test]
+    fn a_load_replies_with_the_natural_size_once_the_thread_has_read_it() {
+        let (mut images, queue) = without_thread();
+        assert_eq!(images.handle(load(1, "/a.png")), None);
+        let job = queue.try_recv().expect("the load goes to the image thread");
+        assert_eq!((job.id, job.path.as_path()), (1, Path::new("/a.png")));
+        assert_eq!(natural(&images, 1), None, "nothing to draw while it loads");
+        assert_eq!(
+            images.loaded(ready(&job, (280.0, 168.0))),
+            Some(Request::ImageLoaded {
+                id: 1,
+                width: 280.0,
+                height: 168.0
+            })
+        );
+        assert_eq!(natural(&images, 1), Some((280.0, 168.0)));
+    }
+
+    #[test]
+    fn a_second_load_of_an_id_fails_and_changes_nothing() {
+        let (mut images, queue) = without_thread();
+        images.handle(load(1, "/a.png"));
+        let first = queue.try_recv().unwrap();
+        assert!(failed(images.handle(load(1, "/b.png")), 1), "while loading");
+        assert!(
+            images.loaded(ready(&first, (2.0, 1.0))).is_some(),
+            "the first load goes on"
+        );
+        assert!(failed(images.handle(load(1, "/b.png")), 1), "once loaded");
+        assert!(
+            queue.try_recv().is_err(),
+            "neither second load reads a file"
+        );
+        assert_eq!(natural(&images, 1), Some((2.0, 1.0)));
+    }
+
+    #[test]
+    fn a_relative_path_fails_and_reads_nothing() {
+        let (mut images, queue) = without_thread();
+        for path in ["a.png", "./a.png", "~/a.png", ""] {
+            assert!(failed(images.handle(load(2, path)), 2), "{path:?}");
+        }
+        assert!(queue.try_recv().is_err());
+        assert_eq!(
+            images.handle(load(2, "/a.png")),
+            None,
+            "the id is still free"
+        );
+    }
+
+    #[test]
+    fn an_unload_while_loading_drops_the_result_without_a_reply() {
+        let (mut images, queue) = without_thread();
+        images.handle(load(3, "/a.png"));
+        let unloaded = queue.try_recv().unwrap();
+        assert_eq!(images.handle(Notification::Unload { id: 3 }), None);
+        assert_eq!(images.loaded(ready(&unloaded, (1.0, 1.0))), None);
+        assert_eq!(natural(&images, 3), None);
+
+        images.handle(load(3, "/a.png"));
+        let unloaded = queue.try_recv().unwrap();
+        images.handle(Notification::Unload { id: 3 });
+        images.handle(load(3, "/b.png"));
+        let again = queue.try_recv().unwrap();
+        assert_eq!(images.loaded(ready(&unloaded, (1.0, 1.0))), None);
+        assert_eq!(natural(&images, 3), None, "the id waits for the new load");
+        assert!(images.loaded(ready(&again, (4.0, 2.0))).is_some());
+        assert_eq!(natural(&images, 3), Some((4.0, 2.0)));
+    }
+
+    #[test]
+    fn an_unload_drops_the_image_and_frees_the_id() {
+        let (mut images, queue) = without_thread();
+        images.handle(load(4, "/a.png"));
+        let job = queue.try_recv().unwrap();
+        images.loaded(ready(&job, (1.0, 1.0)));
+        assert_eq!(images.handle(Notification::Unload { id: 4 }), None);
+        assert_eq!(natural(&images, 4), None);
+        assert_eq!(images.handle(load(4, "/a.png")), None);
+        assert!(queue.try_recv().is_ok(), "the id loads again");
+    }
+
+    #[test]
+    fn an_unload_of_an_unknown_id_changes_nothing() {
+        let (mut images, queue) = without_thread();
+        images.handle(load(5, "/a.png"));
+        let job = queue.try_recv().unwrap();
+        assert_eq!(images.handle(Notification::Unload { id: 6 }), None);
+        assert!(images.loaded(ready(&job, (1.0, 1.0))).is_some());
+        assert_eq!(natural(&images, 5), Some((1.0, 1.0)));
+    }
+
+    #[test]
+    fn a_file_the_thread_cannot_read_fails_and_frees_the_id() {
+        let (mut images, queue) = without_thread();
+        images.handle(load(7, "/notes.txt"));
+        let job = queue.try_recv().unwrap();
+        let error = "ImageIO cannot read this file as an image".to_owned();
+        let result = Loaded {
+            id: 7,
+            ticket: job.ticket,
+            result: Err(error.clone()),
+        };
+        assert_eq!(
+            images.loaded(result),
+            Some(Request::ImageFailed { id: 7, error })
+        );
+        assert_eq!(images.handle(load(7, "/a.png")), None, "the id is free");
     }
 }

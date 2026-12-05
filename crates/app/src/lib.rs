@@ -510,6 +510,10 @@ fn start(frame_name: &str, nvim_args: &[OsString], activate: bool) {
     // R7.1: the Metal objects are made off the main thread, which AppKit keeps busy until run.
     let (gpu_sender, gpu) = mpsc::sync_channel(1);
     thread::spawn(move || gpu_sender.send(Gpu::new()));
+    // R10.11: files are read and textures made off the main thread.
+    let loader = image::spawn(|loaded| {
+        DispatchQueue::main().exec_async(move || with_app(|app| app.session.loaded(loaded)));
+    });
 
     turn_off_press_and_hold();
     let mtm = MainThreadMarker::new().expect("main runs on the main thread");
@@ -525,7 +529,7 @@ fn start(frame_name: &str, nvim_args: &[OsString], activate: bool) {
     let scale = window.backingScaleFactor();
     let grid = grid_inside(view.frame().size, &font, scale);
     APP.set(Some(App {
-        session: Session::start(nvim, grid, cell_points(&font, scale)),
+        session: Session::start(nvim, loader, grid, cell_points(&font, scale)),
         font,
         font_source: (STARTUP_GUIFONT.to_owned(), 0),
         window: window.clone(),

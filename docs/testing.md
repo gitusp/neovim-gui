@@ -441,6 +441,14 @@ cargo test -p neovim-gui
 - 人が打ったコマンドで回数が 0 に戻ることも、別のテストで確かめる。40x8 で起動した nvim で、`nvim_command` で `set columns=30` を 3 回実行する。GUI は 2 回まで 40x8 を送り直し、3 回目の 30x8 は残る。その後に、`Session::send_keys` で `:set columns=20` を 3 回打つと、GUI はどれにも 40x8 を送り直す (R6.5、[D30](decisions.md#送り直す回数))。
 - ウィンドウがフォーカスを得たときに回数が 0 に戻ることも、別のテストで確かめる。40x8 で起動した nvim で、`nvim_command` で `set columns=30` を 3 回実行する。GUI は 2 回まで 40x8 を送り直し、3 回目の 30x8 は残る。その後に、`Session::set_focus` で false と true を送ってから、`nvim_command` で `set columns=20` を実行する。これを 3 回繰り返す。GUI はどれにも 40x8 を送り直す。1 回ごとに送り直しを 1 回使うので、最初のフォーカスでしか回数を戻さない GUI は、3 回目で送り直さない (R6.5、[D30](decisions.md#フォーカスで数え直す))。
 - セルの大きさを送り直す規則も、別のテストで確かめる。40x8 で起動した nvim に、`ChanInfo` のたびに client info の名前と属性をバッファの行に足す autocmd を入れる。`Session::set_cell` に、起動時と同じ 7 × 14 を渡し、次に 7.5 × 15 を渡す。nvim は `ChanInfo` を要求の後に起こすので、テストは `vim.schedule` で印の行を足し、その行が出るまで待つ。続けて 7.5 × 15 と 8 × 16 を渡し、また印の行を待つ。`ChanInfo` の行は、2 つの印の前に 1 つずつ出る。各行は、名前の `neovim-gui`、`neovim_gui_scale` と `neovim_gui_image` の `1`、そのときのセルの幅と高さを持つ。前と同じ大きさでは、GUI は送り直さない (R10.2)。
+- 画像の読み込みも、別のテストで確かめる。テストは、`Session` と本物の画像のスレッドを使う。テストは、nvim の通知を扱ってから、画像のスレッドの結果を `Session::loaded` に渡す。結果がどの通知の後に届くかを、テストが決めるためである。
+	- nvim は `-c` で、pattern が `NeovimGuiImage` の User autocmd を定義する。autocmd は、返事の `data` を 1 行にして、バッファの末尾に足す。読めたときは `id`、`width`、`height` を書く。読めなかったときは、`id` と `error` の語を書く。
+	- テストは、144 DPI の 560 × 336 ピクセルの PNG を、一時ディレクトリに作る。
+	- id 1 にその PNG を、id 2 に相対パス `a.png` を load させる。id 2 はすぐに失敗し、id 1 は 280 × 168 ポイントで読める。
+	- 読めた id 1 を、もう一度 load させる。これは失敗する。
+	- id 3 を load させ、同じ `nvim_command` の中で unload させる。テストは、両方の通知を扱ってから、画像のスレッドの結果を渡す。この結果には、返事をしない。その後、id 3 をまた load させると、読める。
+	- id 1 を unload させ、また load させる。これも読める。
+	- バッファの行は、`2 error`、`1 280 168`、`1 error`、`3 280 168`、`1 280 168` の順になる (R10.3, R10.4)。
 - `nvim::spawn` に GUI の作業ディレクトリとして `/` を渡すと、nvim の `getcwd()` は `HOME` になる。`crates/app/src` を渡すと、`getcwd()` はそのディレクトリになる。
 - 起動していない GUI でファイルを開いたときの順も、別のテストで確かめる。nvim は `-c` で、pattern が `NeovimGuiOpen` の User autocmd を定義する。autocmd は `data.paths` をバッファの行にする。テストは、`Session::start` の直後に `Open` で 2 つのパスを送る。nvim はこの要求を `-c` より前に実行するので、`open.lua` が `VimEnter` まで待たなければ、そのときには autocmd がなく、何も起こらない。行 0 と行 1 が 2 つのパスになる (R8.3、[D42](decisions.md#initlua-より先に届く要求))。
 - `call rpcnotify(0, 'bye') | qa!` を送ると、`bye` の通知が `Output::Exited` より先に届く。nvim が終わる前に書いたバイト列は、終了の知らせより先に main に届く。
@@ -454,7 +462,7 @@ cargo test -p neovim-gui
 - 別のテストは、プラグインが GUI に要求を送った後も、nvim が入力を処理することを確かめる。`ihello<Esc>` の後に、`:silent! call rpcrequest(nvim_list_uis()[0].chan, 'gui_query')<CR>Abye<Esc>` を 1 回の `Input` で送る。`<CR>` の後のキーは、`rpcrequest` が戻るまで処理されない。GUI がエラーで返事をすると、行 0 が `hellobye` になる (issue #16)。
 - 別のテストは、nvim が GUI に送った要求が 2 つ重なっても、nvim が入力を処理することを確かめる。`call rpcrequest(nvim_list_uis()[0].chan, 'first')` を `Command` で送り、続けて `'second'` を送る同じ形の `Command` を送る。nvim は `first` への返事を待つ間に 2 つ目の `Command` を処理するので、`second` の要求は `first` の中に重なる。テストは 2 つの要求が届くまで扱わずに待ち、まとめて `Session` に渡す。GUI は届いた順に返事をする。その後に `ihello<Esc>` を送ると、行 0 が `hello` になる。`SetClientInfo` を送らない GUI では、nvim は `first` への返事でチャンネルを閉じて終了する。
 - テストが失敗しても nvim は残らない。`Nvim` は drop されるときに、動いている nvim を kill する。
-- 同じコマンドで、`guifont` の照合、文字のラスタライズ、atlas の棚の詰め方、atlas が一杯になったと扱う条件、フレームのインスタンスの列、preedit の並べ方、preedit で atlas が一杯になったときの作り直し、ImageIO での画像のファイルの読み込み、画像の mipmap のテクスチャ、`NSEvent` から `KeyEvent` への変換、引数の引用、起動引数の解釈の単体テストも動く。
+- 同じコマンドで、`guifont` の照合、文字のラスタライズ、atlas の棚の詰め方、atlas が一杯になったと扱う条件、フレームのインスタンスの列、preedit の並べ方、preedit で atlas が一杯になったときの作り直し、ImageIO での画像のファイルの読み込み、画像の mipmap のテクスチャ、画像の id ごとの状態と返事、画像のスレッドのテクスチャの device、`NSEvent` から `KeyEvent` への変換、引数の引用、起動引数の解釈の単体テストも動く。
 - 引数の引用のテストは、`SHELL`、`/bin/sh`、`/bin/bash`、`/bin/zsh`、`/bin/dash`、`/bin/ksh` と、`PATH` に fish があれば fish に、`-lc` で引数を渡す。`HOME` と作業ディレクトリは一時ディレクトリにする。どの shell でも、引数が変わらずに届き、引数の中のコマンド置換が動かないことを確かめる ([D39](decisions.md#d39-fish-でも引数を変えずに渡す))。
 
 ## crates/app の AppKit テスト

@@ -314,10 +314,18 @@ impl Renderer {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    use neovim_gui_core::image::Notification;
     use neovim_gui_core::rpc::{self, Decoder, Value};
+    use objc2_metal::MTLResource;
 
     use super::*;
     use crate::frame::{Glyphs, Kind};
+    use crate::image::tests::{dir, red_png};
+    use crate::image::{self, Images};
 
     /// Hands `ui` a redraw notification with `params`.
     fn redraw(ui: &mut Ui, params: Vec<Value>) {
@@ -511,5 +519,31 @@ mod tests {
             layer.backgroundColor().as_deref(),
             Some(&*srgb(1.0, 0.0, 1.0))
         );
+    }
+
+    /// The image thread gets its own device, and the textures it makes are on the device that
+    /// draws (spec.md 「スレッド」).
+    #[test]
+    fn the_image_threads_textures_are_on_the_renderers_device() {
+        let dir = dir("device");
+        let path = dir.join("a.png");
+        red_png(&path, (4, 3), None);
+        let (sender, results) = mpsc::channel();
+        let mut images = Images::new(image::spawn(move |loaded| {
+            let _ = sender.send(loaded);
+        }));
+        let path = path.to_str().unwrap().to_owned();
+        images.handle(Notification::Load { id: 1, path });
+        let gpu = Gpu::new();
+        let loaded = results
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the image thread reads the file");
+        assert!(images.loaded(loaded).is_some());
+        let texture = &images.get(1).expect("the image loaded").texture;
+        assert_eq!(
+            Retained::as_ptr(&texture.device()),
+            Retained::as_ptr(&gpu.device)
+        );
+        fs::remove_dir_all(&dir).unwrap();
     }
 }
