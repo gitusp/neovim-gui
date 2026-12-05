@@ -191,7 +191,7 @@ linespace 0
 | `client_info` | `lua` の手順で、`nvim_list_uis()` の各 UI の `chan` から、`client.attributes` の `neovim_gui_scale`、`neovim_gui_image`、`neovim_gui_cell_width`、`neovim_gui_cell_height` を読み、バッファの行にする。行は `1`、`1`、`7`、`14` になる | R9.10, R10.1 |
 | `open` | `NeovimGuiOpen` の autocmd がないとき、画面は変わらない。autocmd を定義した後は、`'`、`"`、`$(…)`、`\|`、`%`、`#`、`*`、日本語、空白を含むパスが、変わらずに `data.paths` に届く。autocmd は届いたパスをバッファの行にする | R8.2, R8.4 |
 | `image_marker` | `lua` の手順で、`{bold = true}` の `NeovimGuiImage` を定義し、spec.md の Lua の `cell` で作った文字列を `virt_lines` に置く。印の付いたセルは、`image` が true、`scale` が `"none"` で、`piece` が文字列の 4 つの数になる。各数が 12543 のセルも読める。`NeovimGuiScale175` と `NeovimGuiImage` の両方を付けたセルも、`scale` は `"none"` になる。`NeovimGuiImageX` のセルは、`image` が false になる。結合文字が 7 つのセルと、c が C と等しいセルは、`piece` が `"none"` になる。`NeovimGuiImage` を link にすると、`image` は false になり、両方を付けたセルの `scale` は 175 になる。属性のない `NeovimGuiImage` でも、`image` は false になる | R10.5, R10.6, R10.10 |
-| `image_notify` | `NeovimGuiImage` の autocmd がないとき、`image_loaded` で画面は変わらない。autocmd を定義した後は、`image_loaded` と `image_failed` の `data` が、autocmd の書くバッファの行になる。`lua` の手順で、GUI のチャンネルに load と unload の通知を送る。`[[notification]]` は、`id` が 0 と 12543 の通知と、相対パスの load を含む。範囲の外の `id`、整数でない `id`、文字列でない `path`、引数の足りない通知は、`None` になる | R10.3, R10.4 |
+| `image_notify` | `NeovimGuiImage` の autocmd がないとき、`image_loaded` で画面は変わらない。autocmd を定義した後は、`image_loaded` と `image_failed` の `data` が、autocmd の書くバッファの行になる。`lua` の手順で、GUI のチャンネルに load と unload の通知を送る。`[[notification]]` は、`id` が 0 と 12543 の通知、相対パスの load、後ろに余分な引数のある通知を含む。範囲の外の `id`、整数でない `id`、文字列でない `path`、引数の足りない通知は、`None` になる | R10.3, R10.4 |
 
 ## 表で書くゴールデン
 

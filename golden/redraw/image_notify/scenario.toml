@@ -1,0 +1,63 @@
+description = "NeovimGuiImage の autocmd がないときは何も起こらない。autocmd を定義した後は、返事の data が届く。load と unload の通知を読む"
+requirements = ["R10.3", "R10.4"]
+size = [60, 8]
+
+[[step]]
+image_loaded = { id = 0, width = 280.5, height = 168.0 }
+
+[[step]]
+lua = '''
+vim.api.nvim_create_autocmd('User', { pattern = 'NeovimGuiImage', callback = function(ev)
+  vim.api.nvim_buf_set_lines(0, 0, -1, false, { vim.inspect(ev.data, { newline = ' ', indent = '' }) })
+end })
+'''
+
+[[step]]
+image_loaded = { id = 12543, width = 280.5, height = 168.0 }
+
+[[step]]
+image_failed = { id = 0, error = "cannot read /a.png" }
+
+# The GUI's channel is the UI whose client attributes hold neovim_gui_image (spec.md 「約束を知らせる」).
+[[step]]
+lua = '''
+local chan
+for _, ui in ipairs(vim.api.nvim_list_uis()) do
+  local client = vim.api.nvim_get_chan_info(ui.chan).client
+  if client and client.attributes and client.attributes.neovim_gui_image then
+    chan = ui.chan
+  end
+end
+vim.rpcnotify(chan, 'neovim_gui_image_load', 0, '/a.png')
+vim.rpcnotify(chan, 'neovim_gui_image_load', 12543, '/b c.png')
+vim.rpcnotify(chan, 'neovim_gui_image_load', 7, 'relative.png')
+vim.rpcnotify(chan, 'neovim_gui_image_load', 2, '/c.png', 'more')
+vim.rpcnotify(chan, 'neovim_gui_image_unload', 0)
+vim.rpcnotify(chan, 'neovim_gui_image_unload', 12543)
+vim.rpcnotify(chan, 'neovim_gui_image_unload', 2, '/c.png')
+vim.rpcnotify(chan, 'neovim_gui_image_load', -1, '/a.png')
+vim.rpcnotify(chan, 'neovim_gui_image_load', 12544, '/a.png')
+vim.rpcnotify(chan, 'neovim_gui_image_load', 1.5, '/a.png')
+vim.rpcnotify(chan, 'neovim_gui_image_load', '1', '/a.png')
+vim.rpcnotify(chan, 'neovim_gui_image_load', 1, 5)
+vim.rpcnotify(chan, 'neovim_gui_image_load', 1)
+vim.rpcnotify(chan, 'neovim_gui_image_load')
+vim.rpcnotify(chan, 'neovim_gui_image_unload', -1)
+vim.rpcnotify(chan, 'neovim_gui_image_unload', 12544)
+vim.rpcnotify(chan, 'neovim_gui_image_unload', 1.5)
+vim.rpcnotify(chan, 'neovim_gui_image_unload')
+'''
+
+# Only the first seven notifications follow the rules. A path need not be absolute here: the GUI
+# answers a relative one with ImageFailed after image::notification reads it (spec.md 「読み込み」).
+[[notification]]
+step = 5
+expect = [
+	"load 0 /a.png",
+	"load 12543 /b c.png",
+	"load 7 relative.png",
+	"load 2 /c.png",
+	"unload 0",
+	"unload 12543",
+	"unload 2",
+]

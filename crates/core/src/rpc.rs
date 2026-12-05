@@ -166,11 +166,21 @@ pub enum Request {
     Command(String),
     SetFocus(bool),
     Open(Vec<String>),
+    ImageLoaded { id: u16, width: f64, height: f64 },
+    ImageFailed { id: u16, error: String },
 }
 
 pub fn encode(id: u32, request: &Request) -> Vec<u8> {
     let str = |s: &str| Value::Str(s.to_owned());
     let size = |n: u16| Value::Int(i64::from(n));
+    // The reply to a load is the User autocmd NeovimGuiImage (spec.md 「読み込み」).
+    let image = |data: Vec<(Value, Value)>| {
+        let opts = vec![
+            (str("pattern"), str("NeovimGuiImage")),
+            (str("data"), Value::Map(data)),
+        ];
+        ("nvim_exec_autocmds", vec![str("User"), Value::Map(opts)])
+    };
     let (method, params) = match request {
         // nvim takes answers from a "msgpack-rpc" channel in any order (spec.md 「メッセージの形」).
         // The attributes tell plugins which versions of the scale and image contracts the GUI
@@ -224,6 +234,14 @@ pub fn encode(id: u32, request: &Request) -> Vec<u8> {
                 Value::Array(vec![Value::Array(paths.iter().map(|p| str(p)).collect())]),
             ],
         ),
+        Request::ImageLoaded { id, width, height } => image(vec![
+            (str("id"), size(*id)),
+            (str("width"), Value::Float(*width)),
+            (str("height"), Value::Float(*height)),
+        ]),
+        Request::ImageFailed { id, error } => {
+            image(vec![(str("id"), size(*id)), (str("error"), str(error))])
+        }
     };
     let message = Value::Array(vec![
         Value::Int(0),
@@ -616,6 +634,18 @@ mod tests {
         };
         assert_eq!(encode(7, &Request::SetFocus(true)), call(0xc3));
         assert_eq!(encode(7, &Request::SetFocus(false)), call(0xc2));
+    }
+
+    #[test]
+    fn a_float_is_written_as_float_64_even_when_it_is_whole() {
+        assert_eq!(
+            encode_value(&Value::Float(168.0)),
+            [0xcb, 0x40, 0x65, 0, 0, 0, 0, 0, 0]
+        );
+        assert_eq!(
+            encode_value(&Value::Float(1.5)),
+            [0xcb, 0x3f, 0xf8, 0, 0, 0, 0, 0, 0]
+        );
     }
 
     #[test]

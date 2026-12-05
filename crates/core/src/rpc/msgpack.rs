@@ -7,6 +7,8 @@ pub enum Value {
     Nil,
     Bool(bool),
     Int(i64),
+    /// Always written as float 64.
+    Float(f64),
     Str(String),
     Array(Vec<Value>),
     Map(Vec<(Value, Value)>),
@@ -252,6 +254,10 @@ pub fn encode(value: &Value, out: &mut Vec<u8>) {
         Value::Nil => out.push(0xc0),
         Value::Bool(b) => out.push(if *b { 0xc3 } else { 0xc2 }),
         Value::Int(n) => encode_int(*n, out),
+        Value::Float(x) => {
+            out.push(0xcb);
+            out.extend(x.to_be_bytes());
+        }
         Value::Str(s) => {
             head(out, s.len(), (0xa0, 32), Some(0xd9), 0xda, 0xdb);
             out.extend(s.as_bytes());

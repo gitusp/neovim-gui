@@ -11,7 +11,7 @@ use std::rc::Rc;
 use std::sync::Once;
 
 use neovim_gui_core::font::{self, FontSpec};
-use neovim_gui_core::image::{self, Piece};
+use neovim_gui_core::image::{self, Notification, Piece};
 use neovim_gui_core::input::{self, Effect, Input, KeyDown, Route};
 use neovim_gui_core::keys::{self, KeyEvent, Mods};
 use neovim_gui_core::rpc::{self, Decoder, Message, Request};
@@ -162,17 +162,21 @@ struct Scenario {
     step: Vec<ScenarioStep>,
     #[serde(default)]
     probe: Vec<Probe>,
+    #[serde(default)]
+    notification: Vec<NotificationSpec>,
 }
 
 /// A `[[step]]` table holds exactly one of these keys.
 #[derive(Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 enum ScenarioStep {
     Input(String),
     Command(String),
     Lua(IgnoredAny),
     Resize([u16; 2]),
     Open(Vec<String>),
+    ImageLoaded { id: u16, width: f64, height: f64 },
+    ImageFailed { id: u16, error: String },
 }
 
 impl ScenarioStep {
@@ -187,8 +191,26 @@ impl ScenarioStep {
                 rows: *rows,
             }),
             ScenarioStep::Open(paths) => Some(Request::Open(paths.clone())),
+            ScenarioStep::ImageLoaded { id, width, height } => Some(Request::ImageLoaded {
+                id: *id,
+                width: *width,
+                height: *height,
+            }),
+            ScenarioStep::ImageFailed { id, error } => Some(Request::ImageFailed {
+                id: *id,
+                error: error.clone(),
+            }),
         }
     }
+}
+
+/// What image::notification reads from the messages of one step, in the form `"load ID PATH"` or
+/// `"unload ID"` (testing.md 「scenario.toml」).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NotificationSpec {
+    step: usize,
+    expect: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -429,6 +451,20 @@ fn screen(ui: &Ui) -> String {
     out
 }
 
+/// The bytes of each recorded step, from 00.msgpack on.
+fn recorded(dir: &Path) -> Vec<Vec<u8>> {
+    let mut steps = Vec::new();
+    while let Ok(bytes) = fs::read(dir.join(format!("{:02}.msgpack", steps.len()))) {
+        steps.push(bytes);
+    }
+    let name = dir.file_name().unwrap().to_string_lossy();
+    assert!(
+        !steps.is_empty(),
+        "{name}: no recordings. Run python3 tools/golden/golden.py record {name}"
+    );
+    steps
+}
+
 fn scenario_dirs() -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = fs::read_dir(golden().join("redraw"))
         .expect("golden/redraw")
@@ -466,21 +502,12 @@ fn redraw() {
     for dir in scenario_dirs() {
         let name = dir.file_name().unwrap().to_string_lossy().into_owned();
         let scenario: Scenario = load(&dir.join("scenario.toml"));
-        let mut steps = Vec::new();
-        let mut screens = Vec::new();
-        while let Ok(bytes) = fs::read(dir.join(format!("{:02}.msgpack", steps.len()))) {
-            let path = dir.join(format!("{:02}.screen", steps.len()));
-            screens.push(
-                fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display())),
-            );
-            steps.push(bytes);
-        }
-        assert!(
-            !steps.is_empty(),
-            "{name}: no recordings. Run python3 tools/golden/golden.py record {name}"
-        );
-        let steps = Rc::new(steps);
-        for (step, expected) in screens.into_iter().enumerate() {
+        let steps = Rc::new(recorded(&dir));
+        let screens = (0..steps.len()).map(|step| {
+            let path = dir.join(format!("{step:02}.screen"));
+            fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+        });
+        for (step, expected) in screens.enumerate() {
             for (label, chunk) in [("1 byte", Some(1)), ("7 bytes", Some(7)), ("whole", None)] {
                 let steps = steps.clone();
                 cases.push(case(
@@ -514,6 +541,49 @@ fn redraw() {
         }
     }
     run("redraw", cases);
+}
+
+// ---------------------------------------------------------------- notification
+
+fn notification_text(notification: Notification) -> String {
+    match notification {
+        Notification::Load { id, path } => format!("load {id} {path}"),
+        Notification::Unload { id } => format!("unload {id}"),
+    }
+}
+
+#[test]
+fn notification() {
+    let mut cases = Vec::new();
+    for dir in scenario_dirs() {
+        let name = dir.file_name().unwrap().to_string_lossy().into_owned();
+        let scenario: Scenario = load(&dir.join("scenario.toml"));
+        let steps = recorded(&dir);
+        let mut expected = vec![Vec::new(); steps.len()];
+        for (i, spec) in scenario.notification.into_iter().enumerate() {
+            assert!(
+                spec.step < steps.len(),
+                "{name}: notification {i} names step {} that was not recorded",
+                spec.step
+            );
+            expected[spec.step].extend(spec.expect);
+        }
+        for (step, (bytes, expected)) in steps.into_iter().zip(expected).enumerate() {
+            cases.push(case(
+                format!("{name} {step:02}"),
+                expected.join("\n"),
+                move || {
+                    let read: Vec<String> = decoder(&bytes)
+                        .messages()
+                        .filter_map(|msg| image::notification(&msg))
+                        .map(notification_text)
+                        .collect();
+                    read.join("\n")
+                },
+            ));
+        }
+    }
+    run("notification", cases);
 }
 
 // ---------------------------------------------------------------- requests

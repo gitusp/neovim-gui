@@ -542,6 +542,13 @@ MODE_LETTERS = {
 }
 # During a :confirm query the last mode_change is cmdline_normal, and nvim_get_mode() gives "r?".
 CONFIRM_MODES = ("cmdline_normal", "r?")
+
+
+def image_reply(data):
+    """The User autocmd NeovimGuiImage that answers a load (spec.md, nvim に送る要求)."""
+    return ("nvim_exec_autocmds", ["User", {"pattern": "NeovimGuiImage", "data": data}])
+
+
 # The method and params that each kind of step sends, from the value written in the step.
 STEP_REQUESTS = {
     "input": lambda keys: ("nvim_input", [keys]),
@@ -549,6 +556,8 @@ STEP_REQUESTS = {
     "lua": lambda code: ("nvim_exec_lua", [code, []]),
     "resize": lambda size: ("nvim_ui_try_resize", list(size)),
     "open": lambda paths: ("nvim_exec_lua", [OPEN.read_text(), [paths]]),
+    "image_loaded": lambda r: image_reply({"id": r["id"], "width": float(r["width"]), "height": float(r["height"])}),
+    "image_failed": lambda r: image_reply({"id": r["id"], "error": r["error"]}),
 }
 COLOR_FIELDS = ("foreground", "background", "special")
 FLAG_FIELDS = ("bold", "italic", "underline", "undercurl", "strikethrough", "reverse", "dim", "conceal", "overline")
@@ -557,11 +566,14 @@ FLAG_FIELDS = ("bold", "italic", "underline", "undercurl", "strikethrough", "rev
 SCALE_PREFIX = "NeovimGuiScale"
 SCALE_PERCENTS = set(range(50, 100)) | set(range(101, 201))
 FLAG_KEYS = {"underline": ("underline", "underdouble", "underdotted", "underdashed"), "reverse": ("reverse", "standout")}
-# The group name that marks an image cell, and the cell's text: a space and 8 marks, each two a
-# number in base 112 with the high digit first, U+0300 + d for the digit d (spec.md, 画像の印).
+# The group name that marks an image cell. The cell's text is a space and 8 marks, two to a number
+# in base 112 with the high digit first, and U+0300 + d is the digit d (spec.md, 画像の印).
 IMAGE_NAME = "NeovimGuiImage"
 FIRST_MARK = 0x300
 MARK_BASE = 112
+# The notifications that a plugin sends to the GUI's channel, and the ids they take (spec.md, 読み込み).
+IMAGE_METHODS = ("neovim_gui_image_load", "neovim_gui_image_unload")
+IMAGE_IDS = range(MARK_BASE * MARK_BASE)
 
 
 def screen_text(cols, rows, cursor, mode, cmdtype, guifont, linespace, grid):
@@ -593,6 +605,20 @@ def startup(nv, cols, rows):
     index = nv.wait_response(nv.request("nvim_get_api_info"))
     channel = nv.msgs[index][3][0]
     nv.wait_quiet(nv.request("nvim_exec_lua", CMDTYPE_HOOK.read_text(), [channel]))
+
+
+def image_notification(msg):
+    """The [[notification]] form of the load or unload that msg asks for, or None (spec.md, 読み込み)."""
+    if msg[0] != 2 or msg[1] not in IMAGE_METHODS:
+        return None
+    params = msg[2]
+    if not params or type(params[0]) is not int or params[0] not in IMAGE_IDS:
+        return None
+    if msg[1] == "neovim_gui_image_unload":
+        return f"unload {params[0]}"
+    if len(params) < 2 or not isinstance(params[1], str):
+        return None
+    return f"load {params[0]} {params[1]}"
 
 
 def check_probe(probe, replay):
@@ -630,9 +656,12 @@ def record_scenario(name):
     cols, rows = sc["size"]
     steps = [("startup", [cols, rows])] + [step_request(s) for s in sc.get("step", [])]
     probes = sc.get("probe", [])
-    for p in probes:
+    notifications = [[] for _ in steps]
+    for p in probes + sc.get("notification", []):
         if not 0 <= p["step"] < len(steps):
-            raise Fail(f"probe step {p['step']} does not exist")
+            raise Fail(f"probe or notification step {p['step']} does not exist")
+    for n in sc.get("notification", []):
+        notifications[n["step"]] += n["expect"]
     files = {}
     replay = Replay()
     with Nvim(sc.get("args", [])) as nv:
@@ -653,6 +682,9 @@ def record_scenario(name):
                 _, start = unpack(nv.data, start + len(data))
                 replay.feed(data)
                 errors = compare(replay, oracle)
+                read = [n for n in map(image_notification, unpack_all(data)) if n is not None]
+                if read != notifications[index]:
+                    errors.append(f"notifications: scenario {notifications[index]}, nvim {read}")
                 for i, probe in enumerate(probes):
                     if probe["step"] == index:
                         errors += [f"probe {i}: {e}" for e in check_probe(probe, replay)]
