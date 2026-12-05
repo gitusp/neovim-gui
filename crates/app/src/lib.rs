@@ -1,6 +1,7 @@
 mod atlas;
 mod font;
 mod frame;
+mod image;
 mod nvim;
 mod preedit;
 mod renderer;

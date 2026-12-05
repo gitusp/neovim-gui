@@ -72,6 +72,7 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
 ] }
 objc2-metal = { version = "0.3", default-features = false, features = [
 	"std",
+	"MTLBlitCommandEncoder",
 	"MTLBuffer",
 	"MTLCommandBuffer",
 	"MTLCommandEncoder",
@@ -101,7 +102,10 @@ unicode-width = "0.2"
 [dev-dependencies]
 dispatch2 = { version = "0.3", default-features = false, features = ["objc2"] }
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSGraphicsContext"] }
-objc2-core-graphics = { version = "0.3", default-features = false, features = ["CGWindow"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = [
+	"CGPDFContext",
+	"CGWindow",
+] }
 objc2-foundation = { version = "0.3", default-features = false, features = [
 	"NSAppleEventDescriptor",
 	"NSDate",
