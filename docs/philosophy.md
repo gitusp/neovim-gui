@@ -8,7 +8,7 @@ macOS 専用の、ほぼ何もしない Neovim GUI を作る。
 
 今までは WezTerm の中で nvim を使ってきた。これからは逆に、nvim を主役にして、terminal は nvim の `:terminal` で使う。タブ、分割、terminal、色、カーソルの形は nvim がすでに持っている。GUI は nvim を画面とキーボードにつなぐだけにする。
 
-ハイライトの属性は、nvim の TUI が terminal に描かせるのと同じ範囲で描く。例外は 2 つある。アニメーションになる `blink` は描かない ([spec.md の描かない属性](spec.md#描かない属性-r44))。倍率の印が付いたセルは、TUI と違い、文字の大きさを変えて描く ([D50](decisions.md#d50-倍率の印はext_hlstate-で届くグループの名前で伝える))。
+ハイライトの属性は、nvim の TUI が terminal に描かせるのと同じ範囲で描く。例外は 3 つある。アニメーションになる `blink` は描かない ([spec.md の描かない属性](spec.md#描かない属性-r44))。倍率の印が付いたセルは、TUI と違い、文字の大きさを変えて描く ([D50](decisions.md#d50-倍率の印はext_hlstate-で届くグループの名前で伝える))。画像の印が付いたセルは、文字と線の代わりに、画像の切れ端を描く ([spec.md の描き方](spec.md#描き方-r107-r108-r1010))。
 
 ## GUI を作る理由は 2 つ
 
