@@ -1,5 +1,7 @@
+use std::mem;
+
 use neovim_gui_core::input::{Effect, Input};
-use neovim_gui_core::rpc::{Decoder, Message, Request, Value};
+use neovim_gui_core::rpc::{Decoder, Message, Request};
 use neovim_gui_core::ui::{Ui, flushes};
 
 use crate::nvim::Nvim;
@@ -11,7 +13,6 @@ const RESENDS: u8 = 2;
 pub struct Session {
     pub nvim: Nvim,
     decoder: Decoder,
-    unhandled: Vec<Message>,
     pub ui: Ui,
     /// Routes keys by the mode and cmdline type that `ui` holds after each message.
     pub input: Input,
@@ -38,7 +39,6 @@ impl Session {
         Session {
             nvim,
             decoder: Decoder::new(),
-            unhandled: Vec::new(),
             ui: Ui::new(),
             input: Input::new(),
             api_info,
@@ -121,31 +121,31 @@ impl Session {
     /// false after handling every message when none of them flushes. Input's effects from the
     /// mode and cmdline type go to `effects`, for the caller to run.
     pub fn until_last_flush(&mut self, effects: &mut Vec<Effect>) -> bool {
-        self.unhandled.extend(self.decoder.by_ref());
-        let last = self.unhandled.iter().rposition(flushes);
-        let upto = last.map_or(self.unhandled.len(), |i| i + 1);
-        let msgs: Vec<Message> = self.unhandled.drain(..upto).collect();
-        for msg in msgs {
-            self.handle(msg, effects);
+        // The messages borrow the decoder, so it leaves `self` while they are handled.
+        let mut decoder = mem::take(&mut self.decoder);
+        let last = decoder.messages().rposition(|msg| flushes(&msg));
+        let upto = last.map_or(decoder.messages().len(), |i| i + 1);
+        for msg in decoder.messages().take(upto) {
+            self.handle(&msg, effects);
         }
+        decoder.release(upto);
+        self.decoder = decoder;
         last.is_some()
     }
 
-    fn handle(&mut self, msg: Message, effects: &mut Vec<Effect>) {
-        match msg {
+    fn handle(&mut self, msg: &Message<'_>, effects: &mut Vec<Effect>) {
+        match *msg {
             Message::Response { id, result, .. } if Some(id) == self.api_info => {
                 self.api_info = None;
-                if let Value::Array(info) = result
-                    && let Some(&Value::Int(channel)) = info.first()
-                {
+                if let Some(channel) = result.items().and_then(|mut info| info.next()?.as_int()) {
                     self.nvim.send(&Request::InstallCmdtypeHook { channel });
                 }
             }
             Message::Response { id, .. } if Some(id) == self.resize => self.resize = None,
             Message::Request { id, .. } => self.nvim.refuse(id),
-            msg => {
-                let flushed = self.ui.handle(&msg);
-                if matches!(&msg, Message::Notification { method, .. } if method == "redraw") {
+            _ => {
+                let flushed = self.ui.handle(msg);
+                if matches!(msg, Message::Notification { method, .. } if method == "redraw") {
                     self.at_flush = flushed;
                 }
                 // spec.md 「スレッド」 step 4.
@@ -252,9 +252,10 @@ mod tests {
                 };
                 decoder.push(&bytes);
                 self.session.push(&bytes);
-                for msg in decoder.by_ref() {
+                for msg in decoder.messages() {
                     over |= done(&msg);
                 }
+                decoder.release(decoder.messages().len());
             }
         }
 

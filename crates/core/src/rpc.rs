@@ -1,60 +1,74 @@
 mod msgpack;
 
-pub use msgpack::Value;
+use std::borrow::Cow;
+use std::{mem, slice};
+
+pub use msgpack::{Entries, Items, Value, ValueRef};
 
 const CMDTYPE_HOOK_LUA: &str = include_str!("cmdtype_hook.lua");
 const OPEN_LUA: &str = include_str!("open.lua");
 
-#[derive(Debug, Clone, PartialEq)]
-pub enum Message {
+#[derive(Debug)]
+pub enum Message<'a> {
     Request {
         id: u32,
-        method: String,
-        params: Vec<Value>,
+        method: Cow<'a, str>,
+        params: ValueRef<'a>,
     },
     Response {
         id: u32,
-        error: Value,
-        result: Value,
+        error: ValueRef<'a>,
+        result: ValueRef<'a>,
     },
     Notification {
-        method: String,
-        params: Vec<Value>,
+        method: Cow<'a, str>,
+        params: ValueRef<'a>,
     },
 }
 
-impl Message {
-    fn parse(value: Value) -> Option<Message> {
-        let Value::Array(items) = value else {
-            return None;
-        };
-        let message = match <[Value; 4]>::try_from(items) {
-            Ok([Value::Int(0), id, Value::Str(method), Value::Array(params)]) => Message::Request {
-                id: id.as_int()?,
-                method,
-                params,
+impl<'a> Message<'a> {
+    /// The message that `value` holds, or None when it has none of the three shapes.
+    fn read(value: ValueRef<'a>) -> Option<Message<'a>> {
+        let mut items = value.items()?;
+        let is_array = |value: &ValueRef| value.items().is_some();
+        let message = match (items.len(), items.next()?.as_int::<i64>()?) {
+            (4, 0) => Message::Request {
+                id: items.next()?.as_int()?,
+                method: items.next()?.as_str()?,
+                params: items.next().filter(is_array)?,
             },
-            Ok([Value::Int(1), id, error, result]) => Message::Response {
-                id: id.as_int()?,
-                error,
-                result,
+            (4, 1) => Message::Response {
+                id: items.next()?.as_int()?,
+                error: items.next()?,
+                result: items.next()?,
             },
-            Ok(_) => return None,
-            Err(items) => match <[Value; 3]>::try_from(items) {
-                Ok([Value::Int(2), Value::Str(method), Value::Array(params)]) => {
-                    Message::Notification { method, params }
-                }
-                _ => return None,
+            (3, 2) => Message::Notification {
+                method: items.next()?.as_str()?,
+                params: items.next().filter(is_array)?,
             },
+            _ => return None,
         };
         Some(message)
     }
 }
 
-/// Yields each message once all of its bytes have been pushed, and drops values of any other shape.
+/// Keeps the pushed bytes until their messages are released, and hands out each whole message as
+/// a view over them (D54). Values of any other shape are dropped.
+///
+/// The scan resumes where the last push stopped, so feeding a message one byte at a time costs
+/// the same as feeding it whole.
 #[derive(Default)]
 pub struct Decoder {
-    values: msgpack::Decoder,
+    buf: Vec<u8>,
+    /// The bytes before this are released, and the next push drops them.
+    start: usize,
+    /// Where the top-level value that the scan is in begins.
+    value: usize,
+    scanned: usize,
+    /// How many values the top-level value still holds past `scanned`.
+    pending: usize,
+    /// Where each message that is not released begins.
+    begins: Vec<usize>,
 }
 
 impl Decoder {
@@ -63,17 +77,80 @@ impl Decoder {
     }
 
     pub fn push(&mut self, bytes: &[u8]) {
-        self.values.push(bytes);
+        let start = mem::take(&mut self.start);
+        self.buf.drain(..start);
+        self.value -= start;
+        self.scanned -= start;
+        self.begins.iter_mut().for_each(|begin| *begin -= start);
+        self.buf.extend_from_slice(bytes);
+        self.scan();
+    }
+
+    fn scan(&mut self) {
+        while let Some((len, items)) = msgpack::extent(&self.buf[self.scanned..]) {
+            let end = self.scanned + len;
+            if end > self.buf.len() {
+                return;
+            }
+            self.scanned = end;
+            self.pending = self.pending.saturating_sub(1) + items;
+            if self.pending == 0 {
+                if Message::read(ValueRef(&self.buf[self.value..])).is_some() {
+                    self.begins.push(self.value);
+                }
+                self.value = end;
+            }
+        }
+    }
+
+    /// The whole messages that are not released, in the order they came.
+    pub fn messages(&self) -> Messages<'_> {
+        Messages {
+            buf: &self.buf,
+            begins: self.begins.iter(),
+        }
+    }
+
+    /// Lets the next push drop the first `n` messages, or all of them when fewer are left.
+    pub fn release(&mut self, n: usize) {
+        let n = n.min(self.begins.len());
+        self.start = self.begins.get(n).copied().unwrap_or(self.value);
+        self.begins.drain(..n);
     }
 }
 
-impl Iterator for Decoder {
-    type Item = Message;
+pub struct Messages<'a> {
+    buf: &'a [u8],
+    begins: slice::Iter<'a, usize>,
+}
 
-    fn next(&mut self) -> Option<Message> {
-        self.values.find_map(Message::parse)
+impl<'a> Messages<'a> {
+    fn read(&self, begin: usize) -> Message<'a> {
+        Message::read(ValueRef(&self.buf[begin..])).expect("push keeps only messages")
     }
 }
+
+impl<'a> Iterator for Messages<'a> {
+    type Item = Message<'a>;
+
+    fn next(&mut self) -> Option<Message<'a>> {
+        let &begin = self.begins.next()?;
+        Some(self.read(begin))
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.begins.size_hint()
+    }
+}
+
+impl DoubleEndedIterator for Messages<'_> {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        let &begin = self.begins.next_back()?;
+        Some(self.read(begin))
+    }
+}
+
+impl ExactSizeIterator for Messages<'_> {}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Request {
@@ -143,9 +220,7 @@ pub fn encode(id: u32, request: &Request) -> Vec<u8> {
         str(method),
         Value::Array(params),
     ]);
-    let mut out = Vec::new();
-    msgpack::encode(&message, &mut out);
-    out
+    encode_value(&message)
 }
 
 /// The error answer `[1, id, message, nil]` to nvim's request `id`.
@@ -156,8 +231,13 @@ pub fn encode_error(id: u32, message: &str) -> Vec<u8> {
         Value::Str(message.to_owned()),
         Value::Nil,
     ]);
+    encode_value(&answer)
+}
+
+/// `value` with every part in its shortest msgpack form, as `encode` writes a request.
+pub fn encode_value(value: &Value) -> Vec<u8> {
     let mut out = Vec::new();
-    msgpack::encode(&answer, &mut out);
+    msgpack::encode(value, &mut out);
     out
 }
 
@@ -170,12 +250,69 @@ mod tests {
 
     const CHILD: &str = "NEOVIM_GUI_CORE_TEST_CHILD";
 
-    /// A stack overflow aborts the whole test binary, so the decoding runs in a child process of
-    /// it, on a thread with the 8 MiB stack of the GUI's main thread.
+    /// A message with its values read into `Value`s, so a test can compare it.
+    #[derive(Debug, PartialEq)]
+    enum Read {
+        Request(u32, String, Value),
+        Response(u32, Value, Value),
+        Notification(String, Value),
+    }
+
+    impl From<Message<'_>> for Read {
+        fn from(message: Message<'_>) -> Read {
+            match message {
+                Message::Request { id, method, params } => {
+                    Read::Request(id, method.into_owned(), read(params))
+                }
+                Message::Response { id, error, result } => {
+                    Read::Response(id, read(error), read(result))
+                }
+                Message::Notification { method, params } => {
+                    Read::Notification(method.into_owned(), read(params))
+                }
+            }
+        }
+    }
+
+    /// What `value`'s accessors read, with Nil for a value that none of them reads.
+    fn read(value: ValueRef) -> Value {
+        if let Some(n) = value.as_int() {
+            Value::Int(n)
+        } else if let Some(b) = value.as_bool() {
+            Value::Bool(b)
+        } else if let Some(s) = value.as_str() {
+            Value::Str(s.into_owned())
+        } else if let Some(items) = value.items() {
+            Value::Array(items.map(read).collect())
+        } else if let Some(entries) = value.entries() {
+            Value::Map(entries.map(|(k, v)| (read(k), read(v))).collect())
+        } else {
+            Value::Nil
+        }
+    }
+
+    /// Pushes each piece, and reads and releases the messages that are whole after it.
+    fn read_pieces<'b>(pieces: impl IntoIterator<Item = &'b [u8]>) -> Vec<Read> {
+        let mut decoder = Decoder::new();
+        let mut messages = Vec::new();
+        for piece in pieces {
+            decoder.push(piece);
+            messages.extend(decoder.messages().map(Read::from));
+            decoder.release(decoder.messages().len());
+        }
+        messages
+    }
+
+    fn s(text: &str) -> Value {
+        Value::Str(text.to_owned())
+    }
+
+    /// A stack overflow aborts the whole test binary, so the reading runs in a child process of
+    /// it, on a thread with a stack far too small for a recursion 100,000 deep.
     #[test]
-    fn a_value_past_64_levels_ends_in_nil_and_leaves_the_stack_alone() {
+    fn values_nested_100_000_deep_read_without_overflowing_the_stack() {
         if env::var_os(CHILD).is_none() {
-            let name = "rpc::tests::a_value_past_64_levels_ends_in_nil_and_leaves_the_stack_alone";
+            let name = "rpc::tests::values_nested_100_000_deep_read_without_overflowing_the_stack";
             let child = Command::new(env::current_exe().unwrap())
                 .args([name, "--exact"])
                 .env(CHILD, "1")
@@ -190,41 +327,39 @@ mod tests {
             );
             return;
         }
-        let e_with_two_params = [0x93, 0x02, 0xa1, b'e', 0x92];
-        let arrays_of_one = vec![0x91; 100_000];
-        let map_k_to_v = [0x81, 0xa1, b'k', 0xa1, b'v'];
-        let seven = [0x07];
-        let g_with_one_param = [0x93, 0x02, 0xa1, b'g', 0x91];
-        let empty_array_in_62 = [&[0x91; 62][..], &[0x90]].concat();
-        let bytes = [
-            &e_with_two_params[..],
-            &arrays_of_one,
-            &map_k_to_v,
-            &seven,
-            &g_with_one_param,
-            &empty_array_in_62,
-        ]
-        .concat();
+        // D32's probe: a list wrapped 100,000 times, here around {k: v}.
+        let deep = [&[0x91; 100_000][..], &[0x81, 0xa1, b'k', 0xa1, b'v']].concat();
+        let e_with_deep_and_seven = [&[0x93, 0x02, 0xa1, b'e', 0x92][..], &deep, &[0x07]].concat();
+        let request_5_with_deep = [&[0x94, 0x00, 0x05, 0xa1, b'r', 0x91][..], &deep].concat();
+        let bytes = [e_with_deep_and_seven, request_5_with_deep].concat();
         let decode = move || {
             let mut decoder = Decoder::new();
             decoder.push(&bytes);
-            let messages: Vec<Message> = decoder.collect();
-            // The notification and its params are levels 1 and 2, so 62 arrays stay.
-            let kept = (0..62).fold(Value::Nil, |inner, _| Value::Array(vec![inner]));
-            let notification = |method: &str, params| Message::Notification {
-                method: method.to_owned(),
-                params,
+            let mut messages = decoder.messages();
+            assert_eq!(messages.len(), 2);
+            let Some(Message::Notification { method, params }) = messages.next() else {
+                panic!("the first message is not a notification");
             };
+            assert_eq!(method, "e");
+            let mut params = params.items().unwrap();
+            let mut inner = params.next().unwrap();
+            for _ in 0..100_000 {
+                inner = inner.items().unwrap().next().unwrap();
+            }
+            let (k, v) = inner.entries().unwrap().next().unwrap();
             assert_eq!(
-                messages,
-                [
-                    notification("e", vec![kept.clone(), Value::Int(7)]),
-                    notification("g", vec![kept])
-                ]
+                (k.as_str().unwrap(), v.as_str().unwrap()),
+                ("k".into(), "v".into())
             );
+            assert_eq!(params.next().unwrap().as_int(), Some(7));
+            let Some(Message::Request { id, method, params }) = messages.next() else {
+                panic!("the second message is not a request");
+            };
+            assert_eq!((id, &*method), (5, "r"));
+            assert!(params.items().unwrap().next().unwrap().items().is_some());
         };
         thread::Builder::new()
-            .stack_size(8 << 20)
+            .stack_size(64 << 10)
             .spawn(decode)
             .unwrap()
             .join()
@@ -247,31 +382,196 @@ mod tests {
             &[0x94, 0x00, 0x05, 0xa1, b'm', 0x90],
         ]
         .concat();
-        let expected = vec![
-            Message::Notification {
-                method: "redraw".to_owned(),
-                params: vec![Value::Array(vec![Value::Str("flush".to_owned())])],
-            },
-            Message::Response {
-                id: 1,
-                error: Value::Nil,
-                result: Value::Array(vec![Value::Int(1), Value::Map(vec![])]),
-            },
-            Message::Request {
-                id: 5,
-                method: "m".to_owned(),
-                params: vec![],
-            },
+        let expected = [
+            Read::Notification(
+                "redraw".to_owned(),
+                Value::Array(vec![Value::Array(vec![s("flush")])]),
+            ),
+            Read::Response(
+                1,
+                Value::Nil,
+                Value::Array(vec![Value::Int(1), Value::Map(vec![])]),
+            ),
+            Read::Request(5, "m".to_owned(), Value::Array(vec![])),
         ];
         for chunk in [1, 2, 7, bytes.len()] {
-            let mut decoder = Decoder::new();
-            let mut messages = Vec::new();
-            for piece in bytes.chunks(chunk) {
-                decoder.push(piece);
-                messages.extend(&mut decoder);
-            }
-            assert_eq!(messages, expected, "fed {chunk} bytes at a time");
+            assert_eq!(
+                read_pieces(bytes.chunks(chunk)),
+                expected,
+                "fed {chunk} bytes at a time"
+            );
         }
+    }
+
+    #[test]
+    fn a_message_split_between_two_pushes_at_any_byte_reads_the_same() {
+        let messages = [
+            Value::Array(vec![
+                Value::Int(2),
+                s("redraw"),
+                Value::Array(vec![Value::Array(vec![
+                    s("grid_line"),
+                    Value::Array(vec![
+                        Value::Int(1),
+                        Value::Int(0),
+                        Value::Int(300),
+                        Value::Array(vec![Value::Array(vec![s("é"), Value::Int(70_000)])]),
+                    ]),
+                ])]),
+            ]),
+            Value::Array(vec![
+                Value::Int(1),
+                Value::Int(2),
+                Value::Nil,
+                Value::Map(vec![(s("k"), Value::Bool(true))]),
+            ]),
+        ];
+        let bytes: Vec<u8> = messages.iter().flat_map(encode_value).collect();
+        let whole = read_pieces([&bytes[..]]);
+        assert_eq!(whole.len(), 2);
+        for at in 0..=bytes.len() {
+            let (front, back) = bytes.split_at(at);
+            assert_eq!(read_pieces([front, back]), whole, "split at byte {at}");
+        }
+    }
+
+    #[test]
+    fn release_drops_the_first_n_messages_and_messages_keeps_the_rest_in_order() {
+        let message = |n: i64| {
+            encode_value(&Value::Array(vec![
+                Value::Int(2),
+                s("m"),
+                Value::Array(vec![Value::Int(n)]),
+            ]))
+        };
+        let param = |message: Message| match message {
+            Message::Notification { params, .. } => params.items()?.next()?.as_int::<i64>(),
+            _ => None,
+        };
+        let params =
+            |decoder: &Decoder| -> Vec<Option<i64>> { decoder.messages().map(param).collect() };
+        let mut decoder = Decoder::new();
+        decoder.push(&[message(1), message(2), message(3)].concat());
+        decoder.release(0);
+        assert_eq!(params(&decoder), [Some(1), Some(2), Some(3)]);
+        let back: Vec<_> = decoder.messages().rev().map(param).collect();
+        assert_eq!(back, [Some(3), Some(2), Some(1)]);
+        decoder.release(1);
+        let fourth = message(4);
+        let (front, rest) = fourth.split_at(2);
+        decoder.push(front);
+        assert_eq!(params(&decoder), [Some(2), Some(3)]);
+        decoder.release(5);
+        assert_eq!(params(&decoder), []);
+        decoder.push(rest);
+        assert_eq!(params(&decoder), [Some(4)]);
+    }
+
+    #[test]
+    fn reads_every_format_however_the_bytes_are_split() {
+        // Nil stands for a value that no accessor reads.
+        let cases: Vec<(Vec<u8>, Value)> = vec![
+            (vec![0x05], Value::Int(5)),
+            (vec![0xff], Value::Int(-1)),
+            (vec![0xc0], Value::Nil),
+            (vec![0xc2], Value::Bool(false)),
+            (vec![0xc3], Value::Bool(true)),
+            (vec![0xcc, 0xff], Value::Int(255)),
+            (vec![0xcd, 0x01, 0x00], Value::Int(256)),
+            (vec![0xce, 0x00, 0x01, 0x00, 0x00], Value::Int(65536)),
+            (vec![0xcf, 0, 0, 0, 1, 0, 0, 0, 0], Value::Int(1 << 32)),
+            (vec![0xd0, 0x80], Value::Int(-128)),
+            (vec![0xd1, 0xff, 0x7f], Value::Int(-129)),
+            (vec![0xd2, 0xff, 0xff, 0x7f, 0xff], Value::Int(-32769)),
+            (
+                vec![0xd3, 0xff, 0xff, 0xff, 0xff, 0x7f, 0xff, 0xff, 0xff],
+                Value::Int(-2147483649),
+            ),
+            (vec![0xca, 0x3f, 0xc0, 0, 0], Value::Nil),
+            (vec![0xcb, 0xbf, 0xf8, 0, 0, 0, 0, 0, 0], Value::Nil),
+            (vec![0xa3, b'a', 0xc3, 0xa9], s("aé")),
+            (vec![0xa1, 0xff], s("\u{fffd}")),
+            (vec![0xd9, 0x01, b'b'], s("b")),
+            (vec![0xda, 0x00, 0x01, b'c'], s("c")),
+            (vec![0xdb, 0, 0, 0, 1, b'd'], s("d")),
+            (vec![0xc4, 0x01, 0x07], Value::Nil),
+            (vec![0xc5, 0x00, 0x01, 0x08], Value::Nil),
+            (vec![0xc6, 0, 0, 0, 1, 0x09], Value::Nil),
+            (vec![0xd4, 0x01, 0xaa], Value::Nil),
+            (vec![0xd5, 0x02, 1, 2], Value::Nil),
+            (vec![0xd6, 0x03, 1, 2, 3, 4], Value::Nil),
+            (vec![0xd7, 0x04, 1, 2, 3, 4, 5, 6, 7, 8], Value::Nil),
+            ([vec![0xd8, 0xfb], (1..=16).collect()].concat(), Value::Nil),
+            (vec![0xc7, 0x01, 0xfe, 0x0a], Value::Nil),
+            (vec![0xc8, 0x00, 0x01, 0x06, 0x0b], Value::Nil),
+            (vec![0xc9, 0, 0, 0, 1, 0x07, 0x0c], Value::Nil),
+            (vec![0x90], Value::Array(vec![])),
+            (vec![0x80], Value::Map(vec![])),
+            (
+                vec![0x92, 0x91, 0x91, 0x01, 0x02],
+                Value::Array(vec![
+                    Value::Array(vec![Value::Array(vec![Value::Int(1)])]),
+                    Value::Int(2),
+                ]),
+            ),
+            (
+                vec![0xdc, 0x00, 0x02, 0xc0, 0x90],
+                Value::Array(vec![Value::Nil, Value::Array(vec![])]),
+            ),
+            (vec![0xdd, 0, 0, 0, 1, 0xc0], Value::Array(vec![Value::Nil])),
+            (
+                vec![0x81, 0xa1, b'k', 0x80],
+                Value::Map(vec![(s("k"), Value::Map(vec![]))]),
+            ),
+            (
+                vec![0xde, 0x00, 0x01, 0x01, 0x02],
+                Value::Map(vec![(Value::Int(1), Value::Int(2))]),
+            ),
+            (
+                vec![0xdf, 0, 0, 0, 1, 0xc3, 0x91, 0xc2],
+                Value::Map(vec![(
+                    Value::Bool(true),
+                    Value::Array(vec![Value::Bool(false)]),
+                )]),
+            ),
+        ];
+        // The cases are the params of one notification, so each is found by skipping the ones
+        // before it.
+        let count = u16::try_from(cases.len()).unwrap().to_be_bytes();
+        let head = [0x93, 0x02, 0xa1, b'm', 0xdc, count[0], count[1]];
+        let bytes: Vec<u8> = head
+            .into_iter()
+            .chain(cases.iter().flat_map(|(b, _)| b.clone()))
+            .collect();
+        let params = Value::Array(cases.into_iter().map(|(_, v)| v).collect());
+        let expected = [Read::Notification("m".to_owned(), params)];
+        for chunk in [1, 2, 3, 7, bytes.len()] {
+            assert_eq!(
+                read_pieces(bytes.chunks(chunk)),
+                expected,
+                "fed {chunk} bytes at a time"
+            );
+        }
+    }
+
+    #[test]
+    fn a_uint64_reads_as_int_up_to_i64_max_and_not_above() {
+        let uint64 = |n: u64| [&[0xcf][..], &n.to_be_bytes()].concat();
+        let bytes = [
+            &[0x93, 0x02, 0xa1, b'm', 0x94][..],
+            &uint64(i64::MAX as u64),
+            &uint64(1 << 63),
+            &uint64(u64::MAX),
+            &[0x07],
+        ]
+        .concat();
+        let mut decoder = Decoder::new();
+        decoder.push(&bytes);
+        let Some(Message::Notification { params, .. }) = decoder.messages().next() else {
+            panic!("no notification");
+        };
+        let ints: Vec<Option<i64>> = params.items().unwrap().map(ValueRef::as_int).collect();
+        assert_eq!(ints, [Some(i64::MAX), None, None, Some(7)]);
     }
 
     #[test]

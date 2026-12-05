@@ -357,7 +357,7 @@ mod tests {
     use std::sync::mpsc::RecvTimeoutError;
     use std::time::Duration;
 
-    use neovim_gui_core::rpc::{Decoder, Message, Value};
+    use neovim_gui_core::rpc::{Decoder, Message, ValueRef};
 
     use super::*;
 
@@ -374,14 +374,17 @@ mod tests {
                 Ok(Output::Exited(_)) => panic!("nvim exited before it sent getcwd()"),
                 Err(_) => panic!("no getcwd() from nvim within 10 s"),
             }
-            for msg in decoder.by_ref() {
+            for msg in decoder.messages() {
                 if let Message::Notification { method, params } = msg
                     && method == "cwd"
-                    && let [Value::Str(dir)] = &params[..]
+                    && let Some(params) = params.items()
+                    && let [dir] = params.collect::<Vec<ValueRef>>()[..]
+                    && let Some(dir) = dir.as_str()
                 {
-                    return PathBuf::from(dir);
+                    return PathBuf::from(&*dir);
                 }
             }
+            decoder.release(decoder.messages().len());
         }
     }
 
@@ -414,6 +417,7 @@ mod tests {
         }
         assert!(
             decoder
+                .messages()
                 .any(|msg| matches!(msg, Message::Notification { method, .. } if method == "bye")),
             "bye arrives before Exited"
         );

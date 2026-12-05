@@ -314,10 +314,21 @@ impl Renderer {
 
 #[cfg(test)]
 mod tests {
-    use neovim_gui_core::rpc::{Message, Value};
+    use neovim_gui_core::rpc::{self, Decoder, Value};
 
     use super::*;
     use crate::frame::{Glyphs, Kind};
+
+    /// Hands `ui` a redraw notification with `params`.
+    fn redraw(ui: &mut Ui, params: Vec<Value>) {
+        let redraw = Value::Str("redraw".to_owned());
+        let msg = Value::Array(vec![Value::Int(2), redraw, Value::Array(params)]);
+        let mut decoder = Decoder::new();
+        decoder.push(&rpc::encode_value(&msg));
+        for msg in decoder.messages() {
+            ui.handle(&msg);
+        }
+    }
 
     /// A flushed grid 100 columns wide and 3 rows high, with `texts` one per cell from the top
     /// left, and the cursor there.
@@ -340,10 +351,7 @@ mod tests {
         params.push(event("grid_cursor_goto", vec![int(1), int(0), int(0)]));
         params.push(event("flush", vec![]));
         let mut ui = Ui::new();
-        ui.handle(&Message::Notification {
-            method: "redraw".to_owned(),
-            params,
-        });
+        redraw(&mut ui, params);
         ui
     }
 
@@ -494,10 +502,10 @@ mod tests {
         let colors = [0xffffff, 0xff00ff, 0xff0000, 0, 0]
             .map(Value::Int)
             .to_vec();
-        ui.handle(&Message::Notification {
-            method: "redraw".to_owned(),
-            params: vec![event("default_colors_set", colors), event("flush", vec![])],
-        });
+        redraw(
+            &mut ui,
+            vec![event("default_colors_set", colors), event("flush", vec![])],
+        );
         renderer.draw(&ui, None);
         assert_eq!(
             layer.backgroundColor().as_deref(),

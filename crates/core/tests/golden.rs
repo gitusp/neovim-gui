@@ -423,9 +423,10 @@ fn replay(steps: &[Vec<u8>], last: usize, chunk: Option<usize>) -> Ui {
     let mut ui = Ui::new();
     let mut feed = |bytes: &[u8]| {
         decoder.push(bytes);
-        for msg in decoder.by_ref() {
+        for msg in decoder.messages() {
             ui.handle(&msg);
         }
+        decoder.release(decoder.messages().len());
     };
     for bytes in &steps[..=last] {
         match chunk {
@@ -498,15 +499,16 @@ fn read(path: &Path) -> Vec<u8> {
     fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
 }
 
-fn messages(bytes: &[u8]) -> Vec<Message> {
+/// A decoder that holds every message of `bytes`.
+fn decoder(bytes: &[u8]) -> Decoder {
     let mut decoder = Decoder::new();
     decoder.push(bytes);
-    decoder.collect()
+    decoder
 }
 
 fn request_ids(bytes: &[u8]) -> Vec<u32> {
-    messages(bytes)
-        .into_iter()
+    decoder(bytes)
+        .messages()
         .filter_map(|message| match message {
             Message::Request { id, .. } => Some(id),
             _ => None,
@@ -516,17 +518,12 @@ fn request_ids(bytes: &[u8]) -> Vec<u32> {
 
 /// The channel number: the first element of the result of the response to `id`.
 fn channel(replies: &[u8], id: u32) -> i64 {
-    messages(replies)
-        .into_iter()
+    decoder(replies)
+        .messages()
         .find_map(|message| match message {
             Message::Response {
-                id: reply,
-                result: rpc::Value::Array(items),
-                ..
-            } if reply == id => match items.first() {
-                Some(rpc::Value::Int(channel)) => Some(*channel),
-                _ => None,
-            },
+                id: reply, result, ..
+            } if reply == id => result.items()?.next()?.as_int(),
             _ => None,
         })
         .unwrap_or_else(|| {
@@ -536,8 +533,8 @@ fn channel(replies: &[u8], id: u32) -> i64 {
 
 /// The messages decoded from `bytes`, one per line, then the bytes in hex, 16 to a line.
 fn dump(bytes: &[u8]) -> String {
-    let mut out: String = messages(bytes)
-        .iter()
+    let mut out: String = decoder(bytes)
+        .messages()
         .map(|message| format!("{message:?}\n"))
         .collect();
     for (line, chunk) in bytes.chunks(16).enumerate() {
@@ -1138,11 +1135,11 @@ impl ScaleCase {
             .into_iter()
             .map(|(name, args)| rpc::Value::Array(vec![str(name), rpc::Value::Array(args)]))
             .collect();
+        let redraw = rpc::Value::Array(vec![int(2), str("redraw"), rpc::Value::Array(params)]);
         let mut ui = Ui::new();
-        ui.handle(&Message::Notification {
-            method: "redraw".to_owned(),
-            params,
-        });
+        for msg in decoder(&rpc::encode_value(&redraw)).messages() {
+            ui.handle(&msg);
+        }
         ui
     }
 }

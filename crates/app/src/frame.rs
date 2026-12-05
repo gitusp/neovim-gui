@@ -1026,7 +1026,7 @@ mod tests {
     use std::collections::BTreeSet;
     use std::ops::Range;
 
-    use neovim_gui_core::rpc::{Message, Value};
+    use neovim_gui_core::rpc::{self, Decoder, Value};
     use neovim_gui_core::scale;
 
     use unicode_width::UnicodeWidthChar;
@@ -1156,8 +1156,8 @@ mod tests {
         Value::Map(entries.iter().map(|(k, v)| (str(k), v.clone())).collect())
     }
 
-    /// One redraw notification: each event is a name and its argument lists.
-    fn redraw(events: Vec<(&str, Vec<Vec<Value>>)>) -> Message {
+    /// Hands `ui` one redraw notification: each event is a name and its argument lists.
+    fn redraw(ui: &mut Ui, events: Vec<(&str, Vec<Vec<Value>>)>) {
         let batch = |(name, calls): (&str, Vec<Vec<Value>>)| {
             Value::Array(
                 std::iter::once(str(name))
@@ -1165,9 +1165,12 @@ mod tests {
                     .collect(),
             )
         };
-        Message::Notification {
-            method: "redraw".to_owned(),
-            params: events.into_iter().map(batch).collect(),
+        let params = events.into_iter().map(batch).collect();
+        let msg = Value::Array(vec![int(2), str("redraw"), Value::Array(params)]);
+        let mut decoder = Decoder::new();
+        decoder.push(&rpc::encode_value(&msg));
+        for msg in decoder.messages() {
+            ui.handle(&msg);
         }
     }
 
@@ -1194,14 +1197,17 @@ mod tests {
             Value::Array(cells),
             Value::Bool(false),
         ];
-        ui.handle(&redraw(vec![
-            ("grid_resize", vec![vec![int(1), int(4), int(2)]]),
-            ("default_colors_set", vec![colors]),
-            ("hl_attr_define", hls),
-            ("grid_line", vec![line]),
-            ("busy_start", vec![vec![]]),
-            ("flush", vec![vec![]]),
-        ]));
+        redraw(
+            &mut ui,
+            vec![
+                ("grid_resize", vec![vec![int(1), int(4), int(2)]]),
+                ("default_colors_set", vec![colors]),
+                ("hl_attr_define", hls),
+                ("grid_line", vec![line]),
+                ("busy_start", vec![vec![]]),
+                ("flush", vec![vec![]]),
+            ],
+        );
         ui
     }
 
@@ -1209,13 +1215,16 @@ mod tests {
     /// 0 is block, 1 is vertical 25, and 2 is horizontal 20. Entry 3 is a block with attr_id 5.
     /// Entries 4 and 5 are vertical 1 and horizontal 1.
     fn cursor_at(ui: &mut Ui, (row, col): (i64, i64), mode_idx: i64) {
-        ui.handle(&redraw(vec![
-            ("mode_info_set", vec![vec![Value::Bool(true), modes()]]),
-            ("mode_change", vec![vec![str("any"), int(mode_idx)]]),
-            ("grid_cursor_goto", vec![vec![int(1), int(row), int(col)]]),
-            ("busy_stop", vec![vec![]]),
-            ("flush", vec![vec![]]),
-        ]));
+        redraw(
+            ui,
+            vec![
+                ("mode_info_set", vec![vec![Value::Bool(true), modes()]]),
+                ("mode_change", vec![vec![str("any"), int(mode_idx)]]),
+                ("grid_cursor_goto", vec![vec![int(1), int(row), int(col)]]),
+                ("busy_stop", vec![vec![]]),
+                ("flush", vec![vec![]]),
+            ],
+        );
     }
 
     fn modes() -> Value {
@@ -1239,15 +1248,15 @@ mod tests {
     /// What the cursor adds to the frame: the frame minus the same frame under busy_start.
     fn cursor_of(ui: &mut Ui) -> Vec<(Kind, [f32; 4], [f32; 4])> {
         let shown = frame_of(ui, &METRICS, &mut glyphs(METRICS));
-        ui.handle(&redraw(vec![
-            ("busy_start", vec![vec![]]),
-            ("flush", vec![vec![]]),
-        ]));
+        redraw(
+            ui,
+            vec![("busy_start", vec![vec![]]), ("flush", vec![vec![]])],
+        );
         let hidden = frame_of(ui, &METRICS, &mut glyphs(METRICS));
-        ui.handle(&redraw(vec![
-            ("busy_stop", vec![vec![]]),
-            ("flush", vec![vec![]]),
-        ]));
+        redraw(
+            ui,
+            vec![("busy_stop", vec![vec![]]), ("flush", vec![vec![]])],
+        );
         assert_eq!(
             shown[..hidden.len()],
             hidden,
@@ -1801,10 +1810,10 @@ mod tests {
         );
         let below = Value::Array(vec![cell("▀", 0)]);
         let line = vec![int(1), int(1), int(2), below, Value::Bool(false)];
-        ui.handle(&redraw(vec![
-            ("grid_line", vec![line]),
-            ("flush", vec![vec![]]),
-        ]));
+        redraw(
+            &mut ui,
+            vec![("grid_line", vec![line]), ("flush", vec![vec![]])],
+        );
         let rects: Vec<_> = frame_of(&ui, &metrics, &mut glyphs(metrics))
             .iter()
             .map(|i| i.rect)
@@ -1891,11 +1900,14 @@ mod tests {
             })
             .collect();
         let size = vec![int(1), int(cols as i64), int(rows.len() as i64)];
-        ui.handle(&redraw(vec![
-            ("grid_resize", vec![size]),
-            ("grid_line", lines),
-            ("flush", vec![vec![]]),
-        ]));
+        redraw(
+            &mut ui,
+            vec![
+                ("grid_resize", vec![size]),
+                ("grid_line", lines),
+                ("flush", vec![vec![]]),
+            ],
+        );
         ui
     }
 
@@ -2375,17 +2387,20 @@ mod tests {
         let colors = [fg, bg, sp].map(|c| int(c.into()));
         let size = vec![int(1), int(marks[0].len() as i64), int(rows.len() as i64)];
         let mut ui = Ui::new();
-        ui.handle(&redraw(vec![
-            ("grid_resize", vec![size]),
-            (
-                "default_colors_set",
-                vec![[&colors[..], &[int(-1), int(-1)]].concat()],
-            ),
-            ("hl_attr_define", defines),
-            ("grid_line", lines),
-            ("busy_start", vec![vec![]]),
-            ("flush", vec![vec![]]),
-        ]));
+        redraw(
+            &mut ui,
+            vec![
+                ("grid_resize", vec![size]),
+                (
+                    "default_colors_set",
+                    vec![[&colors[..], &[int(-1), int(-1)]].concat()],
+                ),
+                ("hl_attr_define", defines),
+                ("grid_line", lines),
+                ("busy_start", vec![vec![]]),
+                ("flush", vec![vec![]]),
+            ],
+        );
         ui
     }
 

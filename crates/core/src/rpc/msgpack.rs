@@ -1,93 +1,155 @@
+use std::borrow::Cow;
+use std::fmt;
+
+/// A value that the GUI writes.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Value {
     Nil,
     Bool(bool),
     Int(i64),
-    Float(f64),
     Str(String),
-    Bin(Vec<u8>),
     Array(Vec<Value>),
     Map(Vec<(Value, Value)>),
-    Ext(i8, Vec<u8>),
 }
 
-impl Value {
-    pub(crate) fn as_int<T: TryFrom<i64>>(&self) -> Option<T> {
-        match *self {
-            Value::Int(n) => T::try_from(n).ok(),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn as_bool(&self) -> Option<bool> {
-        match *self {
-            Value::Bool(b) => Some(b),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn as_str(&self) -> Option<&str> {
-        match self {
-            Value::Str(s) => Some(s),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn as_array(&self) -> Option<&[Value]> {
-        match self {
-            Value::Array(items) => Some(items),
-            _ => None,
-        }
-    }
-
-    pub(crate) fn as_map(&self) -> Option<&[(Value, Value)]> {
-        match self {
-            Value::Map(entries) => Some(entries),
-            _ => None,
-        }
-    }
-}
-
-/// Yields each top-level value once all of its bytes have been pushed, however they were split.
+/// One msgpack value in bytes that `rpc::Decoder` holds, read only when asked (D54).
 ///
-/// The scan that finds where a value ends resumes where the last push stopped, so feeding a value
-/// one byte at a time costs the same as feeding it whole. Only a finished value is decoded.
-#[derive(Default)]
-pub struct Decoder {
-    buf: Vec<u8>,
-    start: usize,
-    scanned: usize,
-    pending_items: usize,
+/// The slice starts at the value's header and may run past the value's end. Every value in it is
+/// whole, since the decoder hands out only whole messages.
+#[derive(Clone, Copy)]
+pub struct ValueRef<'a>(pub(super) &'a [u8]);
+
+impl ValueRef<'static> {
+    /// A stand-in for a slot that holds no value yet.
+    pub(crate) const NIL: ValueRef<'static> = ValueRef(&[0xc0]);
 }
 
-impl Decoder {
-    pub fn push(&mut self, bytes: &[u8]) {
-        self.buf.drain(..self.start);
-        self.scanned -= self.start;
-        self.start = 0;
-        self.buf.extend_from_slice(bytes);
+impl<'a> ValueRef<'a> {
+    fn head(self) -> (Head, &'a [u8]) {
+        let (head, len) = Head::read(self.0).expect("the decoder saw the whole message");
+        (head, &self.0[len..])
+    }
+
+    pub fn as_int<T: TryFrom<i64>>(self) -> Option<T> {
+        match self.head().0 {
+            Head::Int(n) => T::try_from(n).ok(),
+            _ => None,
+        }
+    }
+
+    pub fn as_bool(self) -> Option<bool> {
+        match self.head().0 {
+            Head::Bool(b) => Some(b),
+            _ => None,
+        }
+    }
+
+    /// The text, borrowed when it is UTF-8, and with U+FFFD for each invalid byte otherwise.
+    pub fn as_str(self) -> Option<Cow<'a, str>> {
+        match self.head() {
+            (Head::Str(n), rest) => Some(String::from_utf8_lossy(&rest[..n])),
+            _ => None,
+        }
+    }
+
+    pub fn items(self) -> Option<Items<'a>> {
+        match self.head() {
+            (Head::Array(n), rest) => Some(Items::new(rest, n)),
+            _ => None,
+        }
+    }
+
+    pub fn entries(self) -> Option<Entries<'a>> {
+        match self.head() {
+            (Head::Map(n), rest) => Some(Entries(Items::new(rest, 2 * n))),
+            _ => None,
+        }
     }
 }
 
-impl Iterator for Decoder {
-    type Item = Value;
+/// The value's own bytes in hex. Printing it as a tree would recurse (D32).
+impl fmt::Debug for ValueRef<'_> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut rest = self.0;
+        skip(&mut rest, 1);
+        let bytes = &self.0[..self.0.len() - rest.len()];
+        f.debug_tuple("ValueRef")
+            .field(&format_args!("{bytes:02x?}"))
+            .finish()
+    }
+}
 
-    fn next(&mut self) -> Option<Value> {
-        loop {
-            let (head, len) = Head::read(&self.buf[self.scanned..])?;
-            let end = self.scanned + len + head.payload();
-            if end > self.buf.len() {
-                return None;
-            }
-            self.scanned = end;
-            self.pending_items = self.pending_items.saturating_sub(1) + head.items();
-            if self.pending_items == 0 {
-                break;
-            }
+/// An array's items. Each step skips the item before it, so an item is found only when asked for.
+pub struct Items<'a> {
+    rest: &'a [u8],
+    left: usize,
+    started: bool,
+}
+
+impl<'a> Items<'a> {
+    fn new(rest: &'a [u8], left: usize) -> Items<'a> {
+        Items {
+            rest,
+            left,
+            started: false,
         }
-        let mut whole = &self.buf[self.start..self.scanned];
-        self.start = self.scanned;
-        Some(decode(&mut whole, 1))
+    }
+
+    /// How many items are left.
+    pub(super) fn len(&self) -> usize {
+        self.left
+    }
+}
+
+impl<'a> Iterator for Items<'a> {
+    type Item = ValueRef<'a>;
+
+    fn next(&mut self) -> Option<ValueRef<'a>> {
+        if self.left == 0 {
+            return None;
+        }
+        if self.started {
+            skip(&mut self.rest, 1);
+        }
+        self.started = true;
+        self.left -= 1;
+        Some(ValueRef(self.rest))
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        (self.left, Some(self.left))
+    }
+}
+
+/// A map's keys and values, read the way `Items` reads an array of twice the length.
+pub struct Entries<'a>(Items<'a>);
+
+impl<'a> Iterator for Entries<'a> {
+    type Item = (ValueRef<'a>, ValueRef<'a>);
+
+    fn next(&mut self) -> Option<(ValueRef<'a>, ValueRef<'a>)> {
+        Some((self.0.next()?, self.0.next()?))
+    }
+}
+
+/// The length of the value at the front of `bytes` without its items, and how many items it has,
+/// with a map's keys and values each counted. None while part of its header is missing.
+pub(super) fn extent(bytes: &[u8]) -> Option<(usize, usize)> {
+    let (head, len) = Head::read(bytes)?;
+    Some(match head {
+        Head::Str(n) | Head::Other(n) => (len + n, 0),
+        Head::Array(n) => (len, n),
+        Head::Map(n) => (len, 2 * n),
+        Head::Nil | Head::Bool(_) | Head::Int(_) => (len, 0),
+    })
+}
+
+/// Moves `input` past `values` whole values, with a loop instead of recursion (D32).
+fn skip(input: &mut &[u8], mut values: usize) {
+    while values > 0 {
+        let (len, items) = extent(input).expect("the decoder saw the whole message");
+        *input = &input[len..];
+        values = values - 1 + items;
     }
 }
 
@@ -95,12 +157,11 @@ enum Head {
     Nil,
     Bool(bool),
     Int(i64),
-    Float(f64),
     Str(usize),
-    Bin(usize),
-    Ext(i8, usize),
     Array(usize),
     Map(usize),
+    /// A float, bin or ext, which no accessor reads, with the length of its payload.
+    Other(usize),
 }
 
 impl Head {
@@ -124,16 +185,19 @@ impl Head {
             0xc3 => (Head::Bool(true), 1),
             0xc4..=0xc6 => {
                 let n = width(0xc4);
-                (Head::Bin(size(n)?), 1 + n)
+                (Head::Other(size(n)?), 1 + n)
             }
+            // The byte after the length is the ext's type.
             0xc7..=0xc9 => {
                 let n = width(0xc7);
-                (Head::Ext(*bytes.get(1 + n)? as i8, size(n)?), 2 + n)
+                (Head::Other(size(n)?), 2 + n)
             }
-            0xca => (Head::Float(f64::from(f32::from_bits(uint(4)? as u32))), 5),
-            0xcb => (Head::Float(f64::from_bits(uint(8)?)), 9),
+            0xca => (Head::Other(4), 1),
+            0xcb => (Head::Other(8), 1),
             0xcc..=0xcf => {
                 let n = width(0xcc);
+                // nvim's Integer is an i64, so nvim never sends a larger uint64 (spec.md 「core の
+                // 公開 API」).
                 let int = i64::try_from(uint(n)?).map_or(Head::Nil, Head::Int);
                 (int, 1 + n)
             }
@@ -142,7 +206,7 @@ impl Head {
                 let unused = 64 - 8 * n;
                 (Head::Int((uint(n)? << unused) as i64 >> unused), 1 + n)
             }
-            0xd4..=0xd8 => (Head::Ext(*bytes.get(1)? as i8, width(0xd4)), 2),
+            0xd4..=0xd8 => (Head::Other(width(0xd4)), 2),
             0xd9..=0xdb => {
                 let n = width(0xd9);
                 (Head::Str(size(n)?), 1 + n)
@@ -158,60 +222,6 @@ impl Head {
             0xe0..=0xff => (Head::Int(i64::from(tag as i8)), 1),
         })
     }
-
-    fn payload(&self) -> usize {
-        match *self {
-            Head::Str(n) | Head::Bin(n) | Head::Ext(_, n) => n,
-            _ => 0,
-        }
-    }
-
-    fn items(&self) -> usize {
-        match *self {
-            Head::Array(n) => n,
-            Head::Map(n) => 2 * n,
-            _ => 0,
-        }
-    }
-}
-
-/// Arrays and maps nest this deep at most in a decoded value, so decoding and dropping one never
-/// recurse further (D32).
-const MAX_DEPTH: usize = 64;
-
-fn decode(input: &mut &[u8], depth: usize) -> Value {
-    let (head, len) = Head::read(input).expect("the scanner saw the whole value");
-    *input = &input[len..];
-    if depth > MAX_DEPTH && matches!(head, Head::Array(_) | Head::Map(_)) {
-        skip(input, head.items());
-        return Value::Nil;
-    }
-    let item = |input: &mut &[u8]| decode(input, depth + 1);
-    match head {
-        Head::Nil => Value::Nil,
-        Head::Bool(b) => Value::Bool(b),
-        Head::Int(n) => Value::Int(n),
-        Head::Float(x) => Value::Float(x),
-        Head::Str(n) => Value::Str(String::from_utf8_lossy(take(input, n)).into_owned()),
-        Head::Bin(n) => Value::Bin(take(input, n).to_vec()),
-        Head::Ext(kind, n) => Value::Ext(kind, take(input, n).to_vec()),
-        Head::Array(n) => Value::Array((0..n).map(|_| item(input)).collect()),
-        Head::Map(n) => Value::Map((0..n).map(|_| (item(input), item(input))).collect()),
-    }
-}
-
-fn skip(input: &mut &[u8], mut items: usize) {
-    while items > 0 {
-        let (head, len) = Head::read(input).expect("the scanner saw the whole value");
-        *input = &input[len + head.payload()..];
-        items = items - 1 + head.items();
-    }
-}
-
-fn take<'a>(input: &mut &'a [u8], n: usize) -> &'a [u8] {
-    let (taken, rest) = input.split_at(n);
-    *input = rest;
-    taken
 }
 
 /// Writes `value` with every part in its shortest msgpack form.
@@ -234,9 +244,6 @@ pub fn encode(value: &Value, out: &mut Vec<u8>) {
                 encode(key, out);
                 encode(value, out);
             }
-        }
-        Value::Float(_) | Value::Bin(_) | Value::Ext(..) => {
-            unreachable!("rpc::encode builds no such value")
         }
     }
 }
@@ -284,113 +291,5 @@ fn head(out: &mut Vec<u8>, n: usize, fix: (u8, usize), tag8: Option<u8>, tag16: 
             out.push(tag32);
             out.extend(n.to_be_bytes());
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::Value::*;
-    use super::*;
-
-    fn s(text: &str) -> Value {
-        Str(text.to_string())
-    }
-
-    #[test]
-    fn decodes_every_format_however_the_bytes_are_split() {
-        let cases: Vec<(Vec<u8>, Value)> = vec![
-            (vec![0x05], Int(5)),
-            (vec![0xff], Int(-1)),
-            (vec![0xc0], Nil),
-            (vec![0xc2], Bool(false)),
-            (vec![0xc3], Bool(true)),
-            (vec![0xcc, 0xff], Int(255)),
-            (vec![0xcd, 0x01, 0x00], Int(256)),
-            (vec![0xce, 0x00, 0x01, 0x00, 0x00], Int(65536)),
-            (vec![0xcf, 0, 0, 0, 1, 0, 0, 0, 0], Int(1 << 32)),
-            (vec![0xd0, 0x80], Int(-128)),
-            (vec![0xd1, 0xff, 0x7f], Int(-129)),
-            (vec![0xd2, 0xff, 0xff, 0x7f, 0xff], Int(-32769)),
-            (
-                vec![0xd3, 0xff, 0xff, 0xff, 0xff, 0x7f, 0xff, 0xff, 0xff],
-                Int(-2147483649),
-            ),
-            (vec![0xca, 0x3f, 0xc0, 0, 0], Float(1.5)),
-            (vec![0xcb, 0xbf, 0xf8, 0, 0, 0, 0, 0, 0], Float(-1.5)),
-            (vec![0xa3, b'a', 0xc3, 0xa9], s("aé")),
-            (vec![0xa1, 0xff], s("\u{fffd}")),
-            (vec![0xd9, 0x01, b'b'], s("b")),
-            (vec![0xda, 0x00, 0x01, b'c'], s("c")),
-            (vec![0xdb, 0, 0, 0, 1, b'd'], s("d")),
-            (vec![0xc4, 0x01, 0x07], Bin(vec![7])),
-            (vec![0xc5, 0x00, 0x01, 0x08], Bin(vec![8])),
-            (vec![0xc6, 0, 0, 0, 1, 0x09], Bin(vec![9])),
-            (vec![0xd4, 0x01, 0xaa], Ext(1, vec![0xaa])),
-            (vec![0xd5, 0x02, 1, 2], Ext(2, vec![1, 2])),
-            (vec![0xd6, 0x03, 1, 2, 3, 4], Ext(3, vec![1, 2, 3, 4])),
-            (
-                vec![0xd7, 0x04, 1, 2, 3, 4, 5, 6, 7, 8],
-                Ext(4, (1..=8).collect()),
-            ),
-            (
-                [vec![0xd8, 0xfb], (1..=16).collect()].concat(),
-                Ext(-5, (1..=16).collect()),
-            ),
-            (vec![0xc7, 0x01, 0xfe, 0x0a], Ext(-2, vec![0x0a])),
-            (vec![0xc8, 0x00, 0x01, 0x06, 0x0b], Ext(6, vec![0x0b])),
-            (vec![0xc9, 0, 0, 0, 1, 0x07, 0x0c], Ext(7, vec![0x0c])),
-            (vec![0x90], Array(vec![])),
-            (vec![0x80], Map(vec![])),
-            (
-                vec![0x92, 0x91, 0x91, 0x01, 0x02],
-                Array(vec![Array(vec![Array(vec![Int(1)])]), Int(2)]),
-            ),
-            (
-                vec![0xdc, 0x00, 0x02, 0xc0, 0x90],
-                Array(vec![Nil, Array(vec![])]),
-            ),
-            (vec![0xdd, 0, 0, 0, 1, 0xc0], Array(vec![Nil])),
-            (
-                vec![0x81, 0xa1, b'k', 0x80],
-                Map(vec![(s("k"), Map(vec![]))]),
-            ),
-            (
-                vec![0xde, 0x00, 0x01, 0x01, 0x02],
-                Map(vec![(Int(1), Int(2))]),
-            ),
-            (
-                vec![0xdf, 0, 0, 0, 1, 0xc3, 0x91, 0xc2],
-                Map(vec![(Bool(true), Array(vec![Bool(false)]))]),
-            ),
-        ];
-        let bytes: Vec<u8> = cases.iter().flat_map(|(b, _)| b.clone()).collect();
-        let expected: Vec<Value> = cases.into_iter().map(|(_, v)| v).collect();
-        for chunk in [1, 2, 3, 7, bytes.len()] {
-            let mut decoder = Decoder::default();
-            let mut values = Vec::new();
-            for piece in bytes.chunks(chunk) {
-                decoder.push(piece);
-                values.extend(&mut decoder);
-            }
-            assert_eq!(values, expected, "fed {chunk} bytes at a time");
-        }
-    }
-
-    #[test]
-    fn a_uint64_reads_as_int_up_to_i64_max_and_as_nil_above() {
-        let uint64 = |n: u64| [&[0xcf][..], &n.to_be_bytes()].concat();
-        let bytes = [
-            uint64(i64::MAX as u64),
-            uint64(1 << 63),
-            uint64(u64::MAX),
-            vec![0x07],
-        ]
-        .concat();
-        let mut decoder = Decoder::default();
-        decoder.push(&bytes);
-        assert_eq!(
-            decoder.collect::<Vec<_>>(),
-            [Int(i64::MAX), Nil, Nil, Int(7)]
-        );
     }
 }
