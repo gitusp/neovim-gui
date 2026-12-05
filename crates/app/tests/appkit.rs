@@ -10,6 +10,7 @@ use std::ffi::{OsString, c_int, c_void};
 use std::ops::Range;
 use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
+use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use std::{env, fs, panic, process, thread};
@@ -109,6 +110,12 @@ extern "C" fn fail_unless_checked() {
 fn main() {
     // SAFETY: the handler only reads an atomic and may end the process.
     unsafe { atexit(fail_unless_checked) };
+    // While the display sleeps, the window server hands back black images of another size.
+    // caffeinate wakes the display, keeps it on, and exits with this process.
+    Command::new("caffeinate")
+        .args(["-d", "-u", "-w", &process::id().to_string()])
+        .spawn()
+        .expect("caffeinate starts");
     thread::spawn(|| {
         if panic::catch_unwind(checks).is_err() {
             process::exit(1);
