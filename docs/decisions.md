@@ -533,7 +533,7 @@ AppKit テストと同じ `run_inactive` で GUI を起動し、`sendEvent:` で
 - ビューの `inputContext` の `activate` を呼んでも、結果は同じだった。
 - AppKit テストの手順 13 でも、かなモードの `a` は `a` のまま入った (1 回)。
 
-そのため、本物の macSKK の動きは AppKit テストでは確かめられない。アプリを前面に出す方法は、使う人のキーを奪うので試していない ([D17](#d17-ctrl-と-cmd-のキーは-performkeyequivalent-で受ける))。そこで、ビューの `interpretKeyEvents:` を、上の表のとおりに callback を呼ぶものに差し替えて確かめた。キーを受けてから nvim に送るまでの残りの経路は、GUI のものをそのまま使った。各状態 1 回である。
+そのため、本物の macSKK の動きは AppKit テストでは確かめられない。アプリを前面に出す方法は、使う人のキーを奪うので、AppKit テストでは使わない ([D17](#d17-ctrl-と-cmd-のキーは-performkeyequivalent-で受ける))。前面に出せば本物の macSKK に届くことは、[次の節](#前面のアプリではcgevent-から作ったキーは-macskk-に届く) に書いた。そこで、ビューの `interpretKeyEvents:` を、上の表のとおりに callback を呼ぶものに差し替えて確かめた。キーを受けてから nvim に送るまでの残りの経路は、GUI のものをそのまま使った。各状態 1 回である。
 
 | 状態 | 修正前 | 修正後 |
 |---|---|---|
@@ -542,6 +542,30 @@ AppKit テストと同じ `run_inactive` で GUI を起動し、`sendEvent:` で
 | `K` の後 | preedit を消し、何も送らず、insert のまま | 修正前と同じ |
 
 本物の macSKK での確認は、[testing.md の手動確認](testing.md#手動で確認すること) で行う。
+
+### 前面のアプリでは、CGEvent から作ったキーは macSKK に届く
+
+2026-12-05 に、GUI を前面に出して、本物の macSKK にキーを届けられるかを確かめた。
+
+- Apple M2 Pro、macOS 27.0.1、macSKK 2.23.0、nvim 0.12.7 (`--clean -n -i NONE`) で確かめた。
+- 使い捨ての example で、`run_inactive` で GUI を起動した。前面に出すときは、activation policy を `Regular` にし、`activateIgnoringOtherApps:` を呼び、ウィンドウを key にした。
+- キーは、AppKit テストと同じく、ウィンドウの `performKeyEquivalent:` に渡し、NO なら `NSApp` の `sendEvent:` に渡した。キーはプロセスの中で送ったので、アクセシビリティの許可は要らない。
+- イベントは 2 通りで作った。`NSEvent` の `keyEventWithType:…` と、`CGEventCreateKeyboardEvent` の CGEvent から `eventWithCGEvent:` で作ったものである。
+- 入力ソースを macSKK のかなモードにしてから、insert モードで `K` と `a` を送った。macSKK に届けば、marked text の `▽か` ができる。
+- 4 つの組み合わせを 3 回ずつ動かし、3 回とも同じ結果だった。
+
+| アプリ | イベント | 結果 |
+|---|---|---|
+| 前面 | CGEvent から作ったもの | marked text の `▽か` ができた |
+| 前面 | `keyEventWithType:` | `Ka` がそのままバッファに入った |
+| 前面でない | CGEvent から作ったもの | marked text はできず、バッファにも何も入らなかった |
+| 前面でない | `keyEventWithType:` | `Ka` がそのままバッファに入った |
+
+- 前面の 2 つでは、`NSTextInputContext.currentInputContext` があり、ウィンドウは key だった。それでも、`keyEventWithType:` のイベントは macSKK に届かなかった。
+- CGEvent から作ったイベントだけが届く理由は、調べていない。
+- 同じ方法で、ascii モードから `C-j` でかなモードに入り、`Kanji` を打つと、marked text ができた (1 回)。issue #111 の、予約行のない見出しの上の preedit は、この方法で確かめた。
+
+そのため、GUI を前面に出せば、本物の macSKK の動きをプロセスの中から確かめられる。ただし、前面に出している間、使う人のキーは GUI に入る。AppKit テストは前面に出さないので、この方法を使わない。
 
 ## D21 文字の形は font smoothing なしでラスタライズする
 
