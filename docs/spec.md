@@ -937,7 +937,7 @@ GUI は、画像の約束に従うことを、client info の属性でプラグ�
 - 最初の `SetClientInfo` は、起動時のフォントのセルの大きさを持つ。GUI は、[起動の順序](#起動の順序-r11-r12-r18-r19-r47) の手順 2 で、このセルの大きさから `cols` と `rows` を計算している。
 - フォントを読み直したとき (R5.3) と、表示倍率が変わったとき (R5.6) に、どちらかの値が変われば、GUI は `SetClientInfo` を送り直す。
 - `TryResize` も送るときは、`SetClientInfo` をその後に送る。プラグインが置き直すとき、nvim の窓の大きさは、新しい grid の大きさになっている。
-- どの `SetClientInfo` も、`neovim_gui_scale` を含む 4 つのキーをすべて持つ。nvim は、2 回目の `nvim_set_client_info` で、前の情報をすべて置き換えるからである。名前とチャンネルの種類も、最初と同じである ([D33](decisions.md#d33-gui-のチャンネルの種類は-msgpack-rpc-にする))。
+- どの `SetClientInfo` も、`neovim_gui_scale` を含む 4 つのキーをすべて持つ。nvim は、2 回目の `nvim_set_client_info` で、前の情報をすべて置き換えるからである。nvim 0.12.7 の `:help nvim_set_client_info` は、呼ぶ側が前の情報を合わせて送るように書いている。名前とチャンネルの種類も、最初と同じである ([D33](decisions.md#d33-gui-のチャンネルの種類は-msgpack-rpc-にする))。
 
 nvim は、`nvim_set_client_info` を受け取るたびに、`ChanInfo` の autocmd を起こす。
 
