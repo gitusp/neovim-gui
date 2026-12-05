@@ -520,6 +520,49 @@ percent = 150
 reserved = true
 chars = [[2, 1, 0, 21], [3, 1, 21, 42], [5, 1, 42, 63]]
 
+# 1.25 倍の見出し ABC は、A、B、空きセル、C の 4 セルで、float が B と空きセルを覆う。
+# 前の並びは A だけで、n = round(1.25 × 1) = 1 なので短く切れない。列 1 と列 2 の float のセルは通常のセルである。
+# カーソルは、フォーカスのある float の中の、列 1 の空白にある。1 文字の見出し A の末尾と見分けられないので、並びの規則になる。
+[[case]]
+name = "短く切れていない前の並びの右隣にある float の空白のカーソルは、見出しの末尾と同じく並びの横の範囲を持つ"
+req = ["R9.7"]
+cell_width = 10
+scales = { a = 125 }
+rows = [
+	"    ",
+	"A  C",
+]
+marks = [
+	"pppp",
+	"a..a",
+]
+cursor = [1, 1]
+roles = [
+	"r..r",
+	"r..r",
+]
+
+[[case.run]]
+row = 1
+col = 0
+end = 1
+percent = 125
+reserved = true
+chars = [[0, 1, 0, 13]]
+
+[[case.run]]
+row = 1
+col = 3
+end = 4
+percent = 125
+reserved = true
+chars = [[3, 1, 0, 13]]
+
+[case.cursor_span]
+run = 0
+left = 13
+right = 23
+
 [[case]]
 name = "縮小の文字で並びが終わり、縮小の文字は通常のセルになる"
 req = ["R9.11"]
