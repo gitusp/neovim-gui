@@ -462,6 +462,8 @@ cargo test -p neovim-gui --test appkit
 
 次の項目は、実機の macSKK でしか確かめられない。リリースの前に、すべてを手で確認する。
 
+手で打つ代わりに、GUI を前面に出し、CGEvent から作ったキーをプロセスの中から `sendEvent:` に渡してもよい。キーは本物の macSKK に届く ([D20](decisions.md#前面のアプリではcgevent-から作ったキーは-macskk-に届く))。前面に出している間、使う人のキーは GUI に入る。そのため、AppKit テストはこの方法を使わない。
+
 | 操作 | 期待する結果 | 要件 |
 |---|---|---|
 | insert で、かなモードの `l` | ascii モードになり、何も入力されない | R3.4 |
