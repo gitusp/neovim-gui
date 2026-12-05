@@ -985,10 +985,14 @@ load を受け取ったら、GUI は次の順に扱う。
 画像のスレッドは、次の規則でファイルを読む ([D59](decisions.md#d59-gui-はimageio-が読む画像のファイルだけを読む))。
 
 - `CGImageSourceCreateWithURL` でファイルを開き、`CGImageSourceCreateThumbnailAtIndex` で番号 0 の画像を作る。どの形式も、ファイルの最初の画像だけを読む。アニメーションの GIF は、最初のフレームになる (R10.9)。
-- `CGImageSourceCreateThumbnailAtIndex` には、true の `kCGImageSourceCreateThumbnailFromImageAlways` と `kCGImageSourceCreateThumbnailWithTransform`、16384 の `kCGImageSourceThumbnailMaxPixelSize` を渡す。
-- `kCGImageSourceCreateThumbnailWithTransform` で、EXIF の向きを直す。
+- `CGImageSourceCreateThumbnailAtIndex` には、true の `kCGImageSourceCreateThumbnailFromImageAlways` と、16384 の `kCGImageSourceThumbnailMaxPixelSize` を渡す。
+- true の `kCGImageSourceCreateThumbnailFromImageAlways` で、ファイルに埋め込まれた小さなサムネイルではなく、元の画像を読む ([D58](decisions.md#実装で確かめたこと))。
+- `kCGImageSourceCreateThumbnailWithTransform` は渡さない。ImageIO は、この値で、横と縦の DPI が違う画像の大きさも変えるからである ([D58](decisions.md#実装で確かめたこと))。
+- EXIF の向きは、画像のスレッドが、画素を描くときに直す。向きは、ImageIO の `kCGImagePropertyOrientation` の 1 から 8 の値である。値がないか、1 から 8 のどれでもなければ、1 とする。
 - 長いほうの辺が 16384 ピクセルより長い画像は、16384 ピクセルまでに縮める。Apple silicon の Metal の 2D テクスチャは、一辺が 16384 ピクセルまでだからである。それより小さい画像は、元の大きさのまま読む。
-- ImageIO が読めないファイルは、エラーにする。ファイルがないときと、ImageIO が形式を読めないときである。SVG と PDF は、ImageIO が読めない。
+- ImageIO が読めないファイルは、エラーにする。ファイルがないときと、ImageIO が形式を読めないときである。
+- ImageIO が読める形式は、`CGImageSourceCopyTypeIdentifiers` が返す型である。`CGImageSourceGetType` の型がこの中にないファイルは、エラーにする。
+- SVG は、ImageIO が読めない。PDF は、`CGImageSourceCreateWithURL` で開けるが、型の一覧にないので、エラーになる ([D59](decisions.md#d59-gui-はimageio-が読む画像のファイルだけを読む))。
 - 画素は、premultiplied alpha の BGRA8 で、sRGB にする。ビューは sRGB で表示するので ([ビューとレイヤー](#ビューとレイヤー-r46-r47-r56))、広い色域の画像の色は、sRGB の範囲に切られる。
 - テクスチャは、すべての mip level を持つ。画像のスレッドは、level 0 に画素を入れ、残りの level を GPU で作る。
 - GUI は、ネットワークに触れない。パスのファイルだけを読む。

@@ -2607,11 +2607,57 @@ GUI は、セルの大きさのポイント数を、`nvim_set_client_info` の `
 
 ### 試作になかったこと
 
-次のことは、試作になかった。本番で作るときに確かめる。
+次のことは、試作になかった。本番で作るときに確かめた。結果は、[実装で確かめたこと](#実装で確かめたこと) にある。
 
 - 画像を読む時間と、テクスチャに入れる時間は、測っていない。
 - 試作は `CGImageSourceCreateImageAtIndex` で読んだ。本番は `CGImageSourceCreateThumbnailAtIndex` で読み、EXIF の向きを直し、長いほうの辺を 16384 ピクセルまでに縮める。16384 ピクセルは、Apple silicon の Metal の 2D テクスチャの一辺の上限である。この読み方は試していない。上限より小さい画像が大きくならないことも、確かめていない。
 - 試作は、画素を sRGB に変えた。広い色域の画像の色は、sRGB の範囲に切られた。これでよいかは、画面で見て決める。
+
+### 実装で確かめたこと
+
+試作になかったことを、本番の読み方で確かめた。
+
+- 2026-12-05 に、Apple M2 Pro (Mac14,12)、メモリ 16 GB、macOS 27.0.1 で確かめた。
+- nvim は動かしていない。ImageIO、CoreGraphics、Metal だけを動かした。
+- 確かめるためのスクリプトとコードは一時的なもので、コミットしていない。
+
+ImageIO の読み方は、swift のスクリプトで確かめた。
+
+- 画像は、CoreGraphics で作り、ImageIO で書いた。
+- 3 回動かし、3 回とも同じ大きさになった。
+
+true の `kCGImageSourceCreateThumbnailFromImageAlways` は、要る。
+
+- 1200 × 800 ピクセルの JPEG を、`kCGImageDestinationEmbedThumbnail` でサムネイルを埋め込んで書いた。
+- 16384 の `kCGImageSourceThumbnailMaxPixelSize` だけを渡すと、埋め込まれた 160 × 106 ピクセルのサムネイルが返った。
+- true の `kCGImageSourceCreateThumbnailFromImageAlways` も渡すと、1200 × 800 ピクセルの画像が返った。
+
+16384 の `kCGImageSourceThumbnailMaxPixelSize` は、長いほうの辺を 16384 ピクセルまでに縮めた。小さい画像は、大きくしなかった。
+
+- 20000 × 10 ピクセルの PNG は、16384 × 8 ピクセルになった。
+- 560 × 336 ピクセルの PNG と、64 × 32 ピクセルの JPEG は、同じ大きさのままだった。
+
+`kCGImageSourceCreateThumbnailWithTransform` は、EXIF の向きを直した。向き 5 から 8 の 64 × 32 ピクセルの JPEG は、32 × 64 ピクセルになった。
+
+ただし、この値は、横と縦の DPI が違う画像の大きさも変えた。560 × 336 ピクセルの画像を読んだ大きさは、次のとおりである。
+
+| 形式 | 横の DPI | 縦の DPI | `kCGImageSourceCreateThumbnailWithTransform` あり | なし |
+|---|---|---|---|---|
+| PNG | 144 | 72 | 467 × 560 | 560 × 336 |
+| PNG | 72 | 144 | 560 × 168 | 560 × 336 |
+| JPEG | 144 | 72 | 467 × 560 | 560 × 336 |
+| TIFF | 144 | 72 | 560 × 336 | 560 × 336 |
+
+- 467 × 560 ピクセルの縦横の比は、横と縦の DPI で直した比である。高さは、336 ピクセルから 560 ピクセルに増えた。
+- TIFF の大きさは、変わらなかった。
+- 向き 6 で、横 144、縦 72 DPI の 64 × 32 ピクセルの JPEG は、32 × 64 ピクセルになった。向きを直しただけで、比は変わらなかった。
+- そのため、この値は、2 つの規則に合わない。1 つは、上限より小さい画像を元の大きさのまま読む規則である。もう 1 つは、縦にも横の DPI を使う自然な大きさの規則である。467 × 560 ピクセルのテクスチャと、280 × 168 ポイントの自然な大きさは、縦横の比が違う。
+
+そこで、`kCGImageSourceCreateThumbnailWithTransform` を渡さず、EXIF の向きは GUI が直すことにした。
+
+- この値を渡さなければ、上の表のどの画像も、560 × 336 ピクセルで読めた。向きのある JPEG も、64 × 32 ピクセルのまま読めた。
+- 向きは、`kCGImagePropertyOrientation` で読める。向き 1 から 8 の JPEG と、向き 6 の HEIC は、書いた向きの値で読めた。
+- 横と縦の DPI が違う画像は、画素を正方形として描く。
 
 ## D59 GUI は、ImageIO が読む画像のファイルだけを読む
 
@@ -2621,6 +2667,13 @@ GUI は、セルの大きさのポイント数を、`nvim_set_client_info` の `
 
 - PNG、JPEG、GIF、HEIC、WebP、TIFF、AVIF は読める。
 - SVG と PDF は読めない。
+
+ただし、`CGImageSourceCreateWithURL` は、この一覧にない PDF も開いた。
+
+- 2026-12-05 に、同じ Mac で、swift のスクリプトで確かめた。3 回とも同じだった。
+- CoreGraphics で書いた 100 × 50 ポイントの 1 ページの PDF は、型が `com.adobe.pdf` で、画像の数が 1 だった。
+- `CGImageSourceCreateThumbnailAtIndex` は、100 × 50 ピクセルの画像を返した。
+- そこで、GUI は、`CGImageSourceGetType` の型が `CGImageSourceCopyTypeIdentifiers` の中にあるファイルだけを読む ([読み込み](spec.md#読み込み-r103-r104-r109-r1011))。
 
 GUI は、次のものを描かない。
 
