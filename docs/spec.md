@@ -6,7 +6,7 @@
 
 GUI は 2 つの crate からなる。
 
-- `crates/core` は AppKit と Metal に依存しない純粋なロジックを持つ。nvim との msgpack-rpc の変換、redraw の適用、キーの変換、IME の扱い、`guifont` の解釈、レイアウトの計算、拡大の並びの計算がここにある。ゴールデンテストはこの crate の公開 API だけを使う。
+- `crates/core` は AppKit と Metal に依存しない純粋なロジックを持つ。nvim との msgpack-rpc の変換、redraw の適用、キーの変換、IME の扱い、`guifont` の解釈、レイアウトの計算、拡大の並びの計算、画像の通知とセルの文字列の読み取りがここにある。ゴールデンテストはこの crate の公開 API だけを使う。
 - `crates/app` は AppKit、Metal、CoreText、プロセス起動を持つ。core の結果を画面とキーボードにつなぐ。今あるのは、nvim の起動と接続、ウィンドウ、フォントの読み込み、描画、キー入力と IME、ファイルを開く Apple Event である。
 
 release ビルドは、ルートの `Cargo.toml` の `lto = true` で作る。`crates/app` は、フレームを作るときに、セルごとに `crates/core` の関数を呼ぶ。LTO がなければ、その呼び出しは展開されない ([D48](decisions.md#d48-release-ビルドは-lto-で作る))。
@@ -19,6 +19,7 @@ release ビルドは、ルートの `Cargo.toml` の `lto = true` で作る。`c
 | reader | nvim の stdout を読み、バイト列を main に渡す。nvim のプロセスが終わったら、main に知らせる | なし |
 | writer | main が `rpc::encode` と `rpc::encode_error` で作ったバイト列を nvim の stdin に書く | なし |
 | GPU | 起動時に Metal の device、command queue、pipeline を作り、main に渡して終わる | なし |
+| 画像 | load の通知で受け取ったファイルを ImageIO で読み、テクスチャを作って main に渡す ([読み込み](#読み込み-r103-r104-r109-r1011)) | なし |
 
 reader は読んだバイト列を加工せずに main へ渡す。main がまだ受け取っていないバイト列があれば、reader は新しいバイト列をその後ろに足し、main へのブロックを増やさない。main はブロックを扱うとき、それまでに届いたバイト列をすべて受け取る。
 
@@ -26,7 +27,7 @@ main は受け取ったバイト列を `rpc::Decoder` に渡す。`Decoder::mess
 
 1. `GetApiInfo` への返事なら、`InstallCmdtypeHook` を送る。
 2. 最後に送った `UiAttach` か `TryResize` への返事なら、返事が届いたことを覚える ([描く flush](#描く-flush-r47))。
-3. nvim からの要求なら、エラーで返事をする ([メッセージの形](#メッセージの形-r23))。それ以外のメッセージは `Ui::handle` に渡す。
+3. nvim からの要求なら、エラーで返事をする ([メッセージの形](#メッセージの形-r23))。`image::notification` が値を返す通知なら、[読み込み](#読み込み-r103-r104-r109-r1011) の規則で扱う。それ以外のメッセージは `Ui::handle` に渡す。
 4. `Ui::mode` と `Ui::cmdtype` を `Input::set_mode` と `Input::set_cmdtype` に渡し、返った効果を溜める。値が前と同じなら、どちらも効果を返さない。
 5. `Ui::handle` が true を返したら、[nvim が変えた大きさを戻す](#nvim-が変えた大きさを戻す-r65) の規則で、`TryResize` を送り直すかどうかを決める。描かない `flush` でも決める。
 6. そのメッセージが、手元のメッセージのうち `ui::flushes` が true になる最後のものなら、[描く flush](#描く-flush-r47) の規則に従って描画する。手元に後の `flush` があれば、描かない。
@@ -34,6 +35,8 @@ main は受け取ったバイト列を `rpc::Decoder` に渡す。`Decoder::mess
 手元の最後の `flush` では、main は手順 6 の前に、溜めた効果を起きた順に実行する。その `flush` より後のメッセージの効果は、それらをすべて扱った後に実行する。手元に `flush` がなければ、すべてのメッセージを扱った後に実行する。
 
 main は `flush` のたびには描かない。nvim は、`jobwait()` で待つ間に 1 秒あたり約 870 回 `flush` を送る。1 回の描画は `nextDrawable` で待つので、すべての `flush` を描くと、main の遅れが溜まり続ける。その間、キーも画面も止まる ([D27](decisions.md#d27-手元の最後の-flush-だけを描く))。
+
+画像のスレッドは、読み終えた画像を main のキューに送る。main は、受け取った画像を持ち、返事を送る ([読み込み](#読み込み-r103-r104-r109-r1011))。画像を受け取っても、描き直さない。その画像を指すセルは、プラグインが返事の後に置くので、次の `flush` で描く。
 
 状態を書き換えるのは main だけである。reader とバイト列を受け渡すところだけにロックを使う。
 
@@ -46,9 +49,9 @@ reader は kqueue で、stdout に読めるバイト列があることと、nvim
 ### 起動の順序 (R1.1, R1.2, R1.8, R1.9, R4.7)
 
 1. `$SHELL -lc 'exec nvim --embed <&3 >&4 3<&- 4>&-'` で nvim を起動する。GUI の起動引数は、このスクリプトに入れない (R1.3、[D40](decisions.md#d40-gui-の起動引数を-nvim-に渡さない))。テストが `run_inactive` に渡す引数だけは、`--embed` の後ろに入れる。各引数は `'` で囲み、引数の中の `'` は `'\''` と、`\` は `'\\'` と書く。単一引用符の中に `'` と `\` を残さないので、POSIX shell と fish は、引数を同じバイト列として読む。fish は、単一引用符の中でも `\\` と `\'` をエスケープとして読むからである ([D39](decisions.md#d39-fish-でも引数を変えずに渡す))。引数は UTF-8 でなくてもよい。GUI は引数のバイト列を変えずに渡す。`SHELL` が設定されていないか空なら、GUI は shell を推測せず、[起動できないとき](#起動できないとき-r19) の扱いで終わる。`SHELL` のパスの最後の要素が `csh` か `tcsh` なら、GUI は nvim を起動せず、同じ扱いで終わる。csh と tcsh は `-l` を `-c` と一緒に受け付けず、単一引用符の中の `!` と改行の扱いも POSIX shell と違うからである ([D29](decisions.md#d29-csh-と-tcsh-には対応しない))。GUI は、nvim の stdin と stdout にする pipe を 1 つずつ作る。shell は、stdin にする pipe を fd 3 で、stdout にする pipe を fd 4 で受け取る。`exec` の後ろのリダイレクトが、fd 3 と fd 4 を nvim の stdin と stdout に移し、nvim には fd 3 と fd 4 を残さない。shell 自身の stdin は `/dev/null` で、stdout は GUI の標準エラーである。そのため、login shell の設定が stdout に書いたバイト列は、GUI の標準エラーに出る。stdin を読む設定は、GUI の要求ではなく、stdin の終わりを読む ([D34](decisions.md#d34-nvim-との-pipe-は-shell-の-fd-3-と-fd-4-で渡す))。nvim と shell の標準エラーは、GUI の標準エラーをそのまま使う。nvim は GUI と同じ作業ディレクトリで起動する。ただし、GUI の作業ディレクトリが `/` なら、nvim は `HOME` のディレクトリで起動する (R1.8)。Dock、Finder、`open` は、アプリを `/` で起動するからである。`HOME` が設定されていないか空なら、`/` のままにする。GUI の作業ディレクトリが消えていて読めないときは、`/` と同じに扱う。
-2. NSWindow を作り、保存されたフレームを読み込む。ウィンドウはまだ表示しない。[起動時のフォント](#guifont-の書式-r51)、ウィンドウの内側の大きさ、表示倍率から `cols` と `rows` を計算し、`SetClientInfo`、`UiAttach`、`GetApiInfo` を続けて送る。`SetClientInfo` を最初に送るのは、nvim が `nvim_ui_attach` を受け取るまでユーザーの設定を読まないからである。そのため、プラグインが GUI に要求を送る前に、チャンネルの種類が決まる ([メッセージの形](#メッセージの形-r23)、[D33](decisions.md#d33-gui-のチャンネルの種類は-msgpack-rpc-にする))。`GetApiInfo` の返事が届いたら、`result` の先頭の要素を自分のチャンネル番号とする。その番号で `InstallCmdtypeHook` を送り、[cmdline の種類のフック](#cmdline-の種類) を入れる。要求の中身は [nvim に送る要求](#nvim-に送る要求-r21) にある。
+2. NSWindow を作り、保存されたフレームを読み込む。ウィンドウはまだ表示しない。[起動時のフォント](#guifont-の書式-r51)、ウィンドウの内側の大きさ、表示倍率から `cols` と `rows` を計算し、`SetClientInfo`、`UiAttach`、`GetApiInfo` を続けて送る。`SetClientInfo` には、このときのセルの大きさを入れる ([セルの大きさ](#セルの大きさ-r101-r102))。`SetClientInfo` を最初に送るのは、nvim が `nvim_ui_attach` を受け取るまでユーザーの設定を読まないからである。そのため、プラグインが GUI に要求を送る前に、チャンネルの種類が決まる ([メッセージの形](#メッセージの形-r23)、[D33](decisions.md#d33-gui-のチャンネルの種類は-msgpack-rpc-にする))。`GetApiInfo` の返事が届いたら、`result` の先頭の要素を自分のチャンネル番号とする。その番号で `InstallCmdtypeHook` を送り、[cmdline の種類のフック](#cmdline-の種類) を入れる。要求の中身は [nvim に送る要求](#nvim-に送る要求-r21) にある。
 3. nvim の起動を待つ間に、GPU スレッドが Metal の device、command queue、pipeline を作る。shader は起動のたびにソースからコンパイルする。main は手順 1 の直後に GPU スレッドを起動し、最初のフレームを描くときに結果を受け取る。main は手順 2 の AppKit の準備で止まっているので、GPU の準備を main に足さない (R1.2, R7.1)。CAMetalLayer は、手順 2 でウィンドウの内容のビューと一緒に main で作る。
-4. `Ui::handle` が true を返したとき、`Ui::guifont` か `Ui::linespace` が今のフォントを作った値と違えば、フォントを読み直し、grid の大きさを計算し直す。大きさが変われば `TryResize` を送る。nvim は attach の後の最初の redraw の通知で `guifont` と `linespace` を送るので、最初の `flush` の時点では両方の値が分かっている ([D8](decisions.md#d8-見た目は-initlua-の-guifont-と-linespace-で決める))。起動の後に値が変わったときも、同じ手順で扱う (R5.3)。
+4. `Ui::handle` が true を返したとき、`Ui::guifont` か `Ui::linespace` が今のフォントを作った値と違えば、フォントを読み直し、grid の大きさを計算し直す。大きさが変われば `TryResize` を送る。セルの大きさのポイント数が変われば、その後に `SetClientInfo` を送り直す ([セルの大きさ](#セルの大きさ-r101-r102))。nvim は attach の後の最初の redraw の通知で `guifont` と `linespace` を送るので、最初の `flush` の時点では両方の値が分かっている ([D8](decisions.md#d8-見た目は-initlua-の-guifont-と-linespace-で決める))。起動の後に値が変わったときも、同じ手順で扱う (R5.3)。
 5. 最初に [描く flush](#描く-flush-r47) で、最初のフレームを描き、ウィンドウを表示する。
 
 パイプは、nvim が stdin を読み始めるまで要求を保つ。そのため、手順 2 の要求は nvim の起動を待たずに書ける。
@@ -79,7 +82,7 @@ nvim と GUI は msgpack-rpc でやりとりする。メッセージは次の 3 
 |---|---|---|
 | `[0, msgid, method, params]` | `Request`、`Message::Request` | GUI が nvim に送る要求は `rpc::encode` で作る。nvim から届いた要求には、どれにもエラーで返事をする。 |
 | `[1, msgid, error, result]` | `Message::Response` | 返事。`GetApiInfo`、`UiAttach`、`TryResize` の返事だけを使う。 |
-| `[2, method, params]` | `Message::Notification` | 通知。redraw と `neovim_gui_cmdtype` を `Ui::handle` が扱う。 |
+| `[2, method, params]` | `Message::Notification` | 通知。redraw と `neovim_gui_cmdtype` を `Ui::handle` が扱う。`neovim_gui_image_load` と `neovim_gui_image_unload` は `image::notification` が読む。 |
 
 - `rpc::Decoder` は、バイト列がどこで切れていても、メッセージを 1 つずつ返す。
 - 上の 3 つの形にならない値は、`rpc::Decoder` が読み捨てる。
@@ -88,15 +91,15 @@ nvim と GUI は msgpack-rpc でやりとりする。メッセージは次の 3 
 - nvim から届いた要求への返事は、`[1, msgid, "neovim-gui does not handle requests", nil]` である。msgid は要求のものを使う。返事は `rpc::encode_error` で作る。プラグインが `rpcrequest` で GUI のチャンネルに要求を送ると、nvim は返事が届くまで入力を処理しない。返事を受け取った `rpcrequest` は、この文字列を含むエラーになる。その後、nvim は入力の処理を続ける。
 - nvim は、要求への返事を待つ間も、GUI から届いた要求を処理する。その処理の中でプラグインがまた `rpcrequest` を送ると、nvim が返事を待つ要求は 2 つになる。チャンネルの種類が `msgpack-rpc` でなければ、nvim は最後に送った要求への返事だけを受け付ける。ほかの返事が届くと、nvim はチャンネルを閉じて終了する。後に届いた要求から返事をしても、nvim が 2 つの返事を 1 回の読み取りで読めば、同じく終了する。nvim が内側の要求を待ち終えたかどうかは、GUI からは見えない。そこで GUI は、起動時に `SetClientInfo` で、チャンネルの種類を `msgpack-rpc` にする。この種類のチャンネルからは、nvim は待っているどの要求への返事も受け付ける。GUI は要求に、届いた順に返事をする。理由は [D33](decisions.md#d33-gui-のチャンネルの種類は-msgpack-rpc-にする) にある。
 - msgid は、GUI が 1 から順に 1 ずつ増やす。`rpc::encode` は msgid を引数で受け取り、数えるのは呼び出し側である。
-- `rpc::encode` は、各値を msgpack の最も短い形で書く。map のキーは、下の表に書いた順に並べる。`golden.py` の packer も同じ規則で書くので、同じ要求はバイト単位で一致する。
+- `rpc::encode` は、各値を msgpack の最も短い形で書く。ただし、小数はいつも float 64 の形で書く。map のキーは、下の表に書いた順に並べる。`golden.py` の packer も同じ規則で書くので、同じ要求はバイト単位で一致する。
 
 ### nvim に送る要求 (R2.1)
 
-GUI が送る要求は、次の 9 つだけである。`rpc::Request` の値ごとに、メソッドと引数が決まる。
+GUI が送る要求は、次の 11 個だけである。`rpc::Request` の値ごとに、メソッドと引数が決まる。
 
 | `Request` | メソッドと引数 | 送るとき |
 |---|---|---|
-| `SetClientInfo` | `nvim_set_client_info("neovim-gui", {}, "msgpack-rpc", {}, {neovim_gui_scale = "1"})` | 起動。最初の要求 |
+| `SetClientInfo { cell_width, cell_height }` | `nvim_set_client_info("neovim-gui", {}, "msgpack-rpc", {}, {neovim_gui_scale = "1", neovim_gui_image = "1", neovim_gui_cell_width = w, neovim_gui_cell_height = h})`。`w` と `h` は、`cell_width` と `cell_height` を書いた文字列 | 起動。最初の要求。セルの大きさのポイント数が変わったとき ([セルの大きさ](#セルの大きさ-r101-r102)) |
 | `UiAttach { cols, rows }` | `nvim_ui_attach(cols, rows, {ext_linegrid = true, ext_hlstate = true, rgb = true})` | 起動 |
 | `GetApiInfo` | `nvim_get_api_info()` | 起動 |
 | `InstallCmdtypeHook { channel }` | `nvim_exec_lua(code, [channel])`。`code` は `crates/core/src/cmdtype_hook.lua` の中身 | 起動。`GetApiInfo` の返事の後 |
@@ -105,6 +108,8 @@ GUI が送る要求は、次の 9 つだけである。`rpc::Request` の値ご�
 | `Command(command)` | `nvim_command(command)` | 閉じる操作か終了の要求で `confirm qa` を実行するとき |
 | `SetFocus(gained)` | `nvim_ui_set_focus(gained)` | ウィンドウが key になったとき (true) と、key でなくなったとき (false) |
 | `Open(paths)` | `nvim_exec_lua(code, [paths])`。`code` は `crates/core/src/open.lua` の中身。`paths` は文字列の配列 | AppKit が `application:openURLs:` でファイルを渡したとき ([ファイルを開く](#ファイルを開く-r8)) |
+| `ImageLoaded { id, width, height }` | `nvim_exec_autocmds("User", {pattern = "NeovimGuiImage", data = {id = id, width = width, height = height}})` | 画像を読み終えたとき ([読み込み](#読み込み-r103-r104-r109-r1011)) |
+| `ImageFailed { id, error }` | `nvim_exec_autocmds("User", {pattern = "NeovimGuiImage", data = {id = id, error = error}})` | 画像を読めなかったときと、load を受け付けなかったとき ([読み込み](#読み込み-r103-r104-r109-r1011)) |
 
 GUI は、返事を待って止まることはない。`GetApiInfo` の返事が届いたら、`InstallCmdtypeHook` を送る。`UiAttach` と `TryResize` の返事は、[描く flush](#描く-flush-r47) を決めるのに使う。
 
@@ -120,7 +125,7 @@ nvim は `[2, "redraw", [[name, args…], …]]` の形で通知を送る。1 �
 | `grid_scroll grid top bot left right rows cols` | 範囲 `[top, bot) × [left, right)` の中身を `rows` 行だけ動かす。`rows > 0` なら上へ、`rows < 0` なら下へ動かす。空いたセルは変えない。nvim が後で `grid_line` を送る。 |
 | `grid_cursor_goto grid row col` | カーソルを動かす。 |
 | `default_colors_set rgb_fg rgb_bg rgb_sp cterm_fg cterm_bg` | 既定の色を変える。 |
-| `hl_attr_define id rgb_attr cterm_attr info` | `rgb_attr` と、`info` から読んだ [倍率の印](#倍率の印-r91) を hl の表に入れる。`cterm_attr` は無視する。 |
+| `hl_attr_define id rgb_attr cterm_attr info` | `rgb_attr` と、`info` から読んだ [倍率の印](#倍率の印-r91) と [画像の印](#画像の印-r105-r106) を hl の表に入れる。`cterm_attr` は無視する。 |
 | `mode_info_set enabled mode_info` | カーソルの形の表を入れ替える。 |
 | `mode_change mode mode_idx` | 現在のモードと `mode_idx` を変える。`Input` への伝え方は [スレッド](#スレッド-r25-r26) にある。 |
 | `option_set name value` | `guifont` と `linespace` を覚える。ほかは無視する。 |
@@ -134,7 +139,7 @@ grid の番号は `ext_multigrid` を使わないので常に 1 である。ほ�
 
 全角文字の幅は、nvim が `grid_line` で右半分のセルを空文字列にして伝える。GUI はその幅で描くので (R4.2)、`ambiwidth` と `emoji` は覚えない。
 
-redraw のほかに、GUI はフックが送る通知 `[2, "neovim_gui_cmdtype", [cmdtype]]` を扱う。`cmdtype` を覚える。ほかの通知は無視する。
+redraw のほかに、GUI はフックが送る通知 `[2, "neovim_gui_cmdtype", [cmdtype]]` を扱う。`cmdtype` を覚える。プラグインが送る通知 `neovim_gui_image_load` と `neovim_gui_image_unload` も扱う ([読み込み](#読み込み-r103-r104-r109-r1011))。ほかの通知は無視する。
 
 ### UI の状態
 
@@ -362,10 +367,11 @@ F13 から F20 の keycode は `0x69`、`0x6B`、`0x71`、`0x6A`、`0x40`、`0x4
 
 ## 描画 (R4)
 
-- CAMetalLayer にインスタンス描画で描く。1 フレームは、インスタンスの列 1 つを 1 回のインスタンス描画で描く。
-- インスタンスは、ピクセルの矩形、atlas の矩形、色、種類を持つ。種類は、単色の矩形、色で塗る atlas の形、色のまま描く atlas の形の 3 つである。
+- CAMetalLayer にインスタンス描画で描く。1 フレームは、インスタンスの列 1 つを、列の順に描く。
+- インスタンスは、ピクセルの矩形、atlas の矩形、色、種類を持つ。種類は、単色の矩形、色で塗る atlas の形、色のまま描く atlas の形、[画像の切れ端](#描き方-r107-r108-r1010) の 4 つである。画像の切れ端は、atlas の矩形の代わりに、画像のテクスチャの矩形を持つ。
+- 画像の切れ端は、画像ごとにテクスチャが違うので、画像ごとに 1 回のインスタンス描画で描く。ほかのインスタンスは、列の中で切れ端に区切られた範囲ごとに、1 回のインスタンス描画で描く。画像のセルがなければ、1 フレームは 1 回のインスタンス描画である。
 - セルの背景、下線、取り消し線、上線、カーソル、[ブロック要素](#ブロック要素-r410)、[罫線](#罫線-r411)は単色の矩形である。ただし、罫線の弧の曲がった部分と斜線は atlas の形である。ほかの文字と波線も atlas の形である。
-- インスタンスは、セルの背景、文字、下線と波線と取り消し線と上線、カーソルの矩形、カーソルの中の文字の順に並べる。後のインスタンスが前のインスタンスの上に重なる。深度は使わない。拡大の並びがあれば、[並びを描く](#並びを描く-r92-r93-r94-r96) の順にする。
+- インスタンスは、セルの背景、画像の切れ端、文字、下線と波線と取り消し線と上線、カーソルの矩形、カーソルの中の文字の順に並べる。後のインスタンスが前のインスタンスの上に重なる。深度は使わない。拡大の並びがあれば、[並びを描く](#並びを描く-r92-r93-r94-r96) の順にする。
 - フレームは既定の背景色で塗ってから描く。背景色が既定の背景色と同じセルには、背景の矩形を出さない。ただし、[拡大の並び](#拡大の並び-r92r95) の重ねのセルは、背景の矩形を出す。
 - ブロック要素と罫線を除き、文字の形は CoreText でラスタライズし、[atlas](#atlas) に入れる。
 - shaping は、1 つのセルの文字の中だけで行う ([書体と装飾](#書体と装飾-r44-r54))。セルをまたぐ合字は使わない。
@@ -600,6 +606,7 @@ U+2500 から U+257F の 128 文字を、この文書では罫線と呼ぶ。罫
 - `Ui::busy` が true の間は、カーソルを描かない。
 - カーソルが拡大の並びの上にあるときは、[並びの上のカーソル](#並びの上のカーソル-r97) の規則で描く。
 - セルの印が縮小なら、`Block` の中の文字は、[小さく描く文字](#小さく描く文字-r911) の大きさと位置で描き直す。
+- 画像のセルなら、`Block` の中の文字を描き直さない ([描き方](#描き方-r107-r108-r1010))。
 - カーソルの位置が grid の外なら、カーソルを描かない。
 - `Ui::cursor_hl` の `blend` が 100 なら、カーソルを描かない。nvim の TUI も、このときカーソルを隠す ([D43](decisions.md#カーソルの-blend))。100 より小さい `blend` は使わない。
 - `Block` はセル全体を覆う矩形である。`Vertical(n)` はセルの左端から幅の n % の矩形で、`Horizontal(n)` はセルの下端から高さの n % の矩形である。幅と高さは 1 ピクセルより細くしない。
@@ -675,6 +682,7 @@ U+2500 から U+257F の 128 文字を、この文書では罫線と呼ぶ。罫
 - フレームを `present` したら、すぐにその transaction を commit する。1 つの transaction で drawable を 2 つ `present` すると、後の drawable は次の `present` まで表示されないからである ([D19](decisions.md#d19-present-のたびに-core-animation-の-transaction-を-commit-する))。
 - 最初のフレームは、ウィンドウを表示する前に commit する。そのため、空のウィンドウは見えない。
 - 表示倍率が変わったら、atlas を作り直し、grid の大きさを計算し直す。大きさが変われば `TryResize` を送る。ポイントで見たセルの大きさが、表示倍率で変わることがあるからである ([レイアウト](#レイアウト-r61))。
+- 表示倍率が変わってセルの大きさのポイント数が変われば、`SetClientInfo` を送り直す。`TryResize` も送るときは、その後に送る ([セルの大きさ](#セルの大きさ-r101-r102))。画像のテクスチャは作り直さない。
 - その後、`Ui` が最後の `flush` の時点の状態で、[描く flush](#描く-flush-r47) の条件を満たしていれば、すぐに描き直す。そうでなければ、次に描く `flush` で描き直す。`TryResize` を送ったときは、nvim が新しい大きさを伝えるまで、条件を満たさない。
 
 ## 大きさを変えて描く文字 (R9)
@@ -806,13 +814,16 @@ float が下の行の showbreak だけを覆うと、この規則は働かない
 フレームのインスタンスは、次の順に並べる。後のインスタンスが前のインスタンスの上に重なる。
 
 1. 通常のセルの背景
-2. 並びの背景
-3. 通常のセルの文字
-4. 並びの文字
-5. 通常のセルと並びの線
-6. [並びの上のカーソル](#並びの上のカーソル-r97) の規則で描くカーソルの矩形と、カーソルの中の文字
-7. 重ねのセルの背景、文字、線
-8. ほかのカーソルの矩形と、カーソルの中の文字
+2. 通常のセルの [画像の切れ端](#描き方-r107-r108-r1010)
+3. 並びの背景
+4. 通常のセルの文字
+5. 並びの文字
+6. 通常のセルと並びの線
+7. [並びの上のカーソル](#並びの上のカーソル-r97) の規則で描くカーソルの矩形と、カーソルの中の文字
+8. 重ねのセルの背景、画像の切れ端、文字、線
+9. ほかのカーソルの矩形と、カーソルの中の文字
+
+画像のセルは、並びに入らない ([画像の印](#画像の印-r105-r106))。そのため、画像の切れ端は、通常のセルか重ねのセルの背景の直後に描く。
 
 重ねのセルは、並びより手前にある。並びの規則で描くカーソルは並びの一部なので、重ねのセルの下に描く。ほかのカーソルは重ねのセルの中にあることがあるので、最後に描く。
 
@@ -894,6 +905,198 @@ float が見出しの文字を隠すと、後ろの並びが 1 セル短く切�
 - 背景、下線、波線、取り消し線、上線は、1 倍のセルと同じ位置と太さで描く。
 - カーソルの矩形は、1 倍のセルと同じ規則で描く。`Block` の中の文字は、上の規則の大きさと位置で描き直す。
 - preedit は、1 倍の規則で描く ([preedit](#preedit-r43-r48-r49))。
+
+## 画像 (R10)
+
+nvim は、画像に要るセルを grid の中に空けて送る。GUI は、印の付いたセルに、そのセルが受け持つ画像の部分を描く。GUI は配置を決めない。grid の行と列の数も、セルの大きさも変えない ([D55](decisions.md#d55-画像はnvim-が空けたセルに-gui-が描く))。
+
+セルを空けて印を付けるのは、nvim のプラグインである。この節の規則は、プラグインとの約束である。
+
+- GUI は、窓も、スクロールも、markdown も知らない。どのファイルが画像かも知らない。
+- 画像のファイルを 1 つだけ開く場合と、markdown の中の画像の違いは、プラグインの中にしかない。
+- GUI はプラグインを読み込まない。
+- 参照のプラグインは、GUI とは別の公開リポジトリとして、gitusp の下に作る。まだない。
+
+### 約束を知らせる (R10.1)
+
+GUI は、画像の約束に従うことを、client info の属性でプラグインに知らせる ([D57](decisions.md#d57-セルの大きさはclient-info-の属性で知らせる))。
+
+- `SetClientInfo` は、`attributes` に、キー `neovim_gui_image` と値 `"1"` を入れる ([nvim に送る要求](#nvim-に送る要求-r21))。
+- 値は、約束の版である。版 1 は、[画像](#画像-r10) の今の規則である。版を上げる規則は、`neovim_gui_scale` と同じである ([約束を知らせる](#約束を知らせる-r910))。
+- プラグインは、`neovim_gui_scale` と同じく、`nvim_list_uis()` の各 UI の `chan` を `nvim_get_chan_info` に渡して、属性を読む。
+- `client.attributes.neovim_gui_image` を持つ UI の `chan` を、GUI のチャンネルと呼ぶ。プラグインは、GUI のチャンネルに通知を送る。
+- 属性を入れない UI は、画像の印を読まない。
+
+### セルの大きさ (R10.1, R10.2)
+
+プラグインは、画像に空ける列と行の数を、セルの大きさから決める。GUI は、セルの大きさを、client info の属性で知らせる ([D57](decisions.md#d57-セルの大きさはclient-info-の属性で知らせる))。
+
+- `SetClientInfo` は、`attributes` に、キー `neovim_gui_cell_width` と `neovim_gui_cell_height` を入れる。値は、セルの幅と高さのポイント数である。
+- ポイント数は、[セルの位置](#セルの位置) の `cell_width` と `cell_height` のピクセル数を、表示倍率で割った値である。
+- 値は、ポイント数を 10 進で書いた文字列である。小数部が 0 なら、小数点を書かない。たとえば、14 × 28 ピクセルのセルは、表示倍率 2 で `"7"` と `"14"` になる。幅が 15 ピクセルなら `"7.5"` になる。
+- 最初の `SetClientInfo` は、起動時のフォントのセルの大きさを持つ。GUI は、[起動の順序](#起動の順序-r11-r12-r18-r19-r47) の手順 2 で、このセルの大きさから `cols` と `rows` を計算している。
+- フォントを読み直したとき (R5.3) と、表示倍率が変わったとき (R5.6) に、どちらかの値が変われば、GUI は `SetClientInfo` を送り直す。
+- `TryResize` も送るときは、`SetClientInfo` をその後に送る。プラグインが置き直すとき、nvim の窓の大きさは、新しい grid の大きさになっている。
+- どの `SetClientInfo` も、`neovim_gui_scale` を含む 4 つのキーをすべて持つ。nvim は、2 回目の `nvim_set_client_info` で、前の情報をすべて置き換えるからである。名前とチャンネルの種類も、最初と同じである ([D33](decisions.md#d33-gui-のチャンネルの種類は-msgpack-rpc-にする))。
+
+nvim は、`nvim_set_client_info` を受け取るたびに、`ChanInfo` の autocmd を起こす。
+
+- `v:event.info.id` が GUI のチャンネルなら、プラグインは、すべての画像を置き直す ([置き場所](#置き場所))。
+- 置き直すまでは、各画像は、置き場所の幅 × 新しいセルの幅を上限に描かれる ([描き方](#描き方-r107-r108-r1010))。セルが大きくなると、画像も大きくなり、下が切れる。
+
+### 読み込み (R10.3, R10.4, R10.9, R10.11)
+
+プラグインは、画像を置く前に、GUI に画像のファイルを読ませる。プラグインは、GUI のチャンネルに次の 2 つの通知を送る。
+
+| 通知 | Lua | GUI の動作 |
+|---|---|---|
+| `neovim_gui_image_load` | `vim.rpcnotify(chan, "neovim_gui_image_load", id, path)` | `path` のファイルを読み、`id` の画像として持つ |
+| `neovim_gui_image_unload` | `vim.rpcnotify(chan, "neovim_gui_image_unload", id)` | `id` の画像を手放す |
+
+- `id` は、0 から 12543 の整数である。[画像の印](#画像の印-r105-r106) の文字列で表せる範囲である。
+- `path` は、ファイルの絶対パスの文字列である。GUI の作業ディレクトリは、nvim の作業ディレクトリと違うからである。
+- `id` が範囲の外の通知と、`path` が文字列でない load の通知は、無視する。
+- GUI は、この 2 つの通知を `image::notification` で読む。`Ui::handle` は、この通知を扱わない。
+- 通知は、届いた順に扱う。redraw の通知との順も変えない。
+
+load を受け取ったら、GUI は次の順に扱う。
+
+1. GUI がその `id` の画像を持つか、読み込み中なら、`ImageFailed` で返事をする。持っている画像も、読み込みも変えない。
+2. `path` が絶対パスでなければ、`ImageFailed` で返事をする。
+3. それ以外なら、画像のスレッドに渡す。main は、読み終えるのを待たない (R10.11)。
+4. 画像のスレッドは、下の規則で読み、テクスチャを作り、main のキューに送る。
+5. main は、受け取った画像を `id` の画像として持ち、`ImageLoaded` で返事をする。読めなかったときは、`ImageFailed` で返事をする。
+
+返事は、User autocmd `NeovimGuiImage` である ([nvim に送る要求](#nvim-に送る要求-r21))。
+
+- 読めたときの `data` は `{id = id, width = width, height = height}` である。`width` と `height` は、画像の自然な大きさのポイント数で、小数である。
+- 読めなかったときの `data` は `{id = id, error = error}` である。`error` は、人が読むための英語の文字列である。プラグインは、文字列の中身で分岐しない。
+- 返事の順は、load の順と同じとは限らない。プラグインは、`data.id` で返事を見分ける。
+- GUI は、返事への nvim の返事を使わない。`NeovimGuiImage` の autocmd がなければ、何も起こらない。`NeovimGuiOpen` と同じである ([D42](decisions.md#autocmd-がないとき))。
+
+自然な大きさは、画像のピクセル数を、画像の DPI でポイントに直したものである ([D58](decisions.md#d58-画像は自然な大きさを超えずにmipmap-から描く))。
+
+- 幅は `ピクセルの幅 × 72 / DPI`、高さは `ピクセルの高さ × 72 / DPI` ポイントである。
+- DPI は、ImageIO の `kCGImagePropertyDPIWidth` である。縦にも、横の DPI を使う。値がないか、0 以下なら、72 とする。
+- ピクセル数は、向きを直した後の、元の画像のピクセル数である。テクスチャを 16384 ピクセルまでに縮めたときも、元のピクセル数を使う。
+- たとえば、144 DPI の 560 × 336 ピクセルの画像は、280 × 168 ポイントである。表示倍率 2 では、画像の 1 ピクセルを画面の 1 ピクセルに描く。
+
+画像のスレッドは、次の規則でファイルを読む ([D59](decisions.md#d59-gui-はimageio-が読む画像のファイルだけを読む))。
+
+- `CGImageSourceCreateWithURL` でファイルを開き、`CGImageSourceCreateThumbnailAtIndex` で番号 0 の画像を作る。どの形式も、ファイルの最初の画像だけを読む。アニメーションの GIF は、最初のフレームになる (R10.9)。
+- `CGImageSourceCreateThumbnailAtIndex` には、true の `kCGImageSourceCreateThumbnailFromImageAlways` と `kCGImageSourceCreateThumbnailWithTransform`、16384 の `kCGImageSourceThumbnailMaxPixelSize` を渡す。
+- `kCGImageSourceCreateThumbnailWithTransform` で、EXIF の向きを直す。
+- 長いほうの辺が 16384 ピクセルより長い画像は、16384 ピクセルまでに縮める。Apple silicon の Metal の 2D テクスチャは、一辺が 16384 ピクセルまでだからである。それより小さい画像は、元の大きさのまま読む。
+- ImageIO が読めないファイルは、エラーにする。ファイルがないときと、ImageIO が形式を読めないときである。SVG と PDF は、ImageIO が読めない。
+- 画素は、premultiplied alpha の BGRA8 で、sRGB にする。ビューは sRGB で表示するので ([ビューとレイヤー](#ビューとレイヤー-r46-r47-r56))、広い色域の画像の色は、sRGB の範囲に切られる。
+- テクスチャは、すべての mip level を持つ。画像のスレッドは、level 0 に画素を入れ、残りの level を GPU で作る。
+- GUI は、ネットワークに触れない。パスのファイルだけを読む。
+
+unload を受け取ったら、GUI はその `id` の画像を手放す。
+
+- その `id` を指すセルは、次に描く `flush` から、背景だけを描く ([描き方](#描き方-r107-r108-r1010))。
+- 最後に作ったインスタンスの列が使う画像は、次の列を作るまで残す。preedit は、その列に足して描き直すからである ([描画](#描画-r4))。
+- 読み込み中の `id` の unload では、GUI は読み終えた画像を捨て、返事をしない。
+- GUI が持たず、読み込み中でもない `id` の unload は、無視する。
+- unload の後は、同じ `id` をまた load できる。
+
+`id` の画像は、load の後は変わらない ([D59](decisions.md#d59-gui-はimageio-が読む画像のファイルだけを読む))。
+
+- ファイルが変わったら、プラグインは、新しい `id` で load する。返事の後にセルを置き直し、古い `id` を unload する。
+- GUI は `flush` のときにしか描かない (R2.2)。そのため、使っている `id` の画像を差し替えても、次の `flush` まで画面に出ない。
+
+### 画像の印 (R10.5, R10.6)
+
+GUI は、`hl_attr_define` の `info` にあるグループの名前 `NeovimGuiImage` を、画像の印として読む。読み方は、[倍率の印](#倍率の印-r91) と同じである ([D56](decisions.md#d56-画像の中の位置はセルの文字列で伝える))。
+
+- `info` の要素のどれかの `hi_name` が `NeovimGuiImage` なら、その hl は画像の印を持つ。名前は、全体が一致しなければならない。
+- 印は `HlAttr::image` に入れる。印のある hl も、色は今までどおり読む。
+- 画像の印のある hl は、倍率の印を持たない。`HlAttr::scale` は `None` である。そのため、画像のセルは、拡大の並びに入らない。
+- link のグループと属性のないグループは、`info` に残らない。そのため、`NeovimGuiImage` は、自分の属性を 1 つ以上持つ必要がある。
+
+印の付いたセルを、画像のセルと呼ぶ。画像のセルの文字列は、空白 1 つと、U+0300 から U+036F の結合文字 8 つである。結合文字は、2 つずつで 4 つの数を表す。
+
+| 結合文字 | 数 |
+|---|---|
+| 1 つ目と 2 つ目 | 画像の `id` |
+| 3 つ目と 4 つ目 | 置き場所の中の行 r |
+| 5 つ目と 6 つ目 | 置き場所の中の列 c |
+| 7 つ目と 8 つ目 | 置き場所の幅 C。単位は列である |
+
+- 各数は、112 進の 2 桁である。上の桁が先に来る。結合文字 U+0300 + d が、桁の値 d を表す。
+- 各数の範囲は、0 から 12543 である。12543 は 112 × 112 − 1 である。
+- 文字列は 17 バイトである。nvim は 1 つのセルの文字列を 31 バイトまで送るので ([UI の状態](#ui-の状態))、切れずに届く。
+- c が C 以上なら、規則に合わない。
+- 文字列が規則に合わない画像のセルは、背景だけを描く (R10.10)。
+
+プラグインは、次の Lua で文字列を作る。
+
+```lua
+local function digits(v)
+	return vim.fn.nr2char(0x300 + math.floor(v / 112)) .. vim.fn.nr2char(0x300 + v % 112)
+end
+local function cell(id, row, col, cols)
+	return " " .. digits(id) .. digits(row) .. digits(col) .. digits(cols)
+end
+```
+
+### 描き方 (R10.7, R10.8, R10.10)
+
+GUI は、画像のセルごとに、そのセルが受け持つ画像の部分を描く。この部分を、切れ端と呼ぶ。各セルは、自分の文字列の (r, c) と C だけから切れ端を決める。GUI は、置き場所のほかのセルを探さない ([D55](decisions.md#d55-画像はnvim-が空けたセルに-gui-が描く))。
+
+画像を描く大きさは、次のように決める。
+
+- cw と ch は、[セルの位置](#セルの位置) のセルの幅と高さのピクセル数である。
+- 自然な幅 N は、[読み込み](#読み込み-r103-r104-r109-r1011) の自然な幅のポイント数に、表示倍率を掛けたピクセル数である。
+- 描く幅 D は、`min(C × cw, N)` ピクセルである。画像は、自然な大きさより大きく描かない ([D58](decisions.md#d58-画像は自然な大きさを超えずにmipmap-から描く))。
+- 描く高さは、`D × 画像の高さ / 画像の幅` ピクセルである。縦横の比は変えない。
+- 画像の左上は、置き場所の左上である。置き場所の左上は、置き場所の行 0、列 0 のセルの左上である。
+
+セル (r, c) の切れ端は、描いた画像のうち、x が `[c × cw, (c + 1) × cw)`、y が `[r × ch, (r + 1) × ch)` の部分である。x と y は、描いた画像の左上からのピクセル数である。
+
+- 切れ端は、セルの矩形の中の、同じ位置に描く。
+- 描いた画像の外にあるセルの部分は、背景だけになる。C × cw が D より大きいとき、最後の列のセルの右に、この部分が残る。
+- 置き場所の一部が、窓の端、float、fold で見えなくても、見えるセルは自分の切れ端を描く。
+- セルの背景は、いつもどおり描く。切れ端は、その上に alpha で重ねる。下の色とは、文字の形と同じく sRGB の値で重ねる。
+- 画像のセルの文字と線は、描かない。カーソルの `Block` の中でも、文字を描き直さない。
+- 次のセルは、背景だけを描く (R10.10)。文字列が規則に合わないセル、GUI がその `id` の画像を持たないセル、セルの全体が描いた画像の外にあるセルである。
+
+切れ端は、テクスチャを次のように読む。
+
+- mip level の中も、level の間も、線形に補間する。Metal の sampler では、`min_filter`、`mag_filter`、`mip_filter` がどれも `linear` である。縮めて描いた文字も読めるようにするためである (R10.8、[D58](decisions.md#mipmap))。
+- テクスチャの端では、`clamp_to_edge` にする。
+- 切れ端のインスタンスの順は、[描画](#描画-r4) と [並びを描く](#並びを描く-r92-r93-r94-r96) にある。
+
+### 置き場所
+
+プラグインは、画像を、幅 C 列、高さ R 行のセルの矩形に置く。この矩形を、置き場所と呼ぶ。
+
+1. GUI のチャンネルがなければ、プラグインは何もしない。`vim.api.nvim__ns_set` がないときも、何もしない。
+2. プラグインは、画像を load し、`NeovimGuiImage` の返事を待つ。返事の前には、セルを置かない。そのため、画像のないまま画像のセルを描くフレームはない。
+3. 返事の `width` と `height` と、属性の `neovim_gui_cell_width` と `neovim_gui_cell_height` から、C と R を決める。
+4. 置き場所の各行を、`virt_lines` の 1 行にする。行 r は、c が 0 から C − 1 のセルの文字列をつなげた 1 つの chunk で、hl は `NeovimGuiImage` である。
+5. extmark は、1 つの窓に限った namespace に置く。`vim.api.nvim__ns_set(ns, {wins = {win}})` で、namespace を窓 `win` に限る。
+
+C と R は、次の式で決める。単位はポイントである。
+
+```
+C = min(ceil(width / cell_width), 窓の文字の幅)
+drawn = min(C × cell_width, width)
+R = ceil(drawn × height / width / cell_height)
+```
+
+- 窓の文字の幅は、窓の幅から、行番号などの列を除いた列の数である。`getwininfo()` の `width - textoff` である。
+- drawn は、GUI が描く幅をポイントで表したものである。GUI は、同じ値をピクセルで計算する ([描き方](#描き方-r107-r108-r1010))。
+
+プラグインは、次の規則も守る。
+
+- 窓ごとに namespace を分ける。窓に限らない `virt_lines` は、同じバッファのすべての窓に出る。窓の幅が違えば、C も違う。
+- `virt_lines_overflow` は、どちらの値でもよい。`"scroll"` の置き場所は、横にスクロールすると左が切れる。各セルが自分の位置を持つので、GUI は見えるセルの切れ端を描く。
+- `NeovimGuiImage` のグループに、自分の属性を 1 つ以上付ける ([画像の印](#画像の印-r105-r106))。
+- GUI のチャンネルの `ChanInfo` が起きたら、すべての画像の C と R を決め直し、置き直す ([セルの大きさ](#セルの大きさ-r101-r102))。窓の文字の幅が変わったときも、C が変わることがあるので、置き直す。
+- `id` は、GUI が持つ画像と読み込み中の画像のどれとも重ならないように選ぶ。
+- 画像を使わなくなったら、セルを消してから unload する。
+- 画像のファイルを 1 つだけ開く場合も、markdown の中の画像も、同じ規則で置く。違うのは、どの行に置くかだけである。
 
 ## 見た目
 
@@ -1065,6 +1268,7 @@ pub mod rpc {
 		Nil,
 		Bool(bool),
 		Int(i64),
+		Float(f64),
 		Str(String),
 		Array(Vec<Value>),
 		Map(Vec<(Value, Value)>),
@@ -1106,7 +1310,7 @@ pub mod rpc {
 	impl DoubleEndedIterator for Messages<'_> {}
 	impl ExactSizeIterator for Messages<'_> {}
 	pub enum Request {
-		SetClientInfo,
+		SetClientInfo { cell_width: f64, cell_height: f64 },
 		UiAttach { cols: u16, rows: u16 },
 		GetApiInfo,
 		InstallCmdtypeHook { channel: i64 },
@@ -1115,6 +1319,8 @@ pub mod rpc {
 		Command(String),
 		SetFocus(bool),
 		Open(Vec<String>),
+		ImageLoaded { id: u16, width: f64, height: f64 },
+		ImageFailed { id: u16, error: String },
 	}
 	pub fn encode(id: u32, request: &Request) -> Vec<u8>;
 	pub fn encode_error(id: u32, message: &str) -> Vec<u8>;
@@ -1142,6 +1348,7 @@ pub mod ui {
 		pub overline: bool,
 		pub blend: u8,
 		pub scale: Scale,
+		pub image: bool,
 	}
 	pub enum Scale {
 		None,
@@ -1243,9 +1450,24 @@ pub mod scale {
 		pub fn role(&self, row: u16, col: u16) -> Role;
 	}
 }
+
+pub mod image {
+	pub enum Notification {
+		Load { id: u16, path: String },
+		Unload { id: u16 },
+	}
+	pub fn notification(msg: &rpc::Message<'_>) -> Option<Notification>;
+	pub struct Piece {
+		pub id: u16,
+		pub row: u16,
+		pub col: u16,
+		pub cols: u16,
+	}
+	pub fn piece(text: &str) -> Option<Piece>;
+}
 ```
 
-- `Value` は、GUI が書く値である。`rpc::encode_value` は、`rpc::encode` と同じ規則で、各値を最も短い形で書く。テストは、これで nvim が送るバイト列を作る。
+- `Value` は、GUI が書く値である。`rpc::encode_value` は、`rpc::encode` と同じ規則で、各値を最も短い形で書く。`Value::Float` は、いつも float 64 の形で書く。テストは、これで nvim が送るバイト列を作る。
 - `Decoder` は、`push` されたバイト列を、`release` されるまで持つ。
 - `Decoder::messages` は、完成したメッセージのうち、`release` されていないものを届いた順に返す。バイト列がどこで切れて届いても、同じメッセージを返す。
 - `Decoder::release(n)` は、`messages` が返す先頭の `n` 個を手放す。`n` が残りの数より多ければ、すべてを手放す。
@@ -1254,6 +1476,8 @@ pub mod scale {
 - `ValueRef::as_int` は、i64 に収まり、`T` にも収まる整数だけを返す。i64 に収まらない uint64 は、整数として読まない。nvim の API の Integer は符号つきの 64 ビットなので、nvim はこの値を送らない。
 - `ValueRef::items` は配列の要素を、`ValueRef::entries` は map のキーと値の組を、前から順に返す。次へ進むときは、今の要素を読み飛ばす。そのため、配列の後ろの要素ほど、取り出すのに時間がかかる。
 - `rpc::encode_error` は、msgid が `id` の要求へのエラーの返事 `[1, id, message, nil]` を作る。
+- `Request::SetClientInfo` の `cell_width` と `cell_height` は、[セルの大きさ](#セルの大きさ-r101-r102) のポイント数である。`rpc::encode` は、各値を Rust の `f64` の `Display` で文字列にする。`7.0` は `"7"`、`7.5` は `"7.5"` になる。
+- `Request::ImageLoaded` の `width` と `height` は、画像の自然な大きさのポイント数である ([読み込み](#読み込み-r103-r104-r109-r1011))。
 - `Ui::handle` は、redraw と `neovim_gui_cmdtype` の通知だけを扱い、ほかのメッセージは無視する。
 - `Ui::handle` は、`flush` を含む redraw の通知を適用したときに true を返し、それ以外では false を返す。nvim は `flush` を通知の最後に置くので、true が返ったときの状態は `flush` の時点の状態である ([D13](decisions.md#d13-flush-は-redraw-の通知の最後に来る))。
 - `ui::flushes` は、`Ui::handle` が同じメッセージに返す値を、状態を変えずに返す。main は、これで手元の最後の `flush` を探す ([スレッド](#スレッド-r25-r26))。
@@ -1262,6 +1486,7 @@ pub mod scale {
 - `Ui::hl` は、そのセルの `hl_attr_define` の内容を返す。色が指定されていなければ `None` になる。
 - `HlAttr` の真偽値は、`rgb_attr` にキーがなければ false である。`blend` は、キーがなければ 0 である。nvim は `blend` を 0 から 100 の整数で送る。
 - `HlAttr::scale` は、`info` から読んだ [倍率の印](#倍率の印-r91) である。`Enlarge` と `Shrink` の値は、倍率の 100 倍である。`Enlarge` は 101 から 200、`Shrink` は 50 から 99 である。印がなければ `None` である。
+- `HlAttr::image` は、`info` から読んだ [画像の印](#画像の印-r105-r106) である。true なら、`HlAttr::scale` は `None` である。
 - `underdouble`、`underdotted`、`underdashed` は、`underline` として読む。nvim の TUI も、下線の種類を受け付けない terminal では、普通の下線で描かせる ([D43](decisions.md#下線の種類))。
 - `standout` は、`reverse` として読む。nvim の TUI が使う Ghostty と xterm の terminfo は、`standout` を `reverse` と同じ SGR 7 にする ([D43](decisions.md#standout))。
 - `Ui::cursor` と `Ui::cell` の行と列は 0 から数える。
@@ -1283,3 +1508,6 @@ pub mod scale {
 - `RunChar::left` と `RunChar::right` は、文字の区間の両端である。並びの左端からのピクセル数で、`off(W_{k−1})` と `off(W_k)` である。
 - `Layout::cursor` は、`Ui::cursor` が並びの拡大文字のセルか、並びの最後のセルの右隣の、文字列が空白 1 つのセルにあるときに、カーソルの横の範囲を持つ。右隣のセルが空白でなければ、`None` である。短く切れた並びの右隣のセルでも、`None` である。`run` は `runs` の番号である。`char` は `chars` の番号で、右隣のときは `None` である。`left` と `right` は、並びの左端からのピクセル数である。拡大文字のセルが、ほかの並びの最後のセルの右隣でもあるときは、拡大文字のセルとして扱う ([並びの上のカーソル](#並びの上のカーソル-r97))。
 - `Layout::role` は、セルの役を返す。`Run` は並び、`Over` は重ね、`Plain` は通常である。grid の外のセルには `Plain` を返す。
+- `image::notification` は、`neovim_gui_image_load` と `neovim_gui_image_unload` の通知を読む ([読み込み](#読み込み-r103-r104-r109-r1011))。ほかのメッセージと、規則に合わない通知には `None` を返す。`path` が絶対パスかどうかは見ない。
+- `image::piece` は、[画像の印](#画像の印-r105-r106) の文字列を読む。規則に合わない文字列には `None` を返す。`row` は r、`col` は c、`cols` は C である。
+- `image` は、AppKit、Metal、CoreText を使わないので、ゴールデンテストで確かめられる。
