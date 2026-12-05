@@ -1205,6 +1205,7 @@ mod tests {
 
     /// Shows the cursor at (row, col) in the mode_info entry `mode_idx`, as nvim's defaults do:
     /// 0 is block, 1 is vertical 25, and 2 is horizontal 20. Entry 3 is a block with attr_id 5.
+    /// Entries 4 and 5 are vertical 1 and horizontal 1.
     fn cursor_at(ui: &mut Ui, (row, col): (i64, i64), mode_idx: i64) {
         ui.handle(&redraw(vec![
             ("mode_info_set", vec![vec![Value::Bool(true), modes()]]),
@@ -1228,6 +1229,8 @@ mod tests {
             entry("vertical", 25, 0),
             entry("horizontal", 20, 0),
             entry("block", 0, 5),
+            entry("vertical", 1, 0),
+            entry("horizontal", 1, 0),
         ])
     }
 
@@ -1628,6 +1631,23 @@ mod tests {
         assert_eq!(
             cursor_of(&mut ui),
             [(Kind::Solid, [0.0, 0.0, 3.0, 20.0], rgba(0xe0e0e0))]
+        );
+    }
+
+    #[test]
+    fn vertical_and_horizontal_are_at_least_one_pixel() {
+        // 1 % of the 10-pixel width and of the 20-pixel height both round to 0.
+        let mut ui = ui(DEFAULTS, vec![], vec![cell(" ", 0)]);
+        let color = rgba(DEFAULTS.0);
+        cursor_at(&mut ui, (0, 0), 4);
+        assert_eq!(
+            cursor_of(&mut ui),
+            [(Kind::Solid, [0.0, 0.0, 1.0, 20.0], color)]
+        );
+        cursor_at(&mut ui, (0, 0), 5);
+        assert_eq!(
+            cursor_of(&mut ui),
+            [(Kind::Solid, [0.0, 19.0, 10.0, 1.0], color)]
         );
     }
 
