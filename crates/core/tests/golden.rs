@@ -11,6 +11,7 @@ use std::rc::Rc;
 use std::sync::Once;
 
 use neovim_gui_core::font::{self, FontSpec};
+use neovim_gui_core::image::{self, Piece};
 use neovim_gui_core::input::{self, Effect, Input, KeyDown, Route};
 use neovim_gui_core::keys::{self, KeyEvent, Mods};
 use neovim_gui_core::rpc::{self, Decoder, Message, Request};
@@ -213,6 +214,8 @@ struct Probe {
     cursor_shape: Option<String>,
     cursor_blend: Option<OrNone<u8>>,
     scale: Option<ScaleProbe>,
+    image: Option<bool>,
+    piece: Option<OrNone<[u16; 4]>>,
 }
 
 /// The scale times 100 for an enlarge or shrink marker, "pad", or "none" (testing.md
@@ -244,8 +247,8 @@ fn scale_text(scale: Scale) -> String {
     }
 }
 
-/// An integer, or "none" for a color the hl_attr_define did not set and for a cursor_blend when
-/// Ui::cursor_hl is None.
+/// A value, or "none": for a color the hl_attr_define did not set, for a cursor_blend when
+/// Ui::cursor_hl is None, and for a cell text that image::piece does not read.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum OrNone<T> {
@@ -258,9 +261,7 @@ impl<T: Copy> OrNone<T> {
         match self {
             OrNone::Some(n) => Some(*n),
             OrNone::Name(name) if name == "none" => None,
-            OrNone::Name(name) => {
-                panic!("probe value must be an integer or \"none\", got {name:?}")
-            }
+            OrNone::Name(name) => panic!("expected a value or \"none\", got {name:?}"),
         }
     }
 }
@@ -273,6 +274,7 @@ enum Value {
     Colors(u32, u32, u32),
     Blend(Option<u8>),
     Scale(String),
+    Piece(Option<[u16; 4]>),
 }
 
 impl fmt::Display for Value {
@@ -285,6 +287,7 @@ impl fmt::Display for Value {
             Value::Colors(fg, bg, sp) => write!(f, "{} {} {}", hex(*fg), hex(*bg), hex(*sp)),
             Value::Blend(b) => write!(f, "{}", b.map_or("none".to_string(), |b| b.to_string())),
             Value::Scale(s) => write!(f, "{s}"),
+            Value::Piece(p) => write!(f, "{}", p.map_or("none".to_string(), |p| format!("{p:?}"))),
         }
     }
 }
@@ -307,6 +310,7 @@ impl Probe {
             ("dim", self.dim),
             ("conceal", self.conceal),
             ("overline", self.overline),
+            ("image", self.image),
         ];
         let mut out = Vec::new();
         out.extend(
@@ -339,16 +343,25 @@ impl Probe {
                 .as_ref()
                 .map(|s| ("scale", Value::Scale(s.text()))),
         );
+        out.extend(
+            self.piece
+                .as_ref()
+                .map(|p| ("piece", Value::Piece(p.value()))),
+        );
         out
     }
 
     /// The same field read back through the public API.
     fn observed(&self, field: &str, ui: &Ui) -> Value {
-        let hl = || {
-            ui.hl(
+        let at = || {
+            (
                 self.row.expect("probe needs row"),
                 self.col.expect("probe needs col"),
             )
+        };
+        let hl = || {
+            let (row, col) = at();
+            ui.hl(row, col)
         };
         match field {
             "foreground" => Value::Color(hl().foreground),
@@ -363,6 +376,7 @@ impl Probe {
             "dim" => Value::Flag(hl().dim),
             "conceal" => Value::Flag(hl().conceal),
             "overline" => Value::Flag(hl().overline),
+            "image" => Value::Flag(hl().image),
             "title" => Value::Text(ui.title().to_string()),
             "cursor_shape" => Value::Text(match ui.cursor_shape() {
                 CursorShape::Block => "block".to_string(),
@@ -371,12 +385,21 @@ impl Probe {
             }),
             "cursor_blend" => Value::Blend(ui.cursor_hl().map(|hl| hl.blend)),
             "scale" => Value::Scale(scale_text(hl().scale)),
+            "piece" => {
+                let (row, col) = at();
+                Value::Piece(numbers(image::piece(ui.cell(row, col))))
+            }
             _ => {
                 let (fg, bg, sp) = ui.default_colors();
                 Value::Colors(fg, bg, sp)
             }
         }
     }
+}
+
+/// The piece in the probe form `[id, row, col, cols]`.
+fn numbers(piece: Option<Piece>) -> Option<[u16; 4]> {
+    piece.map(|p| [p.id, p.row, p.col, p.cols])
 }
 
 fn fields(values: impl Iterator<Item = (&'static str, Value)>) -> String {
@@ -1201,4 +1224,37 @@ fn scale() {
         })
         .collect();
     run("scale", cases);
+}
+
+// ---------------------------------------------------------------- image
+
+#[derive(Deserialize)]
+struct ImageFile {
+    case: Vec<ImageCase>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ImageCase {
+    name: String,
+    #[serde(rename = "req")]
+    _req: IgnoredAny,
+    text: String,
+    expect: OrNone<[u16; 4]>,
+}
+
+#[test]
+fn image() {
+    let file: ImageFile = load(&golden().join("image.toml"));
+    let cases = file
+        .case
+        .into_iter()
+        .map(|c| {
+            let expected = Value::Piece(c.expect.value()).to_string();
+            case(c.name, expected, move || {
+                Value::Piece(numbers(image::piece(&c.text))).to_string()
+            })
+        })
+        .collect();
+    run("image", cases);
 }

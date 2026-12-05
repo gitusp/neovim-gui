@@ -1,3 +1,4 @@
+use std::borrow::Cow;
 use std::str;
 
 use crate::rpc::{Entries, Items, Message, ValueRef};
@@ -18,6 +19,8 @@ pub struct HlAttr {
     pub overline: bool,
     pub blend: u8,
     pub scale: Scale,
+    /// Whether a plugin marked the cell as part of an image (spec.md 「画像の印」).
+    pub image: bool,
 }
 
 /// The scale marker that a plugin puts on a cell through the name of a highlight group (spec.md
@@ -48,6 +51,7 @@ const PLAIN: HlAttr = HlAttr {
     overline: false,
     blend: 0,
     scale: Scale::None,
+    image: false,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -255,8 +259,12 @@ impl Ui {
             "hl_attr_define" => {
                 let [id, rgb_attr] = first(call)?;
                 let id: usize = id.as_int()?;
+                let info = call.nth(1);
+                let image = group_names(info).any(|name| name == "NeovimGuiImage");
                 let attr = HlAttr {
-                    scale: scale(call.nth(1)),
+                    // An image cell never joins a run (spec.md 「画像の印」).
+                    scale: if image { Scale::None } else { scale(info) },
+                    image,
                     ..hl_attr(rgb_attr.entries()?)?
                 };
                 if self.hl.len() <= id {
@@ -326,13 +334,8 @@ fn hl_attr(rgb_attr: Entries<'_>) -> Option<HlAttr> {
 /// is NeovimGuiScalePad. Any other name, and an info of any other shape, marks nothing (spec.md
 /// 「倍率の印」).
 fn scale(info: Option<ValueRef<'_>>) -> Scale {
-    let names = info
-        .and_then(ValueRef::items)
-        .into_iter()
-        .flatten()
-        .filter_map(|item| field(item, "hi_name")?.as_str());
     let mut pad = false;
-    for name in names {
+    for name in group_names(info) {
         match marker(&name) {
             Some(Scale::Pad) => pad = true,
             Some(scale) => return scale,
@@ -340,6 +343,14 @@ fn scale(info: Option<ValueRef<'_>>) -> Scale {
         }
     }
     if pad { Scale::Pad } else { Scale::None }
+}
+
+/// The group names in hl_attr_define's `info`. An info of any other shape names none.
+fn group_names<'a>(info: Option<ValueRef<'a>>) -> impl Iterator<Item = Cow<'a, str>> {
+    info.and_then(ValueRef::items)
+        .into_iter()
+        .flatten()
+        .filter_map(|item| field(item, "hi_name")?.as_str())
 }
 
 fn marker(name: &str) -> Option<Scale> {
@@ -663,19 +674,30 @@ mod tests {
         assert_eq!(ui.cell(0, 2), "c");
     }
 
-    #[test]
-    fn the_first_scale_name_in_info_marks_the_hl_and_pad_marks_it_only_without_one() {
+    /// A one-row grid whose cell `col` has an hl whose info names the groups `infos[col]`.
+    fn marked(infos: &[&[&str]]) -> Ui {
         let group = |name: &str| {
             Value::Map(vec![
                 (str("kind"), str("syntax")),
                 (str("hi_name"), str(name)),
             ])
         };
-        let define = |id: i64, names: &[&str]| {
+        let mut events = vec![("grid_resize", vec![int(1), int(infos.len() as i64), int(1)])];
+        let mut cells = Vec::new();
+        for (id, names) in (1..).zip(infos) {
             let info = Value::Array(names.iter().map(|name| group(name)).collect());
             let args = vec![int(id), Value::Map(vec![]), Value::Map(vec![]), info];
-            ("hl_attr_define", args)
-        };
+            events.push(("hl_attr_define", args));
+            cells.push(Value::Array(vec![str("x"), int(id)]));
+        }
+        events.push(grid_line(0, 0, cells));
+        let mut ui = Ui::new();
+        handle(&mut ui, redraw(events));
+        ui
+    }
+
+    #[test]
+    fn the_first_scale_name_in_info_marks_the_hl_and_pad_marks_it_only_without_one() {
         let cases: [(&[&str], Scale); 7] = [
             (&["Visual", "NeovimGuiScale175"], Scale::Enlarge(175)),
             (
@@ -694,17 +716,30 @@ mod tests {
             (&["NeovimGuiScale+99", "NeovimGuiScalepad"], Scale::None),
             (&[], Scale::None),
         ];
-        let mut ui = Ui::new();
-        let mut events = vec![("grid_resize", vec![int(1), int(cases.len() as i64), int(1)])];
-        let mut cells = Vec::new();
-        for (id, (names, _)) in (1..).zip(&cases) {
-            events.push(define(id, names));
-            cells.push(Value::Array(vec![str("x"), int(id)]));
-        }
-        events.push(grid_line(0, 0, cells));
-        handle(&mut ui, redraw(events));
+        let ui = marked(&cases.map(|(names, _)| names));
         for (col, (names, scale)) in cases.iter().enumerate() {
             assert_eq!(ui.hl(0, col as u16).scale, *scale, "{names:?}");
+        }
+    }
+
+    #[test]
+    fn neovim_gui_image_anywhere_in_info_marks_an_image_with_no_scale() {
+        let cases: [(&[&str], bool, Scale); 6] = [
+            (&["NeovimGuiImage"], true, Scale::None),
+            (&["NeovimGuiScale175", "NeovimGuiImage"], true, Scale::None),
+            (&["NeovimGuiImage", "NeovimGuiScalePad"], true, Scale::None),
+            (
+                &["NeovimGuiImageX", "NeovimGuiScale175"],
+                false,
+                Scale::Enlarge(175),
+            ),
+            (&["NeovimGuiImag", "neovimguiimage"], false, Scale::None),
+            (&[], false, Scale::None),
+        ];
+        let ui = marked(&cases.map(|(names, _, _)| names));
+        for (col, (names, image, scale)) in cases.iter().enumerate() {
+            let hl = ui.hl(0, col as u16);
+            assert_eq!((hl.image, hl.scale), (*image, *scale), "{names:?}");
         }
     }
 

@@ -464,11 +464,21 @@ class Replay:
             return "none"
         return self.hl.get(attr_id, {}).get("blend", 0)
 
+    def names(self, row, col):
+        """The group names in the info of the cell's hl."""
+        info = self.info.get(self.cells[row][col][1]) or []
+        return [item.get("hi_name", "") for item in info if isinstance(item, dict)]
+
+    def image(self, row, col):
+        return IMAGE_NAME in self.names(row, col)
+
     def scale(self, row, col):
-        """The probe form of the cell's scale marker: the scale times 100, "pad", or "none"."""
+        """The probe form of the cell's scale marker: the scale times 100, "pad", or "none". An image
+        marker leaves none."""
+        if self.image(row, col):
+            return "none"
         pad = False
-        for item in self.info.get(self.cells[row][col][1]) or []:
-            name = item.get("hi_name", "") if isinstance(item, dict) else ""
+        for name in self.names(row, col):
             if not name.startswith(SCALE_PREFIX):
                 continue
             rest = name[len(SCALE_PREFIX):]
@@ -477,6 +487,15 @@ class Replay:
             elif len(rest) == 3 and rest.isascii() and rest.isdigit() and int(rest) in SCALE_PERCENTS:
                 return int(rest)
         return "pad" if pad else "none"
+
+    def piece(self, row, col):
+        """The probe form of what the cell's text names: [id, row, col, cols], or "none"."""
+        text = self.cells[row][col][0]
+        digits = [ord(c) - FIRST_MARK for c in text[1:]]
+        if text[:1] != " " or len(digits) != 8 or not all(0 <= d < MARK_BASE for d in digits):
+            return "none"
+        numbers = [high * MARK_BASE + low for high, low in zip(digits[0::2], digits[1::2])]
+        return numbers if numbers[2] < numbers[3] else "none"
 
     def row_text(self, r):
         return [text for text, _ in self.cells[r]]
@@ -538,6 +557,11 @@ FLAG_FIELDS = ("bold", "italic", "underline", "undercurl", "strikethrough", "rev
 SCALE_PREFIX = "NeovimGuiScale"
 SCALE_PERCENTS = set(range(50, 100)) | set(range(101, 201))
 FLAG_KEYS = {"underline": ("underline", "underdouble", "underdotted", "underdashed"), "reverse": ("reverse", "standout")}
+# The group name that marks an image cell, and the cell's text: a space and 8 marks, each two a
+# number in base 112 with the high digit first, U+0300 + d for the digit d (spec.md, 画像の印).
+IMAGE_NAME = "NeovimGuiImage"
+FIRST_MARK = 0x300
+MARK_BASE = 112
 
 
 def screen_text(cols, rows, cursor, mode, cmdtype, guifont, linespace, grid):
@@ -580,10 +604,11 @@ def check_probe(probe, replay):
         errors.append(f"cursor_shape: probe {probe['cursor_shape']!r}, nvim {replay.cursor_shape()!r}")
     if "cursor_blend" in probe and replay.cursor_blend() != probe["cursor_blend"]:
         errors.append(f"cursor_blend: probe {probe['cursor_blend']!r}, nvim {replay.cursor_blend()!r}")
-    if "scale" in probe:
-        got = replay.scale(probe["row"], probe["col"])
-        if got != probe["scale"]:
-            errors.append(f"scale at {probe['row']},{probe['col']}: probe {probe['scale']!r}, nvim {got!r}")
+    for field in ("scale", "image", "piece"):
+        if field in probe:
+            got = getattr(replay, field)(probe["row"], probe["col"])
+            if got != probe[field]:
+                errors.append(f"{field} at {probe['row']},{probe['col']}: probe {probe[field]!r}, nvim {got!r}")
     if "default_colors" in probe and list(replay.default_colors or ()) != probe["default_colors"]:
         errors.append(f"default_colors: probe {probe['default_colors']}, nvim {replay.default_colors}")
     fields = [f for f in COLOR_FIELDS + FLAG_FIELDS if f in probe]

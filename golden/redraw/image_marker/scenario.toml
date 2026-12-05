@@ -1,0 +1,133 @@
+description = "画像の印のグループの名前と、画像のセルの文字列"
+requirements = ["R10.5", "R10.6", "R10.10"]
+size = [40, 8]
+
+# Three virt_lines under the buffer's line A, made with the Lua of spec.md 「画像の印」:
+#   row 1: cells (0, 0) and (0, 1) of image 0, two columns wide.
+#   row 2: a cell whose numbers are all at the top of the range, a cell with NeovimGuiScale175 and
+#          NeovimGuiImage, and a cell with NeovimGuiImageX.
+#   row 3: a cell with 7 marks, and a cell whose column equals the width.
+[[step]]
+lua = '''
+local function digits(v)
+	return vim.fn.nr2char(0x300 + math.floor(v / 112)) .. vim.fn.nr2char(0x300 + v % 112)
+end
+local function cell(id, row, col, cols)
+	return " " .. digits(id) .. digits(row) .. digits(col) .. digits(cols)
+end
+for _, name in ipairs({ 'NeovimGuiImage', 'NeovimGuiImageX', 'NeovimGuiScale175' }) do
+  vim.api.nvim_set_hl(0, name, { bold = true })
+end
+vim.api.nvim_buf_set_lines(0, 0, -1, false, { 'A' })
+local ns = vim.api.nvim_create_namespace('golden')
+vim.api.nvim_buf_set_extmark(0, ns, 0, 0, { virt_lines = {
+  { { cell(0, 0, 0, 2) .. cell(0, 0, 1, 2), 'NeovimGuiImage' } },
+  {
+    { cell(12543, 12543, 12542, 12543), 'NeovimGuiImage' },
+    { cell(1, 0, 0, 1), { 'NeovimGuiScale175', 'NeovimGuiImage' } },
+    { cell(1, 0, 0, 1), 'NeovimGuiImageX' },
+  },
+  {
+    { cell(2, 0, 0, 1):sub(1, -3), 'NeovimGuiImage' },
+    { cell(2, 0, 3, 3), 'NeovimGuiImage' },
+  },
+} })
+'''
+
+# A link leaves only Title in the info.
+[[step]]
+lua = "vim.api.nvim_set_hl(0, 'NeovimGuiImage', { link = 'Title' })"
+
+# A group with no attribute of its own leaves the info.
+[[step]]
+lua = "vim.api.nvim_set_hl(0, 'NeovimGuiImage', {})"
+
+# The buffer's text
+[[probe]]
+step = 1
+row = 0
+col = 0
+image = false
+piece = "none"
+
+[[probe]]
+step = 1
+row = 1
+col = 0
+image = true
+scale = "none"
+piece = [0, 0, 0, 2]
+
+[[probe]]
+step = 1
+row = 1
+col = 1
+image = true
+piece = [0, 0, 1, 2]
+
+[[probe]]
+step = 1
+row = 2
+col = 0
+image = true
+piece = [12543, 12543, 12542, 12543]
+
+# NeovimGuiScale175 and NeovimGuiImage
+[[probe]]
+step = 1
+row = 2
+col = 1
+image = true
+scale = "none"
+piece = [1, 0, 0, 1]
+
+# NeovimGuiImageX: the text names a piece, but the cell has no image marker.
+[[probe]]
+step = 1
+row = 2
+col = 2
+image = false
+piece = [1, 0, 0, 1]
+
+# 7 marks
+[[probe]]
+step = 1
+row = 3
+col = 0
+image = true
+piece = "none"
+
+# The column equals the width.
+[[probe]]
+step = 1
+row = 3
+col = 1
+image = true
+piece = "none"
+
+[[probe]]
+step = 2
+row = 1
+col = 0
+image = false
+piece = [0, 0, 0, 2]
+
+[[probe]]
+step = 2
+row = 2
+col = 1
+image = false
+scale = 175
+
+[[probe]]
+step = 3
+row = 1
+col = 0
+image = false
+
+[[probe]]
+step = 3
+row = 2
+col = 1
+image = false
+scale = 175

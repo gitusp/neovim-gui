@@ -1,0 +1,111 @@
+# image::piece reads the text of an image cell (testing.md 「image.toml」). Each case is written by
+# hand from spec.md 「画像の印」: a space and 8 marks, two marks to a number in base 112, the high
+# digit first, U+0300 + d for the digit d, and c less than C.
+
+[[case]]
+name = "4 つの数は、id、行、列、幅の順に並ぶ"
+req = ["R10.6"]
+text = " ̀́̀̂̀̃̀̄"
+expect = [1, 2, 3, 4]
+
+[[case]]
+name = "id、行、列が 0 で、幅が 1"
+req = ["R10.6"]
+text = " ̀̀̀̀̀̀̀́"
+expect = [0, 0, 0, 1]
+
+# id is 1 × 112 + 0, and the row is 0 × 112 + 1.
+[[case]]
+name = "上の桁が先に来る"
+req = ["R10.6"]
+text = " ́̀̀́̀̀̀́"
+expect = [112, 1, 0, 1]
+
+# id is 0 × 112 + 111, the row 111 × 112 + 0, and the width 0 × 112 + 111.
+[[case]]
+name = "U+036F は桁の値 111 である"
+req = ["R10.6"]
+text = " ̀ͯͯ̀̀̀̀ͯ"
+expect = [111, 12432, 0, 111]
+
+# 12543 is 111 × 112 + 111, and 12542 is 111 × 112 + 110.
+[[case]]
+name = "各数は 12543 まで読める"
+req = ["R10.6"]
+text = " ͯͯͯͯͯͮͯͯ"
+expect = [12543, 12543, 12542, 12543]
+
+[[case]]
+name = "結合文字がすべて U+0300 なら、C が 0 なので読めない"
+req = ["R10.6", "R10.10"]
+text = " ̀̀̀̀̀̀̀̀"
+expect = "none"
+
+[[case]]
+name = "c が C − 1 なら読める"
+req = ["R10.6"]
+text = " ̀̀̀̀̀̄̀̅"
+expect = [0, 0, 4, 5]
+
+# The column is 0 × 112 + 111, and the width 1 × 112 + 0.
+[[case]]
+name = "c が C − 1 なら、桁の境目をまたいでも読める"
+req = ["R10.6"]
+text = " ̀̀̀̀̀ͯ́̀"
+expect = [0, 0, 111, 112]
+
+[[case]]
+name = "c が C なら読めない"
+req = ["R10.6", "R10.10"]
+text = " ̀̀̀̀̀̅̀̅"
+expect = "none"
+
+# The column is 1 × 112 + 0, and the width 0 × 112 + 111.
+[[case]]
+name = "c が C より大きければ、下の桁が小さくても読めない"
+req = ["R10.6", "R10.10"]
+text = " ̀̀̀̀́̀̀ͯ"
+expect = "none"
+
+[[case]]
+name = "結合文字が 7 つなら読めない"
+req = ["R10.6", "R10.10"]
+text = " ̀̀̀̀̀̀́"
+expect = "none"
+
+[[case]]
+name = "結合文字が 9 つなら読めない"
+req = ["R10.6", "R10.10"]
+text = " ̀̀̀̀̀̀̀́̀"
+expect = "none"
+
+[[case]]
+name = "先頭が空白でなければ読めない"
+req = ["R10.6", "R10.10"]
+text = "x̀̀̀̀̀̀̀́"
+expect = "none"
+
+[[case]]
+name = "U+02FF は結合文字の範囲の外なので読めない"
+req = ["R10.6", "R10.10"]
+text = " ̀̀̀̀̀̀˿́"
+expect = "none"
+
+# Read as the digit 112, the width would be 112 and the text would name [0, 0, 0, 112].
+[[case]]
+name = "U+0370 は結合文字の範囲の外なので読めない"
+req = ["R10.6", "R10.10"]
+text = " ̀̀̀̀̀̀̀Ͱ"
+expect = "none"
+
+[[case]]
+name = "空文字列は読めない"
+req = ["R10.6", "R10.10"]
+text = ""
+expect = "none"
+
+[[case]]
+name = "空白 1 つは読めない"
+req = ["R10.6", "R10.10"]
+text = " "
+expect = "none"
