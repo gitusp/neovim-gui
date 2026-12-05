@@ -22,7 +22,7 @@ release ビルドは、ルートの `Cargo.toml` の `lto = true` で作る。`c
 
 reader は読んだバイト列を加工せずに main へ渡す。main がまだ受け取っていないバイト列があれば、reader は新しいバイト列をその後ろに足し、main へのブロックを増やさない。main はブロックを扱うとき、それまでに届いたバイト列をすべて受け取る。
 
-main は受け取ったバイト列を `rpc::Decoder` に渡し、出てきたメッセージを 1 つずつ次の順に扱う。
+main は受け取ったバイト列を `rpc::Decoder` に渡す。`Decoder::messages` が返すメッセージを、1 つずつ次の順に扱う。扱ったメッセージは、`Decoder::release` で手放す。
 
 1. `GetApiInfo` への返事なら、`InstallCmdtypeHook` を送る。
 2. 最後に送った `UiAttach` か `TryResize` への返事なら、返事が届いたことを覚える ([描く flush](#描く-flush-r47))。
@@ -83,7 +83,8 @@ nvim と GUI は msgpack-rpc でやりとりする。メッセージは次の 3 
 
 - `rpc::Decoder` は、バイト列がどこで切れていても、メッセージを 1 つずつ返す。
 - 上の 3 つの形にならない値は、`rpc::Decoder` が読み捨てる。
-- `rpc::Decoder` は、配列と map の入れ子を 64 段まで読む。一番外の配列を 1 段目と数える。65 段目にある配列と map は、中身を読み飛ばして `Nil` にする。メッセージの形は 2 段目までで決まるので、深い値を含むメッセージも上の 3 つの形で届く。理由は [D32](decisions.md#d32-msgpack-の配列と-map-は-64-段まで読む) にある。
+- `rpc::Decoder` は、メッセージを値の木にしない。メッセージの中の値は、届いたバイト列の上の `rpc::ValueRef` で、読むときに読む。木を作ると、メモリはバイト列の約 24 倍になり、main は nvim が書く速さに追いつかないことがある。理由は [D54](decisions.md#d54-メッセージは届いたバイト列の上で読む) にある。
+- 値の終わりを探すときも、`ValueRef` が値を読み飛ばすときも、入れ子を再帰しない。そのため、どれだけ深い値が届いても、stack は溢れない ([D32](decisions.md#d32-msgpack-の配列と-map-は-64-段まで読む))。
 - nvim から届いた要求への返事は、`[1, msgid, "neovim-gui does not handle requests", nil]` である。msgid は要求のものを使う。返事は `rpc::encode_error` で作る。プラグインが `rpcrequest` で GUI のチャンネルに要求を送ると、nvim は返事が届くまで入力を処理しない。返事を受け取った `rpcrequest` は、この文字列を含むエラーになる。その後、nvim は入力の処理を続ける。
 - nvim は、要求への返事を待つ間も、GUI から届いた要求を処理する。その処理の中でプラグインがまた `rpcrequest` を送ると、nvim が返事を待つ要求は 2 つになる。チャンネルの種類が `msgpack-rpc` でなければ、nvim は最後に送った要求への返事だけを受け付ける。ほかの返事が届くと、nvim はチャンネルを閉じて終了する。後に届いた要求から返事をしても、nvim が 2 つの返事を 1 回の読み取りで読めば、同じく終了する。nvim が内側の要求を待ち終えたかどうかは、GUI からは見えない。そこで GUI は、起動時に `SetClientInfo` で、チャンネルの種類を `msgpack-rpc` にする。この種類のチャンネルからは、nvim は待っているどの要求への返事も受け付ける。GUI は要求に、届いた順に返事をする。理由は [D33](decisions.md#d33-gui-のチャンネルの種類は-msgpack-rpc-にする) にある。
 - msgid は、GUI が 1 から順に 1 ずつ増やす。`rpc::encode` は msgid を引数で受け取り、数えるのは呼び出し側である。
@@ -1064,26 +1065,46 @@ pub mod rpc {
 		Nil,
 		Bool(bool),
 		Int(i64),
-		Float(f64),
 		Str(String),
-		Bin(Vec<u8>),
 		Array(Vec<Value>),
 		Map(Vec<(Value, Value)>),
-		Ext(i8, Vec<u8>),
 	}
-	pub enum Message {
-		Request { id: u32, method: String, params: Vec<Value> },
-		Response { id: u32, error: Value, result: Value },
-		Notification { method: String, params: Vec<Value> },
+	pub fn encode_value(value: &Value) -> Vec<u8>;
+	#[derive(Clone, Copy)]
+	pub struct ValueRef<'a>;
+	impl<'a> ValueRef<'a> {
+		pub fn as_int<T: TryFrom<i64>>(self) -> Option<T>;
+		pub fn as_bool(self) -> Option<bool>;
+		pub fn as_str(self) -> Option<Cow<'a, str>>;
+		pub fn items(self) -> Option<Items<'a>>;
+		pub fn entries(self) -> Option<Entries<'a>>;
+	}
+	pub struct Items<'a>;
+	impl<'a> Iterator for Items<'a> {
+		type Item = ValueRef<'a>;
+	}
+	pub struct Entries<'a>;
+	impl<'a> Iterator for Entries<'a> {
+		type Item = (ValueRef<'a>, ValueRef<'a>);
+	}
+	pub enum Message<'a> {
+		Request { id: u32, method: Cow<'a, str>, params: ValueRef<'a> },
+		Response { id: u32, error: ValueRef<'a>, result: ValueRef<'a> },
+		Notification { method: Cow<'a, str>, params: ValueRef<'a> },
 	}
 	pub struct Decoder;
 	impl Decoder {
 		pub fn new() -> Decoder;
 		pub fn push(&mut self, bytes: &[u8]);
+		pub fn messages(&self) -> Messages<'_>;
+		pub fn release(&mut self, n: usize);
 	}
-	impl Iterator for Decoder {
-		type Item = Message;
+	pub struct Messages<'a>;
+	impl<'a> Iterator for Messages<'a> {
+		type Item = Message<'a>;
 	}
+	impl DoubleEndedIterator for Messages<'_> {}
+	impl ExactSizeIterator for Messages<'_> {}
 	pub enum Request {
 		SetClientInfo,
 		UiAttach { cols: u16, rows: u16 },
@@ -1128,10 +1149,10 @@ pub mod ui {
 		Shrink(u16),
 		Pad,
 	}
-	pub fn flushes(msg: &rpc::Message) -> bool;
+	pub fn flushes(msg: &rpc::Message<'_>) -> bool;
 	impl Ui {
 		pub fn new() -> Ui;
-		pub fn handle(&mut self, msg: &rpc::Message) -> bool;
+		pub fn handle(&mut self, msg: &rpc::Message<'_>) -> bool;
 		pub fn size(&self) -> (u16, u16);
 		pub fn cell(&self, row: u16, col: u16) -> &str;
 		pub fn hl(&self, row: u16, col: u16) -> &HlAttr;
@@ -1224,9 +1245,14 @@ pub mod scale {
 }
 ```
 
-- `Decoder` は、`push` されたバイトでメッセージが完成するたびに、それを返す。`next` が `None` を返しても、次の `push` の後はまたメッセージを返す。
-- `Value::Str` は、UTF-8 として読めないバイトを U+FFFD に置き換える。
-- `Value::Int` は、i64 に収まる整数だけを持つ。i64 に収まらない uint64 は、`Nil` として読む。nvim の API の Integer は符号つきの 64 ビットなので、nvim はこの値を送らない。
+- `Value` は、GUI が書く値である。`rpc::encode_value` は、`rpc::encode` と同じ規則で、各値を最も短い形で書く。テストは、これで nvim が送るバイト列を作る。
+- `Decoder` は、`push` されたバイト列を、`release` されるまで持つ。
+- `Decoder::messages` は、完成したメッセージのうち、`release` されていないものを届いた順に返す。バイト列がどこで切れて届いても、同じメッセージを返す。
+- `Decoder::release(n)` は、`messages` が返す先頭の `n` 個を手放す。`n` が残りの数より多ければ、すべてを手放す。
+- `ValueRef` は、`Decoder` が持つバイト列の中の 1 つの値を指す。`as_int` などを呼んだときに、その場で読む。heap に値を作らない。
+- `ValueRef::as_str` は、UTF-8 として読めないバイトを U+FFFD に置き換える。読めるときは、バイト列を借りて返す。`Message` の `method` も同じである。
+- `ValueRef::as_int` は、i64 に収まり、`T` にも収まる整数だけを返す。i64 に収まらない uint64 は、整数として読まない。nvim の API の Integer は符号つきの 64 ビットなので、nvim はこの値を送らない。
+- `ValueRef::items` は配列の要素を、`ValueRef::entries` は map のキーと値の組を、前から順に返す。次へ進むときは、今の要素を読み飛ばす。そのため、配列の後ろの要素ほど、取り出すのに時間がかかる。
 - `rpc::encode_error` は、msgid が `id` の要求へのエラーの返事 `[1, id, message, nil]` を作る。
 - `Ui::handle` は、redraw と `neovim_gui_cmdtype` の通知だけを扱い、ほかのメッセージは無視する。
 - `Ui::handle` は、`flush` を含む redraw の通知を適用したときに true を返し、それ以外では false を返す。nvim は `flush` を通知の最後に置くので、true が返ったときの状態は `flush` の時点の状態である ([D13](decisions.md#d13-flush-は-redraw-の通知の最後に来る))。
