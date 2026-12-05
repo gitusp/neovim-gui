@@ -26,7 +26,7 @@
 
 | ID | 要件 | 確認 |
 |---|---|---|
-| R2.1 | GUI は `nvim_ui_attach(cols, rows, {ext_linegrid = true, ext_hlstate = true, rgb = true})` で接続する。ほかの `ext_*` は使わない。`ext_hlstate` は、[倍率の印](spec.md#倍率の印-r91) を読むために使う。 | G |
+| R2.1 | GUI は `nvim_ui_attach(cols, rows, {ext_linegrid = true, ext_hlstate = true, rgb = true})` で接続する。ほかの `ext_*` は使わない。`ext_hlstate` は、[倍率の印](spec.md#倍率の印-r91) と [画像の印](spec.md#画像の印-r105-r106) を読むために使う。 | G |
 | R2.2 | GUI は redraw イベントを届いた順に UI の状態へ適用し、画面は `flush` を受け取ったときだけ描く。 | G |
 | R2.3 | GUI は、nvim の stdout から読んだバイト列が msgpack の途中で切れていても、正しく復元する。 | G |
 | R2.4 | GUI は [spec.md の対応イベント](spec.md#対応する-redraw-イベント-r24) をすべて扱い、それ以外のイベントは無視する。 | G |
@@ -123,3 +123,19 @@
 | R9.9 | カーソルが並びの上にあるとき、`firstRectForCharacterRange` は、倍率を掛けた 2 行の高さの矩形を返す。 | M |
 | R9.10 | GUI は、`nvim_set_client_info` の `attributes` に `neovim_gui_scale = "1"` を入れる。プラグインは、この属性で、GUI が [spec.md の大きさを変えて描く文字](spec.md#大きさを変えて描く文字-r9) の約束の版 1 に従うと知る。 | G |
 | R9.11 | GUI は、印が縮小のセルの文字を、印の倍率で小さく、その文字のセルの中央に描く。縮小のセルは並びに入らない。背景、線、カーソルの矩形は、1 倍のセルと同じに描く。規則は [spec.md の小さく描く文字](spec.md#小さく描く文字-r911) にある。 | G, M |
+
+## R10 画像
+
+| ID | 要件 | 確認 |
+|---|---|---|
+| R10.1 | GUI は、`nvim_set_client_info` の `attributes` に、`neovim_gui_image = "1"` と、セルの幅と高さのポイント数 `neovim_gui_cell_width` と `neovim_gui_cell_height` を入れる。プラグインは、この属性で、GUI が [spec.md の画像](spec.md#画像-r10) の約束の版 1 に従うと知る。最初の `SetClientInfo` は、起動時のフォントのセルの大きさを持つ。 | G |
+| R10.2 | フォントか表示倍率が変わり、セルの幅か高さのポイント数が変わったら、GUI は `SetClientInfo` を送り直す。送り直す `SetClientInfo` も、`neovim_gui_scale` を含むすべての属性を持つ。規則は [spec.md のセルの大きさ](spec.md#セルの大きさ-r101-r102) にある。 | M |
+| R10.3 | GUI は、通知 `neovim_gui_image_load` で受け取ったパスのファイルを読む。読み終えたら、User autocmd `NeovimGuiImage` で、画像の自然な大きさのポイント数を返す。読めなければ、エラーを返す。規則は [spec.md の読み込み](spec.md#読み込み-r103-r104-r109-r1011) にある。 | G, M |
+| R10.4 | GUI は、通知 `neovim_gui_image_unload` を受け取ったら、その id の画像を手放す。 | G, M |
+| R10.5 | GUI は、`hl_attr_define` の `info` にあるグループの名前 `NeovimGuiImage` を、画像の印として読む。規則は [spec.md の画像の印](spec.md#画像の印-r105-r106) にある。 | G |
+| R10.6 | GUI は、画像の印の付いたセルの文字列を、空白 1 つと 8 つの結合文字として読む。結合文字は、画像の id、置き場所の中の行と列、置き場所の幅を、112 進の 2 桁ずつで表す。 | G |
+| R10.7 | GUI は、画像のセルに、そのセルが受け持つ画像の切れ端を描く。画像は、縦横の比を保ち、置き場所の幅と自然な大きさのうち小さいほうの幅で描く。画像のセルの文字と線は描かない。規則は [spec.md の描き方](spec.md#描き方-r107-r108-r1010) にある。 | M |
+| R10.8 | GUI は、画像のテクスチャに mipmap を作り、mip level の中も間も線形に補間して読む。縮めて描いた画像の文字も読める。 | M |
+| R10.9 | GUI が描くのは、ImageIO が読める形式の、ファイルの最初の画像だけである。アニメーションの GIF は、最初のフレームで止まる。画像は、EXIF の向きを直して描く。長いほうの辺が 16384 ピクセルより長い画像は、縮めて描く。 | M |
+| R10.10 | 画像のセルの文字列が規則に合わないか、GUI が持たない id を指すとき、そのセルは背景だけを描く。 | G, M |
+| R10.11 | GUI は、画像を読む間も main スレッドを止めない。画像が大きくても、画面とキー入力は遅れない。 | M |

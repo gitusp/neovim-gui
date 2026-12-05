@@ -8,7 +8,7 @@ macOS 専用の、ほぼ何もしない Neovim GUI を作る。
 
 今までは WezTerm の中で nvim を使ってきた。これからは逆に、nvim を主役にして、terminal は nvim の `:terminal` で使う。タブ、分割、terminal、色、カーソルの形は nvim がすでに持っている。GUI は nvim を画面とキーボードにつなぐだけにする。
 
-ハイライトの属性は、nvim の TUI が terminal に描かせるのと同じ範囲で描く。例外は 2 つある。アニメーションになる `blink` は描かない ([spec.md の描かない属性](spec.md#描かない属性-r44))。倍率の印が付いたセルは、TUI と違い、文字の大きさを変えて描く ([D50](decisions.md#d50-倍率の印はext_hlstate-で届くグループの名前で伝える))。
+ハイライトの属性は、nvim の TUI が terminal に描かせるのと同じ範囲で描く。例外は 3 つある。アニメーションになる `blink` は描かない ([spec.md の描かない属性](spec.md#描かない属性-r44))。倍率の印が付いたセルは、TUI と違い、文字の大きさを変えて描く ([D50](decisions.md#d50-倍率の印はext_hlstate-で届くグループの名前で伝える))。画像の印が付いたセルは、文字と線の代わりに、画像の切れ端を描く ([spec.md の描き方](spec.md#描き方-r107-r108-r1010))。
 
 ## GUI を作る理由は 2 つ
 
@@ -49,7 +49,7 @@ terminal は nvim のモードを知らない。だから WezTerm では、norma
 - `ext_multigrid`、`ext_cmdline`、`ext_messages`、`ext_popupmenu` などの拡張 UI。cmdline とメッセージは ui2 が grid の中に描く。
 - 合字、スムーズスクロール、カーソルのアニメーション。
 - 配置を決めること。大きな文字も、nvim が grid の中に空けたセルに描く。GUI は、grid の行と列の数も、セルの大きさも変えない。
-- markdown などのファイルの形式を解釈すること。見出しを見つけて印を付けるのは、プラグインである。
+- markdown などのファイルの形式を解釈すること。見出しを見つけて印を付けるのは、プラグインである。画像のファイルを ImageIO で読むのは GUI だが、どのファイルが画像で、grid のどこに置くかは、プラグインが決める。
 - 入力ソースの切り替え。GUI は経路を決めるだけで、IME の状態は変えない。
 - ファイルの開き方を決めること。Finder や Dock から開くファイルは、GUI がパスを nvim の User autocmd に渡すだけにする。`:edit` で開くか `:tabedit` で開くかは、init.lua で決める。
 - Linux と Windows への対応。
