@@ -16,7 +16,7 @@ use objc2_core_graphics::{
     CGBitmapContextCreate, CGColorSpace, CGContext, CGImage, CGImageAlphaInfo,
     CGImageByteOrderInfo, kCGColorSpaceSRGB,
 };
-use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSString, NSURL};
+use objc2_foundation::{NSDictionary, NSNumber, NSString, NSURL};
 use objc2_metal::{
     MTLBlitCommandEncoder, MTLCommandBuffer, MTLCommandBufferStatus, MTLCommandEncoder,
     MTLCommandQueue, MTLCreateSystemDefaultDevice, MTLDevice, MTLOrigin, MTLPixelFormat, MTLRegion,
@@ -38,12 +38,10 @@ unsafe extern "C" {
     static kCGImageSourceCreateThumbnailFromImageAlways: &'static NSString;
     static kCGImageSourceThumbnailMaxPixelSize: &'static NSString;
 
-    fn CGImageSourceCopyTypeIdentifiers() -> *mut NSArray<NSString>;
     fn CGImageSourceCreateWithURL(
         url: &NSURL,
         options: Option<&Properties>,
     ) -> Option<NonNull<CFType>>;
-    fn CGImageSourceGetType(source: &CFType) -> Option<NonNull<NSString>>;
     fn CGImageSourceCopyPropertiesAtIndex(
         source: &CFType,
         index: usize,
@@ -77,18 +75,6 @@ pub fn read(path: &Path) -> Result<Decoded, String> {
     // SAFETY: the source is a new CF object that this function owns.
     let source = unsafe { CGImageSourceCreateWithURL(&url, None).map(|s| CFRetained::from_raw(s)) }
         .ok_or_else(unreadable)?;
-    // SAFETY: the source owns its type and outlives it here. The list is a new object that this
-    // function owns.
-    let (ty, listed) = unsafe {
-        let ty = CGImageSourceGetType(&source).map(|ty| ty.as_ref());
-        (
-            ty.ok_or_else(unreadable)?,
-            Retained::from_raw(CGImageSourceCopyTypeIdentifiers()),
-        )
-    };
-    if !listed.is_some_and(|listed| listed.containsObject(ty)) {
-        return Err(format!("ImageIO does not list {ty} as an image type"));
-    }
     let yes = NSNumber::numberWithBool(true);
     let max = NSNumber::numberWithInt(MAX_SIDE);
     // SAFETY: the keys are ImageIO's constants, and each value has the type ImageIO wants.
@@ -773,6 +759,48 @@ pub(crate) mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// Writes a PDF with one page per size, each with its left half painted red.
+    fn pdf(path: &Path, pages: &[(f64, f64)]) {
+        let url = NSURL::fileURLWithPath(&NSString::from_str(path.to_str().unwrap()));
+        // SAFETY: NSURL and CFURL are toll-free bridged.
+        let url = unsafe { &*Retained::as_ptr(&url).cast::<CFURL>() };
+        // SAFETY: a null media box gives the default page, which every page below replaces.
+        let context =
+            unsafe { CGPDFContextCreateWithURL(Some(url), std::ptr::null(), None) }.unwrap();
+        for &(width, height) in pages {
+            let page = CGRect::new(CGPoint::ZERO, CGSize::new(width, height));
+            // SAFETY: `page` is a valid rectangle.
+            unsafe { CGContext::begin_page(Some(&context), &page) };
+            CGContext::set_rgb_fill_color(Some(&context), 1.0, 0.0, 0.0, 1.0);
+            CGContext::fill_rect(
+                Some(&context),
+                CGRect::new(CGPoint::ZERO, CGSize::new(width / 2.0, height)),
+            );
+            CGContext::end_page(Some(&context));
+        }
+        CGPDFContextClose(Some(&context));
+    }
+
+    #[test]
+    fn a_pdf_gives_its_first_page_on_white_at_one_pixel_per_point() {
+        let dir = dir("pdf");
+        let path = dir.join("two-pages.pdf");
+        pdf(&path, &[(10.0, 6.0), (30.0, 30.0)]);
+        let decoded = read(&path).unwrap();
+        assert_eq!((decoded.width, decoded.height), (10, 6));
+        assert_eq!(decoded.natural, (10.0, 6.0));
+        for row in decoded.bgra.chunks(10 * 4) {
+            let (left, right) = row.split_at(5 * 4);
+            assert!(left.chunks(4).all(|p| near(p.try_into().unwrap(), RED, 2)));
+            assert!(
+                right
+                    .chunks(4)
+                    .all(|p| near(p.try_into().unwrap(), WHITE, 2))
+            );
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn files_imageio_cannot_read_are_errors() {
         let dir = dir("errors");
@@ -782,23 +810,9 @@ pub(crate) mod tests {
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"><rect width="10" height="10" fill="red"/></svg>"#,
         )
         .unwrap();
-        let pdf = dir.join("square.pdf");
-        let url = NSURL::fileURLWithPath(&NSString::from_str(pdf.to_str().unwrap()));
-        // SAFETY: NSURL and CFURL are toll-free bridged.
-        let url = unsafe { &*Retained::as_ptr(&url).cast::<CFURL>() };
-        let page = CGRect::new(CGPoint::ZERO, CGSize::new(10.0, 10.0));
-        // SAFETY: `page` is a valid rectangle.
-        let context = unsafe { CGPDFContextCreateWithURL(Some(url), &page, None) }.unwrap();
-        // SAFETY: `page` is a valid rectangle.
-        unsafe { CGContext::begin_page(Some(&context), &page) };
-        CGContext::set_rgb_fill_color(Some(&context), 1.0, 0.0, 0.0, 1.0);
-        CGContext::fill_rect(Some(&context), page);
-        CGContext::end_page(Some(&context));
-        CGPDFContextClose(Some(&context));
-        drop(context);
         let text = dir.join("notes.txt");
         fs::write(&text, "not an image\n").unwrap();
-        for path in [svg, pdf, text, dir.join("missing.png"), dir.clone()] {
+        for path in [svg, text, dir.join("missing.png"), dir.clone()] {
             assert!(read(&path).is_err(), "{path:?} reads as an image");
         }
         fs::remove_dir_all(&dir).unwrap();
