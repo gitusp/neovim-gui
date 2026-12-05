@@ -2663,6 +2663,32 @@ mod tests {
     }
 
     #[test]
+    fn the_cursor_in_a_float_right_after_a_cut_short_run_keeps_its_cell() {
+        // The float g covers A's pads, so A's run is cut short at column 1. The block on the
+        // float's first cell, a space, is the float's own 1x cursor. It shows in that cell, and
+        // not in column 2 or in the reserved row above column 2.
+        let mut ui = marked(
+            &["    ", "A   "],
+            &["pppp", "aggg"],
+            &[
+                ('a', "NeovimGuiScale200", map(&[color("background", RED)])),
+                pad(),
+                ('g', "Pmenu", map(&[color("background", GREEN)])),
+            ],
+        );
+        cursor_at(&mut ui, (1, 1), 0);
+        let frame = frame_of(&ui, &METRICS, &mut glyphs(METRICS));
+        let block = Some(rgba(DEFAULTS.0));
+        assert_eq!(
+            top_solid_at(&frame, (15.0, 30.0)),
+            block,
+            "the float's cell"
+        );
+        assert_eq!(top_solid_at(&frame, (25.0, 30.0)), Some(rgba(GREEN)));
+        assert_eq!(top_solid_at(&frame, (25.0, 10.0)), None, "the reserved row");
+    }
+
+    #[test]
     fn the_block_cursor_on_a_char_right_after_a_run_keeps_its_cell_and_redraws_it() {
         // x is unmarked, right after A's run, so the cursor is x's own 1x cell.
         let mut ui = marked(
