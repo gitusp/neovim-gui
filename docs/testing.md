@@ -429,6 +429,7 @@ cargo test -p neovim-gui --test appkit
 - キーは `NSEvent` の `keyEventWithType:…` で作る。前面にないアプリでは、AppKit は `performKeyEquivalent:` を呼ばない。そこでテストは、key window の AppKit と同じ順に、まずウィンドウの `performKeyEquivalent:` に渡し、NO なら `NSApp` の `sendEvent:` に渡す。
 - IME は、macSKK が呼ぶのと同じ `NSTextInputClient` のメソッドをビューに直接呼んで確かめる。
 - 画面に出たものは、`CGWindowListCreateImage` で取った GUI のウィンドウの画像で確かめる。画像はウィンドウサーバーが持つウィンドウの内容なので、ウィンドウがほかのウィンドウに隠れていても確かめられる。
+- テストは、最初に `caffeinate -d -u -w <テストの pid>` を起動する。ディスプレイが眠っている間は、ウィンドウサーバーが別の大きさの黒い画像を返すからである。`-u` は、消えている画面をつける。`-d` は、画面が眠るのを止める。`-w` があるので、テストのプロセスが終わると caffeinate も終わる。テストが途中で失敗しても、caffeinate は残らない。
 - 条件は次の順に確かめる。どの条件も、10 秒待って満たされなければ失敗とする。
 	1. 最初のフレームで、行 0 が `10` になる。
 	2. Cmd+r を `performKeyEquivalent:` が受ける。`<D-r>` の対応付けは、`cursorline` を入れ、CursorLine を赤にして `redraw` し、青にする。nvim は `flush` を 2 つ送る。テストは、Cmd+r を送った main のブロックの中で 200 ms 待つ。そのため、main が次にバイト列を受け取るとき、両方の `flush` が手元にある。main は 2 つ目の `flush` だけを描く。`Ui` の行 0 が青になった後、テストはほかのイベントを送らずに待ち、ウィンドウの行 0 の中央が青になる ([D19](decisions.md#d19-present-のたびに-core-animation-の-transaction-を-commit-する))。
