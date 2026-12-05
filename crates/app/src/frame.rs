@@ -3,6 +3,7 @@
 
 use std::ops::Range;
 
+use neovim_gui_core::image;
 use neovim_gui_core::scale::{Layout, Role, Run};
 use neovim_gui_core::ui::{CursorShape, HlAttr, Scale, Ui};
 
@@ -14,6 +15,8 @@ pub enum Kind {
     Mask = 1,
     /// An atlas image drawn with its own colors, such as an emoji.
     Color = 2,
+    /// A piece of a loaded image, drawn from the image's texture (spec.md 「描き方」).
+    Image = 3,
 }
 
 /// One quad. The layout matches `Instance` in the shader.
@@ -22,13 +25,16 @@ pub enum Kind {
 pub struct Instance {
     /// x, y, width, and height in pixels, from the top left of the drawable.
     pub rect: [f32; 4],
-    /// x, y, width, and height in atlas pixels. Solid ignores it.
+    /// x, y, width, and height in atlas pixels, or for Image in the texture, whose width and
+    /// height are 1. Solid ignores it.
     pub atlas: [f32; 4],
     /// RGBA in 0..=1, with RGB premultiplied by alpha. Alpha is 1 except for the shades ░, ▒, and
-    /// ▓ (spec.md 「ブロック要素」).
+    /// ▓ (spec.md 「ブロック要素」). Image ignores it.
     pub color: [f32; 4],
     pub kind: Kind,
-    _pad: [u32; 3],
+    /// For Image, the id of the image whose texture it draws from. 0 for the other kinds.
+    pub image: u32,
+    _pad: [u32; 2],
 }
 
 /// Where the atlas keeps one image.
@@ -162,8 +168,15 @@ impl Metrics {
 #[derive(Default)]
 struct Layers {
     backgrounds: Vec<Instance>,
+    pieces: Vec<Instance>,
     texts: Vec<Instance>,
     lines: Vec<Instance>,
+}
+
+/// `pieces` grouped by image, so each image takes one draw (spec.md 「描画」).
+fn by_image(mut pieces: Vec<Instance>) -> Vec<Instance> {
+    pieces.sort_by_key(|piece| piece.image);
+    pieces
 }
 
 /// The instances of one frame in drawing order, and where the cursor's are among them.
@@ -189,20 +202,61 @@ impl Frame {
     }
 }
 
-/// Builds the frame in drawing order: backgrounds, glyphs, lines, the cursor on a run, the cells
-/// over the runs, then any other cursor (spec.md 「描画」, 「並びを描く」). `layout` holds the runs
-/// of `ui`.
-pub fn build(ui: &Ui, layout: &Layout, metrics: &Metrics, glyphs: &mut impl Glyphs) -> Frame {
+#[derive(Debug, PartialEq)]
+pub struct Draw {
+    pub instances: Range<usize>,
+    pub texture: Texture,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Texture {
+    Atlas,
+    Image(u32),
+}
+
+/// The draws of `instances` in order. Each run of one image's pieces is one draw, and so is each
+/// run of other instances between them, so a frame with no image cells is one draw (spec.md
+/// 「描画」).
+pub fn draws<'a>(instances: impl IntoIterator<Item = &'a Instance>) -> Vec<Draw> {
+    let mut draws: Vec<Draw> = Vec::new();
+    for (i, instance) in instances.into_iter().enumerate() {
+        let texture = match instance.kind {
+            Kind::Image => Texture::Image(instance.image),
+            _ => Texture::Atlas,
+        };
+        match draws.last_mut() {
+            Some(draw) if draw.texture == texture => draw.instances.end = i + 1,
+            _ => draws.push(Draw {
+                instances: i..i + 1,
+                texture,
+            }),
+        }
+    }
+    draws
+}
+
+/// Builds the frame in drawing order: backgrounds, image pieces, glyphs, lines, the cursor on a
+/// run, the cells over the runs, then any other cursor (spec.md 「描画」, 「並びを描く」). `layout`
+/// holds the runs of `ui`. `natural` gives the natural size in pixels of each image that the GUI
+/// holds.
+pub fn build(
+    ui: &Ui,
+    layout: &Layout,
+    metrics: &Metrics,
+    glyphs: &mut impl Glyphs,
+    natural: impl Fn(u16) -> Option<(f64, f64)>,
+) -> Frame {
     let (cols, rows) = ui.size();
     let mut plain = Layers::default();
     let mut over = Layers::default();
     for row in 0..rows {
         for col in 0..cols {
-            match layout.role(row, col) {
-                Role::Plain => cell(ui, metrics, glyphs, (row, col), false, &mut plain),
-                Role::Over => cell(ui, metrics, glyphs, (row, col), true, &mut over),
-                Role::Run => {}
-            }
+            let (opaque, out) = match layout.role(row, col) {
+                Role::Plain => (false, &mut plain),
+                Role::Over => (true, &mut over),
+                Role::Run => continue,
+            };
+            cell(ui, metrics, glyphs, &natural, (row, col), opaque, out);
         }
     }
     let mut runs = Layers::default();
@@ -210,13 +264,19 @@ pub fn build(ui: &Ui, layout: &Layout, metrics: &Metrics, glyphs: &mut impl Glyp
         draw_run(ui, metrics, glyphs, run, &mut runs);
     }
     let mut frame = plain.backgrounds;
+    frame.extend(by_image(plain.pieces));
     frame.extend(runs.backgrounds);
     frame.extend(plain.texts);
     frame.extend(runs.texts);
     frame.extend(plain.lines);
     frame.extend(runs.lines);
     let cursor = cursor(ui, layout, metrics, glyphs);
-    let over = [over.backgrounds, over.texts, over.lines];
+    let over = [
+        over.backgrounds,
+        by_image(over.pieces),
+        over.texts,
+        over.lines,
+    ];
     // The cursor on a run belongs to the run, so the cells over the run cover it too. A 1x cursor
     // can be inside one of those cells, so it goes last.
     let on_run = layout.cursor.is_some();
@@ -237,11 +297,13 @@ pub fn build(ui: &Ui, layout: &Layout, metrics: &Metrics, glyphs: &mut impl Glyp
 
 /// One cell at its own size, or smaller for a shrink marker (spec.md 「描画」, 「小さく描く文字」).
 /// An `opaque` cell paints even the default background, so a cell over a run hides the run's
-/// glyphs (spec.md 「拡大の並び」).
+/// glyphs (spec.md 「拡大の並び」). An image cell draws its piece of the image instead of its text
+/// and lines (spec.md 「描き方」).
 fn cell(
     ui: &Ui,
     metrics: &Metrics,
     glyphs: &mut impl Glyphs,
+    natural: &impl Fn(u16) -> Option<(f64, f64)>,
     (row, col): (u16, u16),
     opaque: bool,
     out: &mut Layers,
@@ -253,6 +315,11 @@ fn cell(
     if opaque || colors.bg != bg {
         out.backgrounds
             .push(Instance::solid(cell.rect(false), colors.bg));
+    }
+    if hl.image {
+        out.pieces
+            .extend(piece(metrics, &cell, ui.cell(row, col), natural));
+        return;
     }
     if !hl.conceal {
         text(
@@ -268,6 +335,38 @@ fn cell(
     let span = [cell.x, cell.y, cell.width];
     let wave = || glyphs.undercurl();
     lines(hl, colors, &metrics.lines(), span, wave, &mut out.lines);
+}
+
+/// The piece of its image that the image cell at `cell` with `text` draws, or None when the cell
+/// draws its background only: for text that names no piece, an image that the GUI does not hold,
+/// and a cell wholly outside the drawn image. The image's left edge is the placement's, and it is
+/// drawn C cells wide at most, and never wider than `natural`, its natural size in pixels
+/// (spec.md 「描き方」).
+fn piece(
+    metrics: &Metrics,
+    cell: &Cell,
+    text: &str,
+    natural: &impl Fn(u16) -> Option<(f64, f64)>,
+) -> Option<Instance> {
+    let piece = image::piece(text)?;
+    let (width, height) = natural(piece.id)?;
+    let (cw, ch) = (f64::from(metrics.cell.0), f64::from(metrics.cell.1));
+    let drawn = (f64::from(piece.cols) * cw).min(width);
+    let tall = drawn * height / width;
+    let (left, top) = (f64::from(piece.col) * cw, f64::from(piece.row) * ch);
+    let (right, bottom) = ((left + cw).min(drawn), (top + ch).min(tall));
+    if right <= left || bottom <= top {
+        return None;
+    }
+    let (w, h) = (right - left, bottom - top);
+    Some(Instance {
+        rect: [cell.x, cell.y, w as f32, h as f32],
+        atlas: [left / drawn, top / tall, w / drawn, h / tall].map(|n| n as f32),
+        color: [1.0; 4],
+        kind: Kind::Image,
+        image: u32::from(piece.id),
+        _pad: [0; 2],
+    })
 }
 
 /// The underline, undercurl, strikethrough, and overline of `hl` across the span `[x, y, width]`,
@@ -427,7 +526,7 @@ fn cursor(ui: &Ui, layout: &Layout, metrics: &Metrics, glyphs: &mut impl Glyphs)
     };
     let shape = ui.cursor_shape();
     let cell_size = (metrics.cell.0 as f32, metrics.cell.1 as f32);
-    let block = shape == CursorShape::Block && !hl.conceal;
+    let redraws_text = shape == CursorShape::Block && !hl.conceal && !hl.image;
     if let Some(span) = layout.cursor {
         let run = &layout.runs[span.run];
         let rows = RunRows::of(run, metrics);
@@ -436,7 +535,7 @@ fn cursor(ui: &Ui, layout: &Layout, metrics: &Metrics, glyphs: &mut impl Glyphs)
             cursor_rect(shape, rect, cell_size),
             cursor_bg,
         )];
-        if block && span.char.is_some() {
+        if redraws_text && span.char.is_some() {
             let style = Style {
                 bold: hl.bold,
                 italic: hl.italic,
@@ -453,7 +552,7 @@ fn cursor(ui: &Ui, layout: &Layout, metrics: &Metrics, glyphs: &mut impl Glyphs)
         cursor_rect(shape, span, cell_size),
         cursor_bg,
     )];
-    if block {
+    if redraws_text {
         let style = metrics.style(hl);
         text(
             metrics,
@@ -493,7 +592,8 @@ impl Instance {
             atlas: [0.0; 4],
             color: rgba(color),
             kind: Kind::Solid,
-            _pad: [0; 3],
+            image: 0,
+            _pad: [0; 2],
         }
     }
 
@@ -503,7 +603,8 @@ impl Instance {
             atlas: glyph.atlas,
             color: rgba(color),
             kind: if glyph.color { Kind::Color } else { Kind::Mask },
-            _pad: [0; 3],
+            image: 0,
+            _pad: [0; 2],
         }
     }
 }
@@ -1141,7 +1242,14 @@ mod tests {
 
     /// The frame of `ui` with its runs.
     fn frame_of(ui: &Ui, metrics: &Metrics, glyphs: &mut impl Glyphs) -> Vec<Instance> {
-        build(ui, &scale::layout(ui, metrics.cell.0), metrics, glyphs).instances
+        build(
+            ui,
+            &scale::layout(ui, metrics.cell.0),
+            metrics,
+            glyphs,
+            |_| None,
+        )
+        .instances
     }
 
     fn str(s: &str) -> Value {
@@ -2353,6 +2461,21 @@ mod tests {
     /// other letter is the hl that `hls` gives it, with the group's name in its info. A wide
     /// character takes two cells. The cursor stays hidden until `cursor_at`.
     fn marked(rows: &[&str], marks: &[&str], hls: &[(char, &str, Value)]) -> Ui {
+        let rows: Vec<Vec<String>> = rows
+            .iter()
+            .map(|text| {
+                text.chars()
+                    .flat_map(|c| match c.width() {
+                        Some(2) => vec![c.to_string(), String::new()],
+                        _ => vec![c.to_string()],
+                    })
+                    .collect()
+            })
+            .collect();
+        marked_cells(&rows, marks, hls)
+    }
+
+    fn marked_cells(rows: &[Vec<String>], marks: &[&str], hls: &[(char, &str, Value)]) -> Ui {
         let id = |letter: char| match letter {
             '.' => 0,
             _ => 1 + hls.iter().position(|(l, _, _)| *l == letter).unwrap() as i64,
@@ -2373,12 +2496,8 @@ mod tests {
             .iter()
             .zip(marks)
             .enumerate()
-            .map(|(row, (text, marks))| {
-                let texts = text.chars().flat_map(|c| match c.width() {
-                    Some(2) => vec![c.to_string(), String::new()],
-                    _ => vec![c.to_string()],
-                });
-                let cells = texts.zip(marks.chars()).map(|(t, m)| cell(&t, id(m)));
+            .map(|(row, (texts, marks))| {
+                let cells = texts.iter().zip(marks.chars()).map(|(t, m)| cell(t, id(m)));
                 let cells = Value::Array(cells.collect());
                 vec![int(1), int(row as i64), int(0), cells, Value::Bool(false)]
             })
@@ -2833,7 +2952,7 @@ mod tests {
     fn on_screen(ui: &Ui, preedit: Option<(&str, usize)>) -> Vec<Instance> {
         let layout = scale::layout(ui, METRICS.cell.0);
         let mut glyphs = glyphs(METRICS);
-        let frame = build(ui, &layout, &METRICS, &mut glyphs);
+        let frame = build(ui, &layout, &METRICS, &mut glyphs, |_| None);
         let overlay = preedit.map(|(text, cursor_utf16)| {
             let preedit = Preedit {
                 text: text.to_owned(),
@@ -2924,6 +3043,229 @@ mod tests {
             rows.map(|at| top_solid_at(&with_preedit, at)),
             [Some(rgba(BLUE)); 2],
             "A's background"
+        );
+    }
+
+    // ---------------------------------------------------------------- image cells
+
+    /// The text of the cell (row, col) of image `id`'s placement `cols` cells wide (spec.md
+    /// 「画像の印」).
+    fn image_cell(id: u16, row: u16, col: u16, cols: u16) -> String {
+        let digits = |n: u16| [n / 112, n % 112].map(|d| char::from_u32(0x300 + u32::from(d)));
+        let marks = [id, row, col, cols].into_iter().flat_map(digits);
+        std::iter::once(' ').chain(marks.flatten()).collect()
+    }
+
+    fn image_hl(attr: Value) -> (char, &'static str, Value) {
+        ('i', "NeovimGuiImage", attr)
+    }
+
+    fn spaces(cols: usize) -> Vec<String> {
+        vec![" ".to_owned(); cols]
+    }
+
+    fn frame_with(ui: &Ui, natural: &[(u16, (f64, f64))]) -> Vec<Instance> {
+        let layout = scale::layout(ui, METRICS.cell.0);
+        let lookup = |id| {
+            natural
+                .iter()
+                .find(|(i, _)| *i == id)
+                .map(|(_, size)| *size)
+        };
+        build(ui, &layout, &METRICS, &mut glyphs(METRICS), lookup).instances
+    }
+
+    fn pieces(frame: &[Instance]) -> Vec<(u32, [f32; 4], [f32; 4])> {
+        of_kind(frame, Kind::Image)
+            .iter()
+            .map(|i| (i.image, i.rect, i.atlas))
+            .collect()
+    }
+
+    #[test]
+    fn an_image_draws_no_wider_than_its_natural_size_from_the_placements_top_left() {
+        let row = |r: u16| {
+            let mut texts = spaces(1);
+            texts.extend((0..4).map(|c| image_cell(7, r, c, 4)));
+            texts
+        };
+        let ui = marked_cells(
+            &[row(0), row(1)],
+            &[".iiii", ".iiii"],
+            &[image_hl(map(&[flag("bold")]))],
+        );
+        let frame = frame_with(&ui, &[(7, (25.0, 15.0))]);
+        assert_eq!(
+            pieces(&frame),
+            [
+                (7, [10.0, 0.0, 10.0, 15.0], [0.0, 0.0, 0.4, 1.0]),
+                (7, [20.0, 0.0, 10.0, 15.0], [0.4, 0.0, 0.4, 1.0]),
+                (7, [30.0, 0.0, 5.0, 15.0], [0.8, 0.0, 0.2, 1.0]),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_image_wider_than_its_placement_shrinks_to_it_and_keeps_its_shape() {
+        let rows: Vec<Vec<String>> = (0..3)
+            .map(|r| (0..2).map(|c| image_cell(3, r, c, 2)).collect())
+            .collect();
+        let ui = marked_cells(
+            &rows,
+            &["ii", "ii", "ii"],
+            &[image_hl(map(&[flag("bold")]))],
+        );
+        let frame = frame_with(&ui, &[(3, (100.0, 150.0))]);
+        let (third, two_thirds) = ((1.0f64 / 3.0) as f32, (2.0f64 / 3.0) as f32);
+        assert_eq!(
+            pieces(&frame),
+            [
+                (3, [0.0, 0.0, 10.0, 20.0], [0.0, 0.0, 0.5, two_thirds]),
+                (3, [10.0, 0.0, 10.0, 20.0], [0.5, 0.0, 0.5, two_thirds]),
+                (3, [0.0, 20.0, 10.0, 10.0], [0.0, two_thirds, 0.5, third]),
+                (3, [10.0, 20.0, 10.0, 10.0], [0.5, two_thirds, 0.5, third]),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_image_cell_draws_its_background_and_piece_but_no_text_or_lines() {
+        let attr = map(&[
+            flag("underline"),
+            flag("strikethrough"),
+            color("background", RED),
+        ]);
+        let texts = |text: String| vec![vec![text]];
+        let shown = |text: String| {
+            let ui = marked_cells(&texts(text), &["i"], &[image_hl(attr.clone())]);
+            kinds_rects_colors(&frame_with(&ui, &[(1, (10.0, 20.0))]))
+        };
+        let background = (Kind::Solid, [0.0, 0.0, 10.0, 20.0], rgba(RED));
+        let piece = (Kind::Image, [0.0, 0.0, 10.0, 20.0], [1.0; 4]);
+        assert_eq!(shown(image_cell(1, 0, 0, 1)), [background, piece]);
+        assert_eq!(shown(image_cell(2, 0, 0, 1)), [background]);
+        let seven: String = image_cell(1, 0, 0, 1).chars().take(8).collect();
+        assert_eq!(shown(seven), [background]);
+    }
+
+    #[test]
+    fn pieces_draw_after_the_backgrounds_one_image_after_another() {
+        let row = vec![
+            image_cell(2, 0, 0, 2),
+            image_cell(1, 0, 0, 2),
+            image_cell(2, 0, 1, 2),
+            image_cell(1, 0, 1, 2),
+            "x".to_owned(),
+        ];
+        let ui = marked_cells(
+            &[row],
+            &["iiiib"],
+            &[
+                image_hl(map(&[flag("bold")])),
+                ('b', "Search", map(&[color("background", BLUE)])),
+            ],
+        );
+        let frame = frame_with(&ui, &[(1, (20.0, 20.0)), (2, (20.0, 20.0))]);
+        let order: Vec<(Kind, u32, f32)> =
+            frame.iter().map(|i| (i.kind, i.image, i.rect[0])).collect();
+        assert_eq!(
+            order,
+            [
+                (Kind::Solid, 0, 40.0),
+                (Kind::Image, 1, 10.0),
+                (Kind::Image, 1, 30.0),
+                (Kind::Image, 2, 0.0),
+                (Kind::Image, 2, 20.0),
+                (Kind::Mask, 0, 42.0),
+            ]
+        );
+        assert_eq!(
+            draws(&frame),
+            [
+                Draw {
+                    instances: 0..1,
+                    texture: Texture::Atlas
+                },
+                Draw {
+                    instances: 1..3,
+                    texture: Texture::Image(1)
+                },
+                Draw {
+                    instances: 3..5,
+                    texture: Texture::Image(2)
+                },
+                Draw {
+                    instances: 5..6,
+                    texture: Texture::Atlas
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn a_frame_and_a_preedit_without_images_are_one_draw() {
+        let ui = ui(DEFAULTS, vec![], vec![cell("a", 0), cell("b", 0)]);
+        let frame = frame_with(&ui, &[]);
+        let preedit = [Instance::solid([0.0; 4], 0)];
+        assert_eq!(
+            draws(frame.iter().chain(&preedit)),
+            [Draw {
+                instances: 0..frame.len() + 1,
+                texture: Texture::Atlas
+            }]
+        );
+    }
+
+    #[test]
+    fn the_block_cursor_on_an_image_cell_draws_no_text_again() {
+        let mut ui = marked_cells(
+            &[vec![image_cell(1, 0, 0, 1), "x".to_owned()]],
+            &["i."],
+            &[image_hl(map(&[flag("bold")]))],
+        );
+        cursor_at(&mut ui, (0, 0), 0);
+        let block = (Kind::Solid, [0.0, 0.0, 10.0, 20.0], rgba(DEFAULTS.0));
+        assert_eq!(cursor_of(&mut ui), [block]);
+        cursor_at(&mut ui, (0, 1), 0);
+        let kinds: Vec<Kind> = cursor_of(&mut ui)
+            .iter()
+            .map(|(kind, _, _)| *kind)
+            .collect();
+        assert_eq!(kinds, [Kind::Solid, Kind::Mask]);
+    }
+
+    #[test]
+    fn a_piece_over_a_run_draws_after_the_runs_glyphs_and_its_own_background() {
+        let space = || " ".to_owned();
+        let rows = [
+            vec![image_cell(1, 0, 0, 1), space(), space(), space()],
+            ["A", " ", "B", " "].map(str::to_owned).to_vec(),
+            vec![image_cell(2, 0, 0, 1), space(), space(), space()],
+        ];
+        let ui = marked_cells(
+            &rows,
+            &["ippp", "apap", "i..."],
+            &[
+                ('a', "NeovimGuiScale200", map(&[flag("bold")])),
+                pad(),
+                image_hl(map(&[color("background", GREEN)])),
+            ],
+        );
+        let frame = frame_with(&ui, &[(1, (10.0, 20.0)), (2, (10.0, 20.0))]);
+        let order: Vec<(Kind, u32, [f32; 2])> = frame
+            .iter()
+            .map(|i| (i.kind, i.image, [i.rect[0], i.rect[1]]))
+            .collect();
+        assert_eq!(
+            order,
+            [
+                (Kind::Solid, 0, [0.0, 40.0]),
+                (Kind::Image, 2, [0.0, 40.0]),
+                (Kind::Mask, 0, [2.0, 18.0]),
+                (Kind::Mask, 0, [22.0, 18.0]),
+                (Kind::Solid, 0, [0.0, 0.0]),
+                (Kind::Image, 1, [0.0, 0.0]),
+            ]
         );
     }
 }

@@ -118,7 +118,8 @@ impl App {
             self.drawing = Drawing::Ready(Box::new(renderer));
         }
         if let Drawing::Ready(renderer) = &mut self.drawing {
-            renderer.draw(&self.session.ui, self.preedit.as_ref());
+            let session = &self.session;
+            renderer.draw(&session.ui, &session.images, self.preedit.as_ref());
         }
     }
 
@@ -141,9 +142,10 @@ impl App {
     /// Draws the last frame again with the new preedit (spec.md 「preedit」, 「atlas」).
     fn set_preedit(&mut self, preedit: Option<Preedit>) {
         self.preedit = preedit;
-        let ui = self.session.drawable().then_some(&self.session.ui);
+        let session = &self.session;
+        let flushed = session.drawable().then_some((&session.ui, &session.images));
         if let Drawing::Ready(renderer) = &mut self.drawing {
-            renderer.show(self.preedit.as_ref(), ui);
+            renderer.show(self.preedit.as_ref(), flushed);
         }
     }
 

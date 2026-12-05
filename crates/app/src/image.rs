@@ -259,10 +259,6 @@ pub fn texture(
 /// An image that main keeps for its id: the texture with every mip level, and the natural size
 /// in points (spec.md 「読み込み」).
 pub struct Image {
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "frames draw from it in the next commit")
-    )]
     pub texture: Retained<ProtocolObject<dyn MTLTexture>>,
     pub natural: (f64, f64),
 }
@@ -388,10 +384,6 @@ impl Images {
         }
     }
 
-    #[cfg_attr(
-        not(test),
-        expect(dead_code, reason = "frames draw from it in the next commit")
-    )]
     pub fn get(&self, id: u16) -> Option<&Image> {
         match self.slots.get(&id)? {
             Slot::Ready(image) => Some(image),
