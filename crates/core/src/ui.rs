@@ -1,6 +1,6 @@
 use std::str;
 
-use crate::rpc::{Message, Value};
+use crate::rpc::{Entries, Items, Message, ValueRef};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct HlAttr {
@@ -64,14 +64,32 @@ struct ModeInfo {
 
 /// Whether `msg` is a redraw notification that contains `flush`, which is what `Ui::handle`
 /// returns for it.
-pub fn flushes(msg: &Message) -> bool {
+pub fn flushes(msg: &Message<'_>) -> bool {
     match msg {
         Message::Notification { method, params } if method == "redraw" => params
-            .iter()
-            .filter_map(Value::as_array)
-            .any(|batch| matches!(batch.first(), Some(Value::Str(name)) if name == "flush")),
+            .items()
+            .into_iter()
+            .flatten()
+            .filter_map(ValueRef::items)
+            .any(|mut batch| {
+                batch
+                    .next()
+                    .and_then(ValueRef::as_str)
+                    .is_some_and(|name| name == "flush")
+            }),
         _ => false,
     }
+}
+
+/// The first `N` items, or None when there are fewer. Reading an item skips every item before
+/// it, so a call is read no further than the last arg that `Ui::apply` uses: grid_line's cells
+/// are never skipped (D54).
+fn first<'a, const N: usize>(items: &mut Items<'a>) -> Option<[ValueRef<'a>; N]> {
+    let mut values = [ValueRef::NIL; N];
+    for slot in &mut values {
+        *slot = items.next()?;
+    }
+    Some(values)
 }
 
 #[derive(Default)]
@@ -97,24 +115,28 @@ impl Ui {
     }
 
     /// Returns true when `msg` was a redraw notification that contained `flush`.
-    pub fn handle(&mut self, msg: &Message) -> bool {
+    pub fn handle(&mut self, msg: &Message<'_>) -> bool {
         let Message::Notification { method, params } = msg else {
             return false;
         };
-        match method.as_str() {
+        let mut params = params.items().into_iter().flatten();
+        match &**method {
             "redraw" => {
-                for batch in params.iter().filter_map(Value::as_array) {
-                    if let [Value::Str(name), calls @ ..] = batch {
-                        for args in calls.iter().filter_map(Value::as_array) {
-                            self.apply(name, args);
-                        }
+                let mut flushed = false;
+                for mut batch in params.filter_map(ValueRef::items) {
+                    let Some(name) = batch.next().and_then(ValueRef::as_str) else {
+                        continue;
+                    };
+                    flushed |= name == "flush";
+                    for call in batch.filter_map(ValueRef::items) {
+                        self.apply(&name, call);
                     }
                 }
-                flushes(msg)
+                flushed
             }
             "neovim_gui_cmdtype" => {
-                if let Some(cmdtype) = params.first().and_then(Value::as_str) {
-                    self.cmdtype = cmdtype.to_owned();
+                if let Some(cmdtype) = params.next().and_then(ValueRef::as_str) {
+                    self.cmdtype = cmdtype.into_owned();
                 }
                 false
             }
@@ -199,66 +221,83 @@ impl Ui {
         self.mode_info.get(self.mode_idx)
     }
 
-    fn apply(&mut self, name: &str, args: &[Value]) -> Option<()> {
-        match (name, args) {
-            ("grid_resize", [_, cols, rows, ..]) => {
+    fn apply(&mut self, name: &str, mut call: Items<'_>) -> Option<()> {
+        let call = &mut call;
+        match name {
+            "grid_resize" => {
+                let [_, cols, rows] = first(call)?;
                 self.grid.resize(cols.as_int()?, rows.as_int()?);
             }
-            ("grid_clear", _) => self.grid.cells.fill(Cell::BLANK),
-            ("grid_line", [_, row, col, cells, ..]) => {
+            "grid_clear" => self.grid.cells.fill(Cell::BLANK),
+            "grid_line" => {
+                let [_, row, col, cells] = first(call)?;
                 self.grid
-                    .line(row.as_int()?, col.as_int()?, cells.as_array()?)?;
+                    .line(row.as_int()?, col.as_int()?, cells.items()?)?;
             }
-            ("grid_scroll", [_, top, bot, left, right, rows, ..]) => self.grid.scroll(
-                top.as_int()?,
-                bot.as_int()?,
-                left.as_int()?,
-                right.as_int()?,
-                rows.as_int()?,
-            ),
-            ("grid_cursor_goto", [_, row, col, ..]) => {
+            "grid_scroll" => {
+                let [_, top, bot, left, right, rows] = first(call)?;
+                self.grid.scroll(
+                    top.as_int()?,
+                    bot.as_int()?,
+                    left.as_int()?,
+                    right.as_int()?,
+                    rows.as_int()?,
+                );
+            }
+            "grid_cursor_goto" => {
+                let [_, row, col] = first(call)?;
                 self.cursor = (row.as_int()?, col.as_int()?);
             }
-            ("default_colors_set", [fg, bg, sp, ..]) => {
+            "default_colors_set" => {
+                let [fg, bg, sp] = first(call)?;
                 self.default_colors = (fg.as_int()?, bg.as_int()?, sp.as_int()?);
             }
-            ("hl_attr_define", [id, rgb_attr, rest @ ..]) => {
+            "hl_attr_define" => {
+                let [id, rgb_attr] = first(call)?;
                 let id: usize = id.as_int()?;
                 let attr = HlAttr {
-                    scale: scale(rest.get(1)),
-                    ..hl_attr(rgb_attr.as_map()?)?
+                    scale: scale(call.nth(1)),
+                    ..hl_attr(rgb_attr.entries()?)?
                 };
                 if self.hl.len() <= id {
                     self.hl.resize(id + 1, PLAIN);
                 }
                 self.hl[id] = attr;
             }
-            ("mode_info_set", [enabled, mode_info, ..]) => {
+            "mode_info_set" => {
+                let [enabled, mode_info] = first(call)?;
                 self.cursor_style_enabled = enabled.as_bool()?;
-                self.mode_info = mode_info.as_array()?.iter().map(mode_info_entry).collect();
+                self.mode_info = mode_info.items()?.map(mode_info_entry).collect();
             }
-            ("mode_change", [mode, mode_idx, ..]) => {
-                self.mode = mode.as_str()?.to_owned();
+            "mode_change" => {
+                let [mode, mode_idx] = first(call)?;
+                self.mode = mode.as_str()?.into_owned();
                 self.mode_idx = mode_idx.as_int()?;
             }
-            ("busy_start", _) => self.busy = true,
-            ("busy_stop", _) => self.busy = false,
-            ("option_set", [name, value, ..]) => match name.as_str()? {
-                "guifont" => self.guifont = value.as_str()?.to_owned(),
-                "linespace" => self.linespace = value.as_int()?,
-                _ => {}
-            },
-            ("set_title", [title, ..]) => self.title = title.as_str()?.to_owned(),
+            "busy_start" => self.busy = true,
+            "busy_stop" => self.busy = false,
+            "option_set" => {
+                let [name, value] = first(call)?;
+                match &*name.as_str()? {
+                    "guifont" => self.guifont = value.as_str()?.into_owned(),
+                    "linespace" => self.linespace = value.as_int()?,
+                    _ => {}
+                }
+            }
+            "set_title" => {
+                let [title] = first(call)?;
+                self.title = title.as_str()?.into_owned();
+            }
             _ => {}
         }
         Some(())
     }
 }
 
-fn hl_attr(rgb_attr: &[(Value, Value)]) -> Option<HlAttr> {
+fn hl_attr(rgb_attr: Entries<'_>) -> Option<HlAttr> {
     let mut attr = PLAIN;
     for (key, value) in rgb_attr {
-        match key.as_str()? {
+        match &*key.as_str()? {
             "foreground" => attr.foreground = Some(value.as_int()?),
             "background" => attr.background = Some(value.as_int()?),
             "special" => attr.special = Some(value.as_int()?),
@@ -286,15 +325,15 @@ fn hl_attr(rgb_attr: &[(Value, Value)]) -> Option<HlAttr> {
 /// The marker that hl_attr_define's `info` names: the first scale name, or else Pad when a group
 /// is NeovimGuiScalePad. Any other name, and an info of any other shape, marks nothing (spec.md
 /// 「倍率の印」).
-fn scale(info: Option<&Value>) -> Scale {
+fn scale(info: Option<ValueRef<'_>>) -> Scale {
     let names = info
-        .and_then(Value::as_array)
-        .unwrap_or_default()
-        .iter()
+        .and_then(ValueRef::items)
+        .into_iter()
+        .flatten()
         .filter_map(|item| field(item, "hi_name")?.as_str());
     let mut pad = false;
     for name in names {
-        match marker(name) {
+        match marker(&name) {
             Some(Scale::Pad) => pad = true,
             Some(scale) => return scale,
             None => {}
@@ -319,26 +358,25 @@ fn marker(name: &str) -> Option<Scale> {
 }
 
 /// The value of key `name` in the map `entry`.
-fn field<'a>(entry: &'a Value, name: &str) -> Option<&'a Value> {
+fn field<'a>(entry: ValueRef<'a>, name: &str) -> Option<ValueRef<'a>> {
     entry
-        .as_map()?
-        .iter()
-        .find(|(key, _)| key.as_str() == Some(name))
+        .entries()?
+        .find(|(key, _)| key.as_str().as_deref() == Some(name))
         .map(|(_, value)| value)
 }
 
 /// Reads cursor_shape, cell_percentage, and attr_id. Everything else in the entry is ignored.
-fn mode_info_entry(entry: &Value) -> ModeInfo {
+fn mode_info_entry(entry: ValueRef<'_>) -> ModeInfo {
     let field = |name: &str| field(entry, name);
     let percentage = || field("cell_percentage")?.as_int();
-    let shape = match field("cursor_shape").and_then(Value::as_str) {
+    let shape = match field("cursor_shape").and_then(ValueRef::as_str).as_deref() {
         Some("horizontal") => percentage().map(CursorShape::Horizontal),
         Some("vertical") => percentage().map(CursorShape::Vertical),
         _ => None,
     };
     ModeInfo {
         shape: shape.unwrap_or(CursorShape::Block),
-        attr_id: field("attr_id").and_then(Value::as_int).unwrap_or(0),
+        attr_id: field("attr_id").and_then(ValueRef::as_int).unwrap_or(0),
     }
 }
 
@@ -371,21 +409,19 @@ impl Grid {
         *self = Grid { cols, rows, cells };
     }
 
-    fn line(&mut self, row: u16, col: u16, cells: &[Value]) -> Option<()> {
+    fn line(&mut self, row: u16, col: u16, cells: Items<'_>) -> Option<()> {
         let width = usize::from(self.cols);
         let start = usize::from(row) * width;
         let line = self.cells.get_mut(start..start + width)?;
         let mut col = usize::from(col);
         let mut hl = 0;
         for cell in cells {
-            let [text, rest @ ..] = cell.as_array()? else {
-                return None;
-            };
-            let text = CellText::new(text.as_str()?);
-            if let Some(id) = rest.first() {
+            let mut cell = cell.items()?;
+            let text = CellText::new(&cell.next()?.as_str()?);
+            if let Some(id) = cell.next() {
                 hl = id.as_int()?;
             }
-            let repeat = match rest.get(1) {
+            let repeat = match cell.next() {
                 Some(n) => n.as_int()?,
                 None => 1,
             };
@@ -463,6 +499,7 @@ impl CellText {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::rpc::{Decoder, Value, encode_value};
 
     fn int(n: i64) -> Value {
         Value::Int(n)
@@ -472,13 +509,22 @@ mod tests {
         Value::Str(s.to_owned())
     }
 
-    fn redraw(events: Vec<(&str, Vec<Value>)>) -> Message {
+    fn redraw(events: Vec<(&str, Vec<Value>)>) -> Value {
         let batch =
             |(name, args): (&str, Vec<Value>)| Value::Array(vec![str(name), Value::Array(args)]);
-        Message::Notification {
-            method: "redraw".to_owned(),
-            params: events.into_iter().map(batch).collect(),
-        }
+        let params = events.into_iter().map(batch).collect();
+        Value::Array(vec![int(2), str("redraw"), Value::Array(params)])
+    }
+
+    /// What `Ui::handle` and `flushes` return for the message `msg`, sent as nvim sends it.
+    fn handle(ui: &mut Ui, msg: Value) -> (bool, bool) {
+        let mut decoder = Decoder::new();
+        decoder.push(&encode_value(&msg));
+        let mut messages = decoder.messages();
+        let (Some(msg), None) = (messages.next(), messages.next()) else {
+            panic!("{msg:?} is not one message");
+        };
+        (ui.handle(&msg), flushes(&msg))
     }
 
     fn grid_line(row: i64, col: i64, cells: Vec<Value>) -> (&'static str, Vec<Value>) {
@@ -502,7 +548,7 @@ mod tests {
                 .collect();
             events.push(grid_line(row as i64, 0, cells));
         }
-        ui.handle(&redraw(events));
+        handle(&mut ui, redraw(events));
         ui
     }
 
@@ -515,15 +561,17 @@ mod tests {
 
     #[test]
     fn handle_and_flushes_are_true_only_for_a_redraw_with_flush() {
-        let cmdtype = Message::Notification {
-            method: "neovim_gui_cmdtype".to_owned(),
-            params: vec![str(":")],
-        };
-        let response = Message::Response {
-            id: 1,
-            error: Value::Nil,
-            result: Value::Array(vec![str("flush")]),
-        };
+        let cmdtype = Value::Array(vec![
+            int(2),
+            str("neovim_gui_cmdtype"),
+            Value::Array(vec![str(":")]),
+        ]);
+        let response = Value::Array(vec![
+            int(1),
+            int(1),
+            Value::Nil,
+            Value::Array(vec![str("flush")]),
+        ]);
         let busy_stop_start_flush = redraw(vec![
             ("busy_stop", vec![]),
             ("busy_start", vec![]),
@@ -536,8 +584,8 @@ mod tests {
             (cmdtype, false),
             (response, false),
         ] {
-            assert_eq!(flushes(&msg), flush, "{msg:?}");
-            assert_eq!(ui.handle(&msg), flush, "{msg:?}");
+            let what = format!("{msg:?}");
+            assert_eq!(handle(&mut ui, msg), (flush, flush), "{what}");
         }
         assert_eq!(ui.cmdtype(), ":");
     }
@@ -545,9 +593,15 @@ mod tests {
     #[test]
     fn grid_resize_keeps_the_cells_inside_both_sizes_and_blanks_the_rest() {
         let mut ui = letters();
-        ui.handle(&redraw(vec![("grid_resize", vec![int(1), int(3), int(4)])]));
+        handle(
+            &mut ui,
+            redraw(vec![("grid_resize", vec![int(1), int(3), int(4)])]),
+        );
         assert_eq!(rows(&ui), ["abc", "efg", "ijk", "   "]);
-        ui.handle(&redraw(vec![("grid_resize", vec![int(1), int(5), int(2)])]));
+        handle(
+            &mut ui,
+            redraw(vec![("grid_resize", vec![int(1), int(5), int(2)])]),
+        );
         assert_eq!(rows(&ui), ["abc  ", "efg  "]);
     }
 
@@ -555,11 +609,14 @@ mod tests {
     fn grid_line_writes_nothing_outside_the_grid() {
         let mut ui = letters();
         let x = Value::Array(vec![str("x"), int(0), int(5)]);
-        ui.handle(&redraw(vec![
-            grid_line(1, 2, vec![x.clone()]),
-            grid_line(3, 0, vec![x.clone()]),
-            grid_line(0, 6, vec![x]),
-        ]));
+        handle(
+            &mut ui,
+            redraw(vec![
+                grid_line(1, 2, vec![x.clone()]),
+                grid_line(3, 0, vec![x.clone()]),
+                grid_line(0, 6, vec![x]),
+            ]),
+        );
         assert_eq!(rows(&ui), ["abcd", "efxx", "ijkl"]);
     }
 
@@ -570,10 +627,10 @@ mod tests {
             redraw(vec![("grid_scroll", args)])
         };
         let mut ui = letters();
-        ui.handle(&scroll(1));
+        handle(&mut ui, scroll(1));
         assert_eq!(rows(&ui), ["afgh", "ejkl", "ijkl"]);
         let mut ui = letters();
-        ui.handle(&scroll(-1));
+        handle(&mut ui, scroll(-1));
         assert_eq!(rows(&ui), ["abcd", "ebcd", "ifgh"]);
     }
 
@@ -584,10 +641,10 @@ mod tests {
             redraw(vec![("grid_scroll", args)])
         };
         let mut ui = letters();
-        ui.handle(&scroll(0, 4, 0));
-        ui.handle(&scroll(3, 1, 1));
-        ui.handle(&scroll(9, 4, -1));
-        ui.handle(&scroll(9, 12, 1));
+        handle(&mut ui, scroll(0, 4, 0));
+        handle(&mut ui, scroll(3, 1, 1));
+        handle(&mut ui, scroll(9, 4, -1));
+        handle(&mut ui, scroll(9, 12, 1));
         assert_eq!(rows(&ui), ["abcd", "efgh", "ijkl"]);
     }
 
@@ -597,11 +654,10 @@ mod tests {
         let fits = format!("a{}", "\u{301}".repeat(15));
         let long = format!("\u{304b}{}", "\u{3099}".repeat(10));
         let cell = |text: &str| Value::Array(vec![str(text)]);
-        ui.handle(&redraw(vec![grid_line(
-            0,
-            0,
-            vec![cell(&fits), cell(&long)],
-        )]));
+        handle(
+            &mut ui,
+            redraw(vec![grid_line(0, 0, vec![cell(&fits), cell(&long)])]),
+        );
         assert_eq!(ui.cell(0, 0), fits);
         assert_eq!(ui.cell(0, 1), &long[..30]);
         assert_eq!(ui.cell(0, 2), "c");
@@ -646,7 +702,7 @@ mod tests {
             cells.push(Value::Array(vec![str("x"), int(id)]));
         }
         events.push(grid_line(0, 0, cells));
-        ui.handle(&redraw(events));
+        handle(&mut ui, redraw(events));
         for (col, (names, scale)) in cases.iter().enumerate() {
             assert_eq!(ui.hl(0, col as u16).scale, *scale, "{names:?}");
         }
@@ -664,13 +720,16 @@ mod tests {
             ("mode_info_set", args)
         };
         let mut ui = Ui::new();
-        ui.handle(&redraw(vec![
-            mode_info_set(true),
-            ("mode_change", vec![str("insert"), int(0)]),
-        ]));
+        handle(
+            &mut ui,
+            redraw(vec![
+                mode_info_set(true),
+                ("mode_change", vec![str("insert"), int(0)]),
+            ]),
+        );
         assert_eq!(ui.cursor_shape(), CursorShape::Vertical(25));
         assert!(ui.cursor_hl().is_some());
-        ui.handle(&redraw(vec![mode_info_set(false)]));
+        handle(&mut ui, redraw(vec![mode_info_set(false)]));
         assert_eq!(ui.cursor_shape(), CursorShape::Block);
         assert_eq!(ui.cursor_hl(), None);
     }
