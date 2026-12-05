@@ -2780,19 +2780,45 @@ sRGB の中の色は、次の値になった。
 
 この Mac の ImageIO が読む形式を、`CGImageSourceCopyTypeIdentifiers` で確かめた。2026-12-05 に、Apple M2 Pro (Mac14,12)、macOS 27.0.1 で、1 回である。
 
-- PNG、JPEG、GIF、HEIC、WebP、TIFF、AVIF は読める。
-- SVG と PDF は読めない。
+- PNG、JPEG、GIF、HEIC、WebP、TIFF、AVIF は、一覧にある。
+- SVG と PDF は、一覧にない。
 
 ただし、`CGImageSourceCreateWithURL` は、この一覧にない PDF も開いた。
 
 - 2026-12-05 に、同じ Mac で、swift のスクリプトで確かめた。3 回とも同じだった。
 - CoreGraphics で書いた 100 × 50 ポイントの 1 ページの PDF は、型が `com.adobe.pdf` で、画像の数が 1 だった。
 - `CGImageSourceCreateThumbnailAtIndex` は、100 × 50 ピクセルの画像を返した。
-- そこで、GUI は、`CGImageSourceGetType` の型が `CGImageSourceCopyTypeIdentifiers` の中にあるファイルだけを読む ([読み込み](spec.md#読み込み-r103-r104-r109-r1011))。
+
+GUI は、型の一覧でファイルを選ばない。ImageIO が開けて、画像を返したファイルは、すべて描く ([読み込み](spec.md#読み込み-r103-r104-r109-r1011))。
+
+- 2026-12-05 には、一覧にない型をエラーにすると決めた。2026-12-06 に、PDF も描くことにして、この確認を外した。
+- PDF を描けば、プラグインが PDF を画像のファイルに変えずに済む。読み方は変わらない。
+
+一覧にない形式を、GUI と同じ読み方で確かめた。
+
+- 2026-12-06 に、同じ Mac で、macOS 27.0.1 で、swift のスクリプトで確かめた。
+- `CGImageSourceCreateThumbnailAtIndex` には、GUI と同じく、true の `kCGImageSourceCreateThumbnailFromImageAlways` と、16384 の `kCGImageSourceThumbnailMaxPixelSize` を渡した。
+- 一覧にない形式で、画像を返したのは PDF だけだった。
+- SVG、gzip した SVG、EPS、テキストのファイルは、`CGImageSourceCreateWithURL` が開いた。しかし、型がなく、画像の数が 0 で、画像を返さなかった。
+- AppKit の `NSImage` は、同じ SVG を読めた。SVG を描くには、ImageIO とは別の読み方が要る。そこで、SVG は描かない。
+
+PDF は、CoreGraphics で書いた。各ページの左半分だけを赤で塗った。時間は、`CGImageSourceCreateThumbnailAtIndex` の時間である。各ファイル 3 回である。
+
+| PDF | 返した画像 | 時間 |
+|---|---:|---:|
+| 100 × 50 ポイント、1 ページ | 100 × 50 ピクセル | 0.4–0.5 ms |
+| 595 × 842 ポイント、1 ページ、24 ポイントの文字あり | 595 × 842 ピクセル | 3.4–3.7 ms |
+| 14400 × 14400 ポイント、1 ページ | 14400 × 14400 ピクセル | 321.0–372.7 ms |
+| 100 × 50 と 300 × 300 ポイントの 2 ページ | 100 × 50 ピクセル | 5.7–35.7 ms |
+
+- ImageIO は、ページの 1 ポイントを 1 ピクセルにして描いた。
+- 2 ページの PDF は、画像の数が 2 で、番号 0 の画像は最初のページだった。
+- 塗っていない右半分は、不透明な白だった。画像に alpha はなかった。
+- 属性には、ピクセル数も DPI もなかった。そのため、自然な大きさは、ページのポイント数になる。
 
 GUI は、次のものを描かない。
 
-- SVG、PDF、数式、mermaid、グラフは、プラグインが画像のファイルに変えてから load する。GUI は、これらを描く仕組みを持たない。
+- SVG、数式、mermaid、グラフは、プラグインが画像のファイルに変えてから load する。GUI は、これらを描く仕組みを持たない。
 - 動画とアニメーションの GIF は描かない。GIF は、最初のフレームだけを描く。セルの文字列の形は、後で動画を足しても使える。ただし、動画には `flush` の外で描くことが要る。R2.2 と、アニメーションを作らない [philosophy.md のやらないこと](philosophy.md#やらないこと) に合わない。
 - 色を選ぶ機能は作らない。ハイライトの `guibg` で、どの色もセルに塗れるからである。
 - URL の画像は、プラグインがファイルに保存してから、そのパスを load する。GUI は、ネットワークに触れない。
