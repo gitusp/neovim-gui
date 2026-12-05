@@ -1046,8 +1046,8 @@ mod tests {
     };
 
     /// Hands out a 6x14 image per text, in an atlas row for its style, even for a space, so a
-    /// frame that asks for one shows it. The advance is 10 (one cell), but 16 for あ and 22 for
-    /// 😀, times the percent. The atlas x is 100 at the font's own size and 1000 plus the percent
+    /// frame that asks for one shows it. The advance is 10 (one cell), but 9.5 for i, 11 for W,
+    /// 16 for あ, and 22 for 😀, times the percent. The atlas x is 100 at the font's own size and 1000 plus the percent
     /// at any other. The undercurl and the images that the GUI draws are the real ones for
     /// `metrics`, at a made-up place in the atlas.
     struct FakeGlyphs {
@@ -1060,6 +1060,8 @@ mod tests {
     impl Glyphs for FakeGlyphs {
         fn glyph(&mut self, text: &str, bold: bool, italic: bool, percent: u16) -> Option<Glyph> {
             let advance = match text {
+                "i" => 9.5,
+                "W" => 11.0,
                 "あ" => 16.0,
                 "😀" => 22.0,
                 _ => 10.0,
@@ -1558,6 +1560,23 @@ mod tests {
                 (Kind::Mask, [4.0, -12.0 + 15.0, 6.0, 14.0]),
                 // 😀 advances 22, wider than its span: the pen moves back 1.
                 (Kind::Color, [21.0, 3.0, 6.0, 14.0]),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_glyph_offset_rounds_half_away_from_zero() {
+        let ui = ui(DEFAULTS, vec![], vec![cell("i", 0), cell("W", 0)]);
+        let frame = frame_of(&ui, &METRICS, &mut glyphs(METRICS));
+
+        let glyphs: Vec<_> = frame.iter().map(|i| (i.kind, i.rect)).collect();
+        assert_eq!(
+            glyphs,
+            [
+                // i advances 9.5 in a 10-pixel cell: the pen moves round(0.25) = 0.
+                (Kind::Mask, [2.0, 3.0, 6.0, 14.0]),
+                // W advances 11: the pen moves round(-0.5) = -1.
+                (Kind::Mask, [11.0, 3.0, 6.0, 14.0]),
             ]
         );
     }
