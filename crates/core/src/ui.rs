@@ -81,27 +81,16 @@ pub fn flushes(msg: &Message<'_>) -> bool {
     }
 }
 
-/// The events that `Ui::apply` reads, and how many args of each call it reads. Reading an arg
-/// skips every arg before it, so a call is read no further than its last arg that `apply` uses:
-/// grid_line's cells are never skipped (D54).
-const EVENTS: [(&str, usize); 13] = [
-    ("grid_resize", 3),
-    ("grid_clear", 0),
-    ("grid_line", 4),
-    ("grid_scroll", 6),
-    ("grid_cursor_goto", 3),
-    ("default_colors_set", 3),
-    ("hl_attr_define", 4),
-    ("mode_info_set", 2),
-    ("mode_change", 2),
-    ("busy_start", 0),
-    ("busy_stop", 0),
-    ("option_set", 2),
-    ("set_title", 1),
-];
-
-/// The most args that `EVENTS` reads of one call.
-const MOST_ARGS: usize = 6;
+/// The first `N` items, or None when there are fewer. Reading an item skips every item before
+/// it, so a call is read no further than the last arg that `Ui::apply` uses: grid_line's cells
+/// are never skipped (D54).
+fn first<'a, const N: usize>(items: &mut Items<'a>) -> Option<[ValueRef<'a>; N]> {
+    let mut values = [ValueRef::NIL; N];
+    for slot in &mut values {
+        *slot = items.next()?;
+    }
+    Some(values)
+}
 
 #[derive(Default)]
 pub struct Ui {
@@ -139,18 +128,8 @@ impl Ui {
                         continue;
                     };
                     flushed |= name == "flush";
-                    let Some(&(name, read)) = EVENTS.iter().find(|(event, _)| *event == name)
-                    else {
-                        continue;
-                    };
                     for call in batch.filter_map(ValueRef::items) {
-                        let mut args = [ValueRef::NIL; MOST_ARGS];
-                        let mut n = 0;
-                        for arg in call.take(read) {
-                            args[n] = arg;
-                            n += 1;
-                        }
-                        self.apply(name, &args[..n]);
+                        self.apply(&name, call);
                     }
                 }
                 flushed
@@ -242,33 +221,42 @@ impl Ui {
         self.mode_info.get(self.mode_idx)
     }
 
-    fn apply(&mut self, name: &str, args: &[ValueRef<'_>]) -> Option<()> {
-        match (name, args) {
-            ("grid_resize", [_, cols, rows, ..]) => {
+    fn apply(&mut self, name: &str, mut call: Items<'_>) -> Option<()> {
+        let call = &mut call;
+        match name {
+            "grid_resize" => {
+                let [_, cols, rows] = first(call)?;
                 self.grid.resize(cols.as_int()?, rows.as_int()?);
             }
-            ("grid_clear", _) => self.grid.cells.fill(Cell::BLANK),
-            ("grid_line", [_, row, col, cells, ..]) => {
+            "grid_clear" => self.grid.cells.fill(Cell::BLANK),
+            "grid_line" => {
+                let [_, row, col, cells] = first(call)?;
                 self.grid
                     .line(row.as_int()?, col.as_int()?, cells.items()?)?;
             }
-            ("grid_scroll", [_, top, bot, left, right, rows, ..]) => self.grid.scroll(
-                top.as_int()?,
-                bot.as_int()?,
-                left.as_int()?,
-                right.as_int()?,
-                rows.as_int()?,
-            ),
-            ("grid_cursor_goto", [_, row, col, ..]) => {
+            "grid_scroll" => {
+                let [_, top, bot, left, right, rows] = first(call)?;
+                self.grid.scroll(
+                    top.as_int()?,
+                    bot.as_int()?,
+                    left.as_int()?,
+                    right.as_int()?,
+                    rows.as_int()?,
+                );
+            }
+            "grid_cursor_goto" => {
+                let [_, row, col] = first(call)?;
                 self.cursor = (row.as_int()?, col.as_int()?);
             }
-            ("default_colors_set", [fg, bg, sp, ..]) => {
+            "default_colors_set" => {
+                let [fg, bg, sp] = first(call)?;
                 self.default_colors = (fg.as_int()?, bg.as_int()?, sp.as_int()?);
             }
-            ("hl_attr_define", [id, rgb_attr, rest @ ..]) => {
+            "hl_attr_define" => {
+                let [id, rgb_attr] = first(call)?;
                 let id: usize = id.as_int()?;
                 let attr = HlAttr {
-                    scale: scale(rest.get(1).copied()),
+                    scale: scale(call.nth(1)),
                     ..hl_attr(rgb_attr.entries()?)?
                 };
                 if self.hl.len() <= id {
@@ -276,22 +264,30 @@ impl Ui {
                 }
                 self.hl[id] = attr;
             }
-            ("mode_info_set", [enabled, mode_info, ..]) => {
+            "mode_info_set" => {
+                let [enabled, mode_info] = first(call)?;
                 self.cursor_style_enabled = enabled.as_bool()?;
                 self.mode_info = mode_info.items()?.map(mode_info_entry).collect();
             }
-            ("mode_change", [mode, mode_idx, ..]) => {
+            "mode_change" => {
+                let [mode, mode_idx] = first(call)?;
                 self.mode = mode.as_str()?.into_owned();
                 self.mode_idx = mode_idx.as_int()?;
             }
-            ("busy_start", _) => self.busy = true,
-            ("busy_stop", _) => self.busy = false,
-            ("option_set", [name, value, ..]) => match &*name.as_str()? {
-                "guifont" => self.guifont = value.as_str()?.into_owned(),
-                "linespace" => self.linespace = value.as_int()?,
-                _ => {}
-            },
-            ("set_title", [title, ..]) => self.title = title.as_str()?.into_owned(),
+            "busy_start" => self.busy = true,
+            "busy_stop" => self.busy = false,
+            "option_set" => {
+                let [name, value] = first(call)?;
+                match &*name.as_str()? {
+                    "guifont" => self.guifont = value.as_str()?.into_owned(),
+                    "linespace" => self.linespace = value.as_int()?,
+                    _ => {}
+                }
+            }
+            "set_title" => {
+                let [title] = first(call)?;
+                self.title = title.as_str()?.into_owned();
+            }
             _ => {}
         }
         Some(())
