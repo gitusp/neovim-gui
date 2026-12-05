@@ -87,20 +87,23 @@ impl Decoder {
     }
 
     fn scan(&mut self) {
-        while let Some((len, items)) = msgpack::extent(&self.buf[self.scanned..]) {
-            let end = self.scanned + len;
+        // In locals, the loop keeps them out of memory.
+        let (mut scanned, mut pending) = (self.scanned, self.pending);
+        while let Some((len, items)) = msgpack::extent(&self.buf[scanned..]) {
+            let end = scanned + len;
             if end > self.buf.len() {
-                return;
+                break;
             }
-            self.scanned = end;
-            self.pending = self.pending.saturating_sub(1) + items;
-            if self.pending == 0 {
+            scanned = end;
+            pending = pending.saturating_sub(1) + items;
+            if pending == 0 {
                 if Message::read(ValueRef(&self.buf[self.value..])).is_some() {
                     self.begins.push(self.value);
                 }
                 self.value = end;
             }
         }
+        (self.scanned, self.pending) = (scanned, pending);
     }
 
     /// The whole messages that are not released, in the order they came.
@@ -552,6 +555,17 @@ mod tests {
                 "fed {chunk} bytes at a time"
             );
         }
+    }
+
+    #[test]
+    fn a_str_of_one_ascii_byte_reads_as_that_character() {
+        let chars: Vec<Value> = (0..128u8).map(|b| s(&char::from(b).to_string())).collect();
+        let message = Value::Array(vec![Value::Int(2), s("m"), Value::Array(chars.clone())]);
+        let read = read_pieces([&encode_value(&message)[..]]);
+        assert_eq!(
+            read,
+            [Read::Notification("m".to_owned(), Value::Array(chars))]
+        );
     }
 
     #[test]

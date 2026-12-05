@@ -25,11 +25,13 @@ impl ValueRef<'static> {
 }
 
 impl<'a> ValueRef<'a> {
+    #[inline(always)]
     fn head(self) -> (Head, &'a [u8]) {
         let (head, len) = Head::read(self.0).expect("the decoder saw the whole message");
         (head, &self.0[len..])
     }
 
+    #[inline]
     pub fn as_int<T: TryFrom<i64>>(self) -> Option<T> {
         match self.head().0 {
             Head::Int(n) => T::try_from(n).ok(),
@@ -47,11 +49,16 @@ impl<'a> ValueRef<'a> {
     /// The text, borrowed when it is UTF-8, and with U+FFFD for each invalid byte otherwise.
     pub fn as_str(self) -> Option<Cow<'a, str>> {
         match self.head() {
-            (Head::Str(n), rest) => Some(String::from_utf8_lossy(&rest[..n])),
+            (Head::Str(n), rest) => Some(match &rest[..n] {
+                // Most cells are one ASCII byte, and the table saves their UTF-8 check.
+                [b] if b.is_ascii() => Cow::Borrowed(ASCII[usize::from(*b)]),
+                bytes => String::from_utf8_lossy(bytes),
+            }),
             _ => None,
         }
     }
 
+    #[inline]
     pub fn items(self) -> Option<Items<'a>> {
         match self.head() {
             (Head::Array(n), rest) => Some(Items::new(rest, n)),
@@ -66,6 +73,18 @@ impl<'a> ValueRef<'a> {
         }
     }
 }
+
+/// Each ASCII character as a str.
+static ASCII: [&str; 128] = {
+    const ALL: &str = "\0\x01\x02\x03\x04\x05\x06\x07\x08\t\n\x0b\x0c\r\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~\x7f";
+    let mut table = [""; 128];
+    let mut i = 0;
+    while i < 128 {
+        table[i] = ALL.split_at(i).1.split_at(1).0;
+        i += 1;
+    }
+    table
+};
 
 /// The value's own bytes in hex. Printing it as a tree would recurse (D32).
 impl fmt::Debug for ValueRef<'_> {
@@ -104,6 +123,7 @@ impl<'a> Items<'a> {
 impl<'a> Iterator for Items<'a> {
     type Item = ValueRef<'a>;
 
+    #[inline]
     fn next(&mut self) -> Option<ValueRef<'a>> {
         if self.left == 0 {
             return None;
@@ -134,6 +154,7 @@ impl<'a> Iterator for Entries<'a> {
 
 /// The length of the value at the front of `bytes` without its items, and how many items it has,
 /// with a map's keys and values each counted. None while part of its header is missing.
+#[inline(always)]
 pub(super) fn extent(bytes: &[u8]) -> Option<(usize, usize)> {
     let (head, len) = Head::read(bytes)?;
     Some(match head {
@@ -145,6 +166,7 @@ pub(super) fn extent(bytes: &[u8]) -> Option<(usize, usize)> {
 }
 
 /// Moves `input` past `values` whole values, with a loop instead of recursion (D32).
+#[inline(always)]
 fn skip(input: &mut &[u8], mut values: usize) {
     while values > 0 {
         let (len, items) = extent(input).expect("the decoder saw the whole message");
