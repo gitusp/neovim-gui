@@ -147,7 +147,8 @@ impl App {
     }
 
     /// Where the preedit starts, in the view's coordinates (spec.md 「NSTextInputClient」). Before
-    /// the first frame, it is the cursor's cell.
+    /// the first frame, and after the font or the scale changes until the next frame, it is the
+    /// cursor's cell.
     fn preedit_rect(&self) -> NSRect {
         let rect = match &self.drawing {
             Drawing::Ready(renderer) => renderer.preedit_rect(self.preedit.as_ref()),
