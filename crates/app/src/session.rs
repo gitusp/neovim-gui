@@ -28,16 +28,15 @@ pub struct Session {
     flushed_size: Option<(u16, u16)>,
     /// Whether the last redraw notification ended with flush, so `ui` holds no half batch.
     at_flush: bool,
+    /// The cell's size in points in the last `SetClientInfo` (spec.md 「セルの大きさ」).
+    cell: (f64, f64),
 }
 
 impl Session {
     /// Sends `SetClientInfo` with `cell`, the cell's size in points, then `UiAttach` and
     /// `GetApiInfo` (spec.md 「起動の順序」 step 2).
     pub fn start(mut nvim: Nvim, (cols, rows): (u16, u16), cell: (f64, f64)) -> Session {
-        nvim.send(&Request::SetClientInfo {
-            cell_width: cell.0,
-            cell_height: cell.1,
-        });
+        send_cell(&mut nvim, cell);
         let resize = Some(nvim.send(&Request::UiAttach { cols, rows }));
         let api_info = Some(nvim.send(&Request::GetApiInfo));
         Session {
@@ -51,6 +50,17 @@ impl Session {
             resends: RESENDS,
             flushed_size: None,
             at_flush: false,
+            cell,
+        }
+    }
+
+    /// Sends `SetClientInfo` again when `cell`, the cell's size in points, differs from the last
+    /// one sent (R10.2). The caller sends any `TryResize` first, so a plugin that places its images
+    /// again finds the windows at the new grid size (spec.md 「セルの大きさ」).
+    pub fn set_cell(&mut self, cell: (f64, f64)) {
+        if cell != self.cell {
+            self.cell = cell;
+            send_cell(&mut self.nvim, cell);
         }
     }
 
@@ -162,6 +172,13 @@ impl Session {
             }
         }
     }
+}
+
+fn send_cell(nvim: &mut Nvim, (cell_width, cell_height): (f64, f64)) {
+    nvim.send(&Request::SetClientInfo {
+        cell_width,
+        cell_height,
+    });
 }
 
 #[cfg(test)]
@@ -436,6 +453,50 @@ mod tests {
             );
             h.flush_until("the window's size again", |ui| ui.size() == (40, 8));
         }
+    }
+
+    /// R10.2: the GUI sends SetClientInfo again only for a new cell size, with every attribute.
+    #[test]
+    fn sends_the_cell_size_again_only_when_it_changes() {
+        let mut h = Harness::start((40, 8));
+        h.next_flush("the first flush", Instant::now() + WAIT);
+        h.send(Request::Command(
+            "au ChanInfo * lua local c = vim.v.event.info.client \
+             local a = c.attributes \
+             vim.api.nvim_buf_set_lines(0, -1, -1, false, { table.concat({ c.name, \
+             a.neovim_gui_scale, a.neovim_gui_image, a.neovim_gui_cell_width, \
+             a.neovim_gui_cell_height }, ' ') })"
+                .to_owned(),
+        ));
+        // nvim queues each ChanInfo behind the request, and it reads the client info when it
+        // runs. A line that vim.schedule adds runs after the ChanInfo of every earlier request.
+        let mark = |h: &mut Harness, name: &str| {
+            h.send(Request::Command(format!(
+                "lua vim.schedule(function() \
+                 vim.api.nvim_buf_set_lines(0, -1, -1, false, {{ '{name}' }}) end)"
+            )));
+            h.flush_until(name, |ui| (0..8).any(|r| row(ui, r).trim_end() == name));
+        };
+        h.session.set_cell((7.0, 14.0));
+        h.session.set_cell((7.5, 15.0));
+        mark(&mut h, "first");
+        h.session.set_cell((7.5, 15.0));
+        h.session.set_cell((8.0, 16.0));
+        mark(&mut h, "second");
+        let lines: Vec<String> = (1..8)
+            .map(|r| row(&h.session.ui, r).trim_end().to_owned())
+            .take_while(|line| !line.starts_with('~'))
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                "neovim-gui 1 1 7.5 15",
+                "first",
+                "neovim-gui 1 1 8 16",
+                "second"
+            ],
+            "one ChanInfo for each size that changed"
+        );
     }
 
     /// R8.3, D42.

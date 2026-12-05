@@ -178,6 +178,7 @@ impl App {
         let scale = self.window.backingScaleFactor();
         let grid = grid_inside(self.view.frame().size, &self.font, scale);
         self.session.fit(grid);
+        self.session.set_cell(cell_points(&self.font, scale));
     }
 }
 
