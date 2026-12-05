@@ -168,9 +168,7 @@ pub fn layout(ui: &Ui, cell_width: u32) -> Layout {
     // A float over a run's last pads cuts the run short, but its last char's span still reaches
     // the columns the plugin padded. Cells there draw over the run.
     for run in &runs {
-        let width = run.chars.iter().map(|c| u32::from(c.width)).sum();
-        let padded = u32::from(run.col) + offset(run.percent, width, 1);
-        let missing = run.end..padded.min(u32::from(cols)) as u16;
+        let missing = run.end..padded_end(run).min(u32::from(cols)) as u16;
         let reserved = run.reserved.then(|| run.row - 1);
         for row in std::iter::once(run.row).chain(reserved) {
             for c in missing.clone() {
@@ -198,6 +196,13 @@ fn offset(percent: u16, width: u32, cell_width: u32) -> u32 {
     ((pixels + 50) / 100) as u32
 }
 
+/// The column after the columns that the plugin padded for `run`, c + n (spec.md 「拡大の並び」).
+/// A run that ends before this column is cut short.
+fn padded_end(run: &Run) -> u32 {
+    let width = run.chars.iter().map(|c| u32::from(c.width)).sum();
+    u32::from(run.col) + offset(run.percent, width, 1)
+}
+
 /// The cursor's span when it is on a run's character, or else on a space right after a run's
 /// last cell (spec.md 「並びの上のカーソル」).
 fn cursor(ui: &Ui, runs: &[Run], cell_width: u32) -> Option<CursorSpan> {
@@ -214,13 +219,15 @@ fn cursor(ui: &Ui, runs: &[Run], cell_width: u32) -> Option<CursorSpan> {
     });
     on_char.or_else(|| {
         // Insert mode types at a heading's end into a space. Any other char there draws at 1x.
+        // So does a space right after a run cut short. That cell is Over and would hide the span.
         let (cols, rows) = ui.size();
         if row >= rows || col >= cols || ui.cell(row, col) != " " {
             return None;
         }
         runs.iter().enumerate().find_map(|(run, r)| {
             let left = r.chars.last()?.right;
-            (r.row == row && r.end == col).then_some(CursorSpan {
+            let cut_short = u32::from(r.end) < padded_end(r);
+            (r.row == row && r.end == col && !cut_short).then_some(CursorSpan {
                 run,
                 char: None,
                 left,
