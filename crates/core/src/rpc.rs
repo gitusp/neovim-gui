@@ -7,6 +7,8 @@ pub use msgpack::{Entries, Items, Value, ValueRef};
 
 const CMDTYPE_HOOK_LUA: &str = include_str!("cmdtype_hook.lua");
 const OPEN_LUA: &str = include_str!("open.lua");
+const SCALE_CONTRACT_VERSION: &str = "1";
+const IMAGE_CONTRACT_VERSION: &str = "1";
 
 #[derive(Debug)]
 pub enum Message<'a> {
@@ -157,7 +159,7 @@ impl ExactSizeIterator for Messages<'_> {}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Request {
-    SetClientInfo,
+    SetClientInfo { cell_width: f64, cell_height: f64 },
     UiAttach { cols: u16, rows: u16 },
     GetApiInfo,
     InstallCmdtypeHook { channel: i64 },
@@ -166,23 +168,38 @@ pub enum Request {
     Command(String),
     SetFocus(bool),
     Open(Vec<String>),
+    ImageLoaded { id: u16, width: f64, height: f64 },
+    ImageFailed { id: u16, error: String },
 }
 
 pub fn encode(id: u32, request: &Request) -> Vec<u8> {
     let str = |s: &str| Value::Str(s.to_owned());
     let size = |n: u16| Value::Int(i64::from(n));
+    let image = |data: Vec<(Value, Value)>| {
+        let opts = vec![
+            (str("pattern"), str("NeovimGuiImage")),
+            (str("data"), Value::Map(data)),
+        ];
+        ("nvim_exec_autocmds", vec![str("User"), Value::Map(opts)])
+    };
     let (method, params) = match request {
         // nvim takes answers from a "msgpack-rpc" channel in any order (spec.md 「メッセージの形」).
-        // The attribute tells plugins which version of the scale contract the GUI follows
-        // (spec.md 「約束を知らせる」).
-        Request::SetClientInfo => (
+        Request::SetClientInfo {
+            cell_width,
+            cell_height,
+        } => (
             "nvim_set_client_info",
             vec![
                 str("neovim-gui"),
                 Value::Map(vec![]),
                 str("msgpack-rpc"),
                 Value::Map(vec![]),
-                Value::Map(vec![(str("neovim_gui_scale"), str("1"))]),
+                Value::Map(vec![
+                    (str("neovim_gui_scale"), str(SCALE_CONTRACT_VERSION)),
+                    (str("neovim_gui_image"), str(IMAGE_CONTRACT_VERSION)),
+                    (str("neovim_gui_cell_width"), str(&cell_width.to_string())),
+                    (str("neovim_gui_cell_height"), str(&cell_height.to_string())),
+                ]),
             ],
         ),
         Request::UiAttach { cols, rows } => (
@@ -216,6 +233,14 @@ pub fn encode(id: u32, request: &Request) -> Vec<u8> {
                 Value::Array(vec![Value::Array(paths.iter().map(|p| str(p)).collect())]),
             ],
         ),
+        Request::ImageLoaded { id, width, height } => image(vec![
+            (str("id"), size(*id)),
+            (str("width"), Value::Float(*width)),
+            (str("height"), Value::Float(*height)),
+        ]),
+        Request::ImageFailed { id, error } => {
+            image(vec![(str("id"), size(*id)), (str("error"), str(error))])
+        }
     };
     let message = Value::Array(vec![
         Value::Int(0),
@@ -608,5 +633,46 @@ mod tests {
         };
         assert_eq!(encode(7, &Request::SetFocus(true)), call(0xc3));
         assert_eq!(encode(7, &Request::SetFocus(false)), call(0xc2));
+    }
+
+    #[test]
+    fn a_float_is_written_as_float_64_even_when_it_is_whole() {
+        assert_eq!(
+            encode_value(&Value::Float(168.0)),
+            [0xcb, 0x40, 0x65, 0, 0, 0, 0, 0, 0]
+        );
+        assert_eq!(
+            encode_value(&Value::Float(1.5)),
+            [0xcb, 0x3f, 0xf8, 0, 0, 0, 0, 0, 0]
+        );
+    }
+
+    #[test]
+    fn set_client_info_writes_the_cell_size_in_points_as_decimal_strings() {
+        let request = Request::SetClientInfo {
+            cell_width: 7.5,
+            cell_height: 14.0,
+        };
+        let attributes = Value::Map(vec![
+            (s("neovim_gui_scale"), s("1")),
+            (s("neovim_gui_image"), s("1")),
+            (s("neovim_gui_cell_width"), s("7.5")),
+            (s("neovim_gui_cell_height"), s("14")),
+        ]);
+        let params = vec![
+            s("neovim-gui"),
+            Value::Map(vec![]),
+            s("msgpack-rpc"),
+            Value::Map(vec![]),
+            attributes,
+        ];
+        assert_eq!(
+            read_pieces([&encode(1, &request)[..]]),
+            [Read::Request(
+                1,
+                "nvim_set_client_info".to_owned(),
+                Value::Array(params)
+            )]
+        );
     }
 }

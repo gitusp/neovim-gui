@@ -1,0 +1,15 @@
+size 60x8
+cursor 0 0
+mode normal
+cmdtype 
+guifont SF Mono,Menlo,Monaco,Courier New,monospace
+linespace 0
+--
+|{ error = "cannot read /a.png", id = 0 }                    |
+|~                                                           |
+|~                                                           |
+|~                                                           |
+|~                                                           |
+|~                                                           |
+|[No Name] [+]                             1,1            All|
+|                                                            |

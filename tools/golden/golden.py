@@ -464,11 +464,19 @@ class Replay:
             return "none"
         return self.hl.get(attr_id, {}).get("blend", 0)
 
+    def names(self, row, col):
+        info = self.info.get(self.cells[row][col][1]) or []
+        return [item.get("hi_name", "") for item in info if isinstance(item, dict)]
+
+    def image(self, row, col):
+        return IMAGE_NAME in self.names(row, col)
+
     def scale(self, row, col):
         """The probe form of the cell's scale marker: the scale times 100, "pad", or "none"."""
+        if self.image(row, col):
+            return "none"
         pad = False
-        for item in self.info.get(self.cells[row][col][1]) or []:
-            name = item.get("hi_name", "") if isinstance(item, dict) else ""
+        for name in self.names(row, col):
             if not name.startswith(SCALE_PREFIX):
                 continue
             rest = name[len(SCALE_PREFIX):]
@@ -477,6 +485,14 @@ class Replay:
             elif len(rest) == 3 and rest.isascii() and rest.isdigit() and int(rest) in SCALE_PERCENTS:
                 return int(rest)
         return "pad" if pad else "none"
+
+    def piece(self, row, col):
+        text = self.cells[row][col][0]
+        digits = [ord(c) - FIRST_MARK for c in text[1:]]
+        if text[:1] != " " or len(digits) != 8 or not all(0 <= d < MARK_BASE for d in digits):
+            return "none"
+        numbers = [high * MARK_BASE + low for high, low in zip(digits[0::2], digits[1::2])]
+        return numbers if numbers[2] < numbers[3] else "none"
 
     def row_text(self, r):
         return [text for text, _ in self.cells[r]]
@@ -523,6 +539,12 @@ MODE_LETTERS = {
 }
 # During a :confirm query the last mode_change is cmdline_normal, and nvim_get_mode() gives "r?".
 CONFIRM_MODES = ("cmdline_normal", "r?")
+
+
+def image_reply(data):
+    return ("nvim_exec_autocmds", ["User", {"pattern": "NeovimGuiImage", "data": data}])
+
+
 # The method and params that each kind of step sends, from the value written in the step.
 STEP_REQUESTS = {
     "input": lambda keys: ("nvim_input", [keys]),
@@ -530,6 +552,8 @@ STEP_REQUESTS = {
     "lua": lambda code: ("nvim_exec_lua", [code, []]),
     "resize": lambda size: ("nvim_ui_try_resize", list(size)),
     "open": lambda paths: ("nvim_exec_lua", [OPEN.read_text(), [paths]]),
+    "image_loaded": lambda r: image_reply({"id": r["id"], "width": float(r["width"]), "height": float(r["height"])}),
+    "image_failed": lambda r: image_reply({"id": r["id"], "error": r["error"]}),
 }
 COLOR_FIELDS = ("foreground", "background", "special")
 FLAG_FIELDS = ("bold", "italic", "underline", "undercurl", "strikethrough", "reverse", "dim", "conceal", "overline")
@@ -538,6 +562,11 @@ FLAG_FIELDS = ("bold", "italic", "underline", "undercurl", "strikethrough", "rev
 SCALE_PREFIX = "NeovimGuiScale"
 SCALE_PERCENTS = set(range(50, 100)) | set(range(101, 201))
 FLAG_KEYS = {"underline": ("underline", "underdouble", "underdotted", "underdashed"), "reverse": ("reverse", "standout")}
+IMAGE_NAME = "NeovimGuiImage"
+FIRST_MARK = 0x300
+MARK_BASE = 112
+IMAGE_METHODS = ("neovim_gui_image_load", "neovim_gui_image_unload")
+IMAGE_IDS = range(MARK_BASE * MARK_BASE)
 
 
 def screen_text(cols, rows, cursor, mode, cmdtype, guifont, linespace, grid):
@@ -560,13 +589,27 @@ def startup(nv, cols, rows):
     redraws and the answers always arrive in the same order. The other two
     wait for the answer only. Until the attach nvim writes nothing else.
     """
-    attributes = {"neovim_gui_scale": "1"}
+    attributes = {"neovim_gui_scale": "1", "neovim_gui_image": "1", "neovim_gui_cell_width": "7",
+                  "neovim_gui_cell_height": "14"}
     nv.wait_response(nv.request("nvim_set_client_info", "neovim-gui", {}, "msgpack-rpc", {}, attributes))
     options = {"ext_linegrid": True, "ext_hlstate": True, "rgb": True}
     nv.wait_quiet(nv.request("nvim_ui_attach", cols, rows, options))
     index = nv.wait_response(nv.request("nvim_get_api_info"))
     channel = nv.msgs[index][3][0]
     nv.wait_quiet(nv.request("nvim_exec_lua", CMDTYPE_HOOK.read_text(), [channel]))
+
+
+def image_notification(msg):
+    if msg[0] != 2 or msg[1] not in IMAGE_METHODS:
+        return None
+    params = msg[2]
+    if not params or type(params[0]) is not int or params[0] not in IMAGE_IDS:
+        return None
+    if msg[1] == "neovim_gui_image_unload":
+        return f"unload {params[0]}"
+    if len(params) < 2 or not isinstance(params[1], str):
+        return None
+    return f"load {params[0]} {params[1]}"
 
 
 def check_probe(probe, replay):
@@ -578,10 +621,11 @@ def check_probe(probe, replay):
         errors.append(f"cursor_shape: probe {probe['cursor_shape']!r}, nvim {replay.cursor_shape()!r}")
     if "cursor_blend" in probe and replay.cursor_blend() != probe["cursor_blend"]:
         errors.append(f"cursor_blend: probe {probe['cursor_blend']!r}, nvim {replay.cursor_blend()!r}")
-    if "scale" in probe:
-        got = replay.scale(probe["row"], probe["col"])
-        if got != probe["scale"]:
-            errors.append(f"scale at {probe['row']},{probe['col']}: probe {probe['scale']!r}, nvim {got!r}")
+    for field in ("scale", "image", "piece"):
+        if field in probe:
+            got = getattr(replay, field)(probe["row"], probe["col"])
+            if got != probe[field]:
+                errors.append(f"{field} at {probe['row']},{probe['col']}: probe {probe[field]!r}, nvim {got!r}")
     if "default_colors" in probe and list(replay.default_colors or ()) != probe["default_colors"]:
         errors.append(f"default_colors: probe {probe['default_colors']}, nvim {replay.default_colors}")
     fields = [f for f in COLOR_FIELDS + FLAG_FIELDS if f in probe]
@@ -603,9 +647,12 @@ def record_scenario(name):
     cols, rows = sc["size"]
     steps = [("startup", [cols, rows])] + [step_request(s) for s in sc.get("step", [])]
     probes = sc.get("probe", [])
-    for p in probes:
+    notifications = [[] for _ in steps]
+    for p in probes + sc.get("notification", []):
         if not 0 <= p["step"] < len(steps):
-            raise Fail(f"probe step {p['step']} does not exist")
+            raise Fail(f"probe or notification step {p['step']} does not exist")
+    for n in sc.get("notification", []):
+        notifications[n["step"]] += n["expect"]
     files = {}
     replay = Replay()
     with Nvim(sc.get("args", [])) as nv:
@@ -626,6 +673,9 @@ def record_scenario(name):
                 _, start = unpack(nv.data, start + len(data))
                 replay.feed(data)
                 errors = compare(replay, oracle)
+                read = [n for n in map(image_notification, unpack_all(data)) if n is not None]
+                if read != notifications[index]:
+                    errors.append(f"notifications: scenario {notifications[index]}, nvim {read}")
                 for i, probe in enumerate(probes):
                     if probe["step"] == index:
                         errors += [f"probe {i}: {e}" for e in check_probe(probe, replay)]

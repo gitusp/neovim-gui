@@ -9,8 +9,9 @@
 use std::ffi::{OsString, c_int, c_void};
 use std::ops::Range;
 use std::panic::AssertUnwindSafe;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use std::{env, fs, panic, process, thread};
@@ -24,13 +25,14 @@ use objc2_app_kit::{
     NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSView, NSWindow,
     NSWindowDidBecomeKeyNotification, NSWindowDidResignKeyNotification,
 };
-use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+use objc2_core_foundation::{CFRetained, CFType, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{
-    CGBitmapContextCreate, CGColorSpace, CGContext, CGImage, CGImageAlphaInfo,
-    CGImageByteOrderInfo, CGWindowImageOption, CGWindowListOption, kCGColorSpaceSRGB,
+    CGBitmapContextCreate, CGBitmapContextCreateImage, CGColorSpace, CGContext, CGImage,
+    CGImageAlphaInfo, CGImageByteOrderInfo, CGWindowImageOption, CGWindowListOption,
+    kCGColorSpaceSRGB,
 };
 use objc2_foundation::{
-    NSAppleEventDescriptor, NSAppleEventSendOptions, NSAttributedString, NSNotFound,
+    NSAppleEventDescriptor, NSAppleEventSendOptions, NSAttributedString, NSDictionary, NSNotFound,
     NSNotificationCenter, NSNumber, NSObjectProtocol, NSPoint, NSProcessInfo, NSRange, NSRect,
     NSRegistrationDomain, NSString, NSUInteger, NSURL, NSUserDefaults,
 };
@@ -91,6 +93,51 @@ const SCALE_LUA: &str = "lua vim.keymap.set('n', '<D-h>', function() \
     vim.cmd('normal! gg0') \
 end)";
 
+const IMAGE_LUA: &str = "lua local function gui() \
+    for _, ui in ipairs(vim.api.nvim_list_uis()) do \
+        local client = vim.api.nvim_get_chan_info(ui.chan).client \
+        if client and client.attributes and client.attributes.neovim_gui_image then \
+            return ui.chan, client.attributes \
+        end \
+    end \
+end \
+local function digits(v) \
+    return vim.fn.nr2char(0x300 + math.floor(v / 112)) .. vim.fn.nr2char(0x300 + v % 112) \
+end \
+local function cell(id, row, col, cols) \
+    return ' ' .. digits(id) .. digits(row) .. digits(col) .. digits(cols) \
+end \
+vim.api.nvim_create_autocmd('User', { pattern = 'NeovimGuiImage', callback = function(ev) \
+    local d = ev.data \
+    vim.o.title = true \
+    if d.error then vim.o.titlestring = 'image error ' .. d.error return end \
+    local _, a = gui() \
+    local cw, ch = tonumber(a.neovim_gui_cell_width), tonumber(a.neovim_gui_cell_height) \
+    local cols = math.ceil(d.width / cw) \
+    local rows = math.ceil(math.min(cols * cw, d.width) * d.height / d.width / ch) \
+    local lines = { { { ' ', 'AppkitA' }, { ' ', 'AppkitB' } } } \
+    for r = 0, rows - 1 do \
+        local cells = {} \
+        for c = 0, cols - 1 do cells[#cells + 1] = cell(d.id, r, c, cols) end \
+        lines[#lines + 1] = { { table.concat(cells), 'NeovimGuiImage' } } \
+    end \
+    local ns = vim.api.nvim_create_namespace('appkit_image') \
+    vim.api.nvim_buf_set_extmark(0, ns, vim.fn.line('$') - 1, 0, { virt_lines = lines }) \
+    vim.o.titlestring = 'image ' .. cols .. 'x' .. rows \
+end }) \
+vim.keymap.set('n', '<D-i>', function() \
+    vim.api.nvim_set_hl(0, 'NeovimGuiImage', { bold = true }) \
+    vim.api.nvim_set_hl(0, 'AppkitA', { bg = '{a}' }) \
+    vim.api.nvim_set_hl(0, 'AppkitB', { bg = '{b}' }) \
+    vim.rpcnotify((gui()), 'neovim_gui_image_load', 1, {path}) \
+end) \
+vim.keymap.set('n', '<D-u>', function() \
+    vim.rpcnotify((gui()), 'neovim_gui_image_unload', 1) \
+    vim.o.titlestring = 'unloaded' \
+end)";
+
+const IMAGE_COLORS: [[u8; 4]; 2] = [[0x62, 0x7f, 0x2a, 0xff], [0x2d, 0x55, 0xd2, 0xff]];
+
 /// Set once every check has passed, so that the GUI exiting any earlier fails the test.
 static CHECKED: AtomicBool = AtomicBool::new(false);
 
@@ -116,17 +163,26 @@ fn main() {
         .args(["-d", "-u", "-w", &process::id().to_string()])
         .spawn()
         .expect("caffeinate starts");
-    thread::spawn(|| {
-        if panic::catch_unwind(checks).is_err() {
+    let dir = env::temp_dir().join(format!("neovim-gui-appkit-image-{}", process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let png = dir.join("halves.png");
+    write_halves(&png);
+    let image_lua = IMAGE_LUA
+        .replace("{path}", &format!("{:?}", png.to_str().unwrap()))
+        .replace("{a}", &hex(IMAGE_COLORS[0]))
+        .replace("{b}", &hex(IMAGE_COLORS[1]));
+    thread::spawn(move || {
+        if panic::catch_unwind(|| checks(&dir)).is_err() {
             process::exit(1);
         }
     });
-    neovim_gui::run_inactive(NVIM_ARGS.iter().map(OsString::from));
+    let args = NVIM_ARGS.iter().copied().chain(["--cmd", &image_lua]);
+    neovim_gui::run_inactive(args.map(OsString::from));
     eprintln!("appkit: the run loop stopped");
     process::exit(1);
 }
 
-fn checks() {
+fn checks(image_dir: &Path) {
     wait("the first frame", |ui| row(ui, 0).trim_end() == "10");
 
     // <D-r> makes nvim flush twice, with a red cursor line and then a blue one. Both flushes reach
@@ -393,6 +449,8 @@ fn checks() {
     set_marked_text("", 0);
 
     scaled_heading(start.size);
+    image_cells(start.size);
+    fs::remove_dir_all(image_dir).unwrap();
 
     // Quitting asks nvim first, and the GUI ends only when nvim does.
     terminate();
@@ -489,6 +547,113 @@ fn scaled_heading(cell: (f64, f64)) {
     wait("a raw <D-e> leaves insert mode over the heading", |ui| {
         ui.mode() == "normal"
     });
+}
+
+/// The window's colors pass through the display's color transform, so each half of the image is
+/// compared with the reference cell of the same color in the same image.
+fn image_cells(cell: (f64, f64)) {
+    assert!(press(cmd('i')), "performKeyEquivalent: takes Cmd+i");
+    wait("the reply to the load places 2 x 1 image cells", |ui| {
+        ui.title() == "image 2x1"
+    });
+    let image_row = main_thread(|_| {
+        with_ui(|ui| {
+            (0..ui.size().1)
+                .find(|&r| ui.hl(r, 0).image)
+                .expect("a row of image cells")
+        })
+    });
+    let at = |row: u16| Cell {
+        left: 6.0,
+        top: 6.0 + f64::from(row) * cell.1,
+        size: cell,
+    };
+    let center = |row: u16, col: f64| (6.0 + (col + 0.5) * cell.0, at(row).top + cell.1 / 2.0);
+    let reference = image_row - 1;
+    wait_for_image("each image cell shows its half of the image", |image| {
+        (0..2).all(|col| {
+            let col = f64::from(col);
+            image.color(center(image_row, col)) == image.color(center(reference, col))
+        })
+    });
+    let image = window_image();
+    let colors = [0.0, 1.0, 5.0].map(|col| image.color(center(reference, col)));
+    assert!(
+        colors[0] != colors[1] && !colors[..2].contains(&colors[2]),
+        "the halves and the background differ: {colors:06x?}"
+    );
+
+    assert!(press(cmd('u')), "performKeyEquivalent: takes Cmd+u");
+    wait("<D-u> unloads the image", |ui| ui.title() == "unloaded");
+    wait_for_image("the image cells show the background only", |image| {
+        let background = image.color(center(image_row, 5.0));
+        let cells = at(image_row).pixels(image, 0.0..2.0);
+        cells.iter().all(|&pixel| pixel == background)
+    });
+}
+
+fn write_halves(path: &Path) {
+    #[link(name = "ImageIO", kind = "framework")]
+    unsafe extern "C" {
+        static kCGImagePropertyDPIWidth: &'static NSString;
+        static kCGImagePropertyDPIHeight: &'static NSString;
+        fn CGImageDestinationCreateWithURL(
+            url: &NSURL,
+            ty: &NSString,
+            count: usize,
+            options: Option<&NSDictionary<NSString, NSNumber>>,
+        ) -> Option<NonNull<CFType>>;
+        fn CGImageDestinationAddImage(
+            destination: &CFType,
+            image: &CGImage,
+            properties: Option<&NSDictionary<NSString, NSNumber>>,
+        );
+        fn CGImageDestinationFinalize(destination: &CFType) -> bool;
+    }
+    let side = 28;
+    let mut bgra: Vec<u8> = (0..side * side)
+        .flat_map(|i| IMAGE_COLORS[usize::from(i % side >= side / 2)])
+        .collect();
+    // SAFETY: kCGColorSpaceSRGB is a valid color space name.
+    let srgb = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }));
+    let info = CGImageByteOrderInfo::Order32Little.0 | CGImageAlphaInfo::PremultipliedFirst.0;
+    // SAFETY: `bgra` holds `side` rows of `side * 4` bytes and outlives the context.
+    let context = unsafe {
+        CGBitmapContextCreate(
+            bgra.as_mut_ptr().cast::<c_void>(),
+            side,
+            side,
+            8,
+            side * 4,
+            srgb.as_deref(),
+            info,
+        )
+    }
+    .expect("CoreGraphics makes an 8-bit BGRA context");
+    let image = CGBitmapContextCreateImage(Some(&context)).expect("CoreGraphics makes the image");
+    let dpi = NSNumber::numberWithInt(144);
+    // SAFETY: the keys are ImageIO's constants, the destination is a new CF object that this
+    // function owns, and the other arguments are valid objects.
+    unsafe {
+        let properties = NSDictionary::from_slices(
+            &[kCGImagePropertyDPIWidth, kCGImagePropertyDPIHeight],
+            &[&*dpi, &*dpi],
+        );
+        let url = NSURL::fileURLWithPath(&NSString::from_str(path.to_str().unwrap()));
+        let destination =
+            CGImageDestinationCreateWithURL(&url, &NSString::from_str("public.png"), 1, None)
+                .map(|d| CFRetained::from_raw(d))
+                .expect("ImageIO writes PNG");
+        CGImageDestinationAddImage(&destination, &image, Some(&properties));
+        assert!(
+            CGImageDestinationFinalize(&destination),
+            "ImageIO writes {path:?}"
+        );
+    }
+}
+
+fn hex([b, g, r, _]: [u8; 4]) -> String {
+    format!("#{r:02x}{g:02x}{b:02x}")
 }
 
 fn open_documents(files: &[PathBuf]) {
@@ -816,6 +981,7 @@ fn char_key(c: char) -> Key {
         'e' => (0x0E, "e", NONE),
         'g' => (0x05, "g", NONE),
         'h' => (0x04, "h", NONE),
+        'i' => (0x22, "i", NONE),
         'j' => (0x26, "j", NONE),
         'm' => (0x2E, "m", NONE),
         'n' => (0x2D, "n", NONE),
@@ -823,6 +989,7 @@ fn char_key(c: char) -> Key {
         'r' => (0x0F, "r", NONE),
         's' => (0x01, "s", NONE),
         't' => (0x11, "t", NONE),
+        'u' => (0x20, "u", NONE),
         'w' => (0x0D, "w", NONE),
         ' ' => (0x31, " ", NONE),
         ':' => (0x29, ":", SHIFT),

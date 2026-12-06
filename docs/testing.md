@@ -23,11 +23,12 @@ golden/
 	guifont.toml
 	layout.toml
 	scale.toml
+	image.toml
 crates/core/tests/golden.rs
 tools/golden/golden.py
 ```
 
-`scenario.toml`、`keys.toml`、`input.toml`、`guifont.toml`、`layout.toml`、`scale.toml` は手で書く。`NN.msgpack`、`NN.sent.msgpack`、`NN.screen`、`NVIM_VERSION` は `tools/golden/golden.py` が生成する。
+`scenario.toml`、`keys.toml`、`input.toml`、`guifont.toml`、`layout.toml`、`scale.toml`、`image.toml` は手で書く。`NN.msgpack`、`NN.sent.msgpack`、`NN.screen`、`NVIM_VERSION` は `tools/golden/golden.py` が生成する。
 
 ## 実行する
 
@@ -89,8 +90,10 @@ bold = true
 ```
 
 - nvim は `nvim --embed --clean -n -i NONE --cmd "set shell=/bin/sh shortmess+=I"` と `args` で起動する。
-- 手順 0 は GUI の起動と同じ要求を送る。`nvim_set_client_info` でチャンネルの種類を `msgpack-rpc` にして `attributes` に `neovim_gui_scale` を入れ、`size` の大きさで `nvim_ui_attach` を `ext_hlstate` 付きで送り、`nvim_get_api_info` でチャンネル番号を得て、`crates/core/src/cmdtype_hook.lua` を `nvim_exec_lua` で入れる。フックの Lua はこのファイルだけに置き、Rust と `golden.py` の両方がこのファイルを読む。`crates/core/src/open.lua` も同じである。
-- 手順の種類は `input` (`nvim_input`)、`command` (`nvim_command`)、`lua` (`nvim_exec_lua`)、`resize` (`nvim_ui_try_resize`)、`open` のどれか 1 つである。`open` にはパスの配列を書く。`golden.py` は、`crates/core/src/open.lua` とその配列を `nvim_exec_lua` で送る。手順の番号は、起動が 0、最初の `[[step]]` が 1 である。
+- 手順 0 は GUI の起動と同じ要求を送る。`nvim_set_client_info` でチャンネルの種類を `msgpack-rpc` にして `attributes` に 4 つのキーを入れ、`size` の大きさで `nvim_ui_attach` を `ext_hlstate` 付きで送り、`nvim_get_api_info` でチャンネル番号を得て、`crates/core/src/cmdtype_hook.lua` を `nvim_exec_lua` で入れる。フックの Lua はこのファイルだけに置き、Rust と `golden.py` の両方がこのファイルを読む。`crates/core/src/open.lua` も同じである。
+- 手順 0 の `attributes` は、`neovim_gui_scale = "1"`、`neovim_gui_image = "1"`、`neovim_gui_cell_width = "7"`、`neovim_gui_cell_height = "14"` である。7 × 14 ポイントは、既定のフォントの、表示倍率 2 のセルの大きさである ([D58](decisions.md#d58-画像は自然な大きさを超えずにmipmap-から描く))。
+- 手順の種類は `input` (`nvim_input`)、`command` (`nvim_command`)、`lua` (`nvim_exec_lua`)、`resize` (`nvim_ui_try_resize`)、`open`、`image_loaded`、`image_failed` のどれか 1 つである。`open` にはパスの配列を書く。`golden.py` は、`crates/core/src/open.lua` とその配列を `nvim_exec_lua` で送る。手順の番号は、起動が 0、最初の `[[step]]` が 1 である。
+- `image_loaded` には `{ id = 0, width = 280.5, height = 168.0 }` の形の表を、`image_failed` には `{ id = 0, error = "…" }` の形の表を書く。`golden.py` は、どちらも [nvim に送る要求](spec.md#nvim-に送る要求-r21) の表の `nvim_exec_autocmds` で送る。`width` と `height` は小数として送る。
 - nvim は、作業ディレクトリを `/`、`LANG` と `LC_ALL` を `en_US.UTF-8`、XDG のディレクトリと `NVIM_LOG_FILE` を一時ディレクトリにして動かす。
 - 手順は、要求への返事が届き、その後 nvim が 200 ms 何も書かなくなったら終わる。手順 0 は、`nvim_ui_attach` と `nvim_exec_lua` のそれぞれでこれを待つ。`nvim_set_client_info` と `nvim_get_api_info` では返事だけを待つ。`nvim_ui_attach` が届くまで、nvim は要求への返事のほかに何も書かない。nvim 0.12.6 を、各シナリオの起動引数で 3 回ずつ、合わせて 33 回起動して確かめた。`nvim_set_client_info` の返事の後、attach せずに 1 秒待つと、nvim が書いたバイトは 33 回とも 0 だった。全シナリオを 5 回記録したとき、要求から最初の出力までは最大 30.3 ms、手順の中の出力の間隔は最大 18.6 ms だった。200 ms はその 6 倍以上である。
 - `probe` は、その手順の後の状態について、期待値を要件から手で書いたものである。書いた項目だけを比べる。
@@ -100,8 +103,18 @@ bold = true
 	- `cursor_shape` は `"block"`、`"horizontal N"`、`"vertical N"` のどれかを書き、`Ui::cursor_shape` と比べる。`N` は `cell_percentage` である。
 	- `cursor_blend` は `Ui::cursor_hl` の `blend` の整数を書く。`Ui::cursor_hl` が `None` なら `"none"` を書く。
 	- `scale` は、`Ui::hl(row, col)` の [倍率の印](spec.md#倍率の印-r91) を書く。拡大と縮小なら倍率の 100 倍の整数、空きなら `"pad"`、印がなければ `"none"` である。
-	- `golden.py` は、記録したバイト列を再生した結果が probe と一致することも確かめる。再生器も、[spec.md の core の公開 API](spec.md#core-の公開-api) の規則で属性を読む。たとえば `underdouble` は `underline` として読む。`hl_attr_define` の `info` からは、倍率の印を読む。
-- R2.1 で `ext_hlstate` を足すと、手順 0 の `nvim_ui_attach` の引数と、nvim が送る `hl_attr_define` の `info` が変わる。R9.10 で `attributes` を足すと、手順 0 の `nvim_set_client_info` の引数が変わる。そのため、すべてのシナリオを記録し直す。CLAUDE.md の「シナリオを変えたとき」に当たる。R10.1 の属性を足すときも、手順 0 の引数が変わるので、同じく記録し直す。R10 の G のケースは、画像の実装と一緒に足す。
+	- `image` は真偽値を書き、`Ui::hl(row, col)` の [画像の印](spec.md#画像の印-r105-r106) と比べる。
+	- `piece` は、`Ui::cell(row, col)` の文字列を `image::piece` で読んだ結果を書く。読めれば `Piece` の `id`、`row`、`col`、`cols` の順の整数の配列、`None` なら `"none"` である。
+	- `golden.py` は、記録したバイト列を再生した結果が probe と一致することも確かめる。再生器も、[spec.md の core の公開 API](spec.md#core-の公開-api) の規則で属性を読む。たとえば `underdouble` は `underline` として読む。`hl_attr_define` の `info` からは、倍率の印と画像の印を読む。セルの文字列は、[画像の印](spec.md#画像の印-r105-r106) の規則で読む。
+- `[[notification]]` は、その手順の `NN.msgpack` の各メッセージを `image::notification` で読んだ結果を、届いた順に書く。`None` になるメッセージは書かない。`expect` の要素は、`"load ID PATH"` か `"unload ID"` の文字列である。`[[notification]]` のない手順では、結果は空でなければならない。`golden.py` も、記録したバイト列を自分の読み手で読み、`expect` と一致することを確かめる。
+
+```toml
+[[notification]]
+step = 2
+expect = ["load 0 /a.png", "unload 12543"]
+```
+
+- R2.1 で `ext_hlstate` を足すと、手順 0 の `nvim_ui_attach` の引数と、nvim が送る `hl_attr_define` の `info` が変わる。R9.10 で `attributes` を足すと、手順 0 の `nvim_set_client_info` の引数が変わる。そのため、すべてのシナリオを記録し直す。CLAUDE.md の「シナリオを変えたとき」に当たる。R10.1 の属性を足したときも、手順 0 の引数が変わったので、同じく記録し直した。
 - `terminal` のシナリオは `laststatus=0` にする。statusline にプロセスの番号が出て、記録のたびに変わるからである。
 - `:confirm` の問い合わせの間、nvim は要求を処理するたびに cmdline を描き直し、問い合わせの文を消す。期待値の問い合わせも要求なので、その描き直しは次の手順の `NN.msgpack` の先頭に入る。描き直しが返事と同じ読み取りで届くか、後の読み取りで届くかは、実行ごとに変わる。どちらでも同じ手順に入るので、記録は変わらない。nvim 0.12.6、40x8、`cmdheight=3` で測った。要求を送った 140 回 (期待値の問い合わせで 60 回、`return 1` だけの Lua で 80 回) のすべてで描き直しが届いた。要求を送らなかった 20 回では、0.5 秒待っても届かなかった。
 - `confirm` のシナリオは `cmdheight=3` にする。問い合わせが cmdline の行に収まらないと、メッセージの上に区切りの行が出る。`screenstring()` はその行を返さず、下のウィンドウの `~` を返す。nvim 0.12.6 で、`cmdheight=1` のときに 1 回確かめた。
@@ -135,8 +148,8 @@ linespace 0
 テストの `requests` は、GUI が同じ場面で作る要求が、このバイト列と一致することを確かめる (R2.1)。期待値は `golden.py` の packer が作り、nvim が受け付けたバイト列なので、テスト対象のコードからは作っていない。
 
 - テストは `NN.sent.msgpack` を `rpc::Decoder` で読み、各要求の msgid を取り出す。`golden.py` は期待値の問い合わせにも msgid を使うので、msgid は手順の番号からは決まらない。
-- 手順 0 では、`SetClientInfo`、`UiAttach`、`GetApiInfo`、`InstallCmdtypeHook` を `rpc::encode` で作り、つなげたものと比べる。`UiAttach` の大きさは `scenario.toml` の `size` である。チャンネル番号は、`00.msgpack` の中の `GetApiInfo` への返事から取る。GUI の起動と同じ手順で取るので、返事の扱いも確かめられる。
-- `input`、`command`、`resize`、`open` の手順では、`Input`、`Command`、`TryResize`、`Open` を作って比べる。
+- 手順 0 では、`SetClientInfo`、`UiAttach`、`GetApiInfo`、`InstallCmdtypeHook` を `rpc::encode` で作り、つなげたものと比べる。`SetClientInfo` のセルの大きさは 7 × 14 である。`UiAttach` の大きさは `scenario.toml` の `size` である。チャンネル番号は、`00.msgpack` の中の `GetApiInfo` への返事から取る。GUI の起動と同じ手順で取るので、返事の扱いも確かめられる。
+- `input`、`command`、`resize`、`open`、`image_loaded`、`image_failed` の手順では、`Input`、`Command`、`TryResize`、`Open`、`ImageLoaded`、`ImageFailed` を作って比べる。
 - `lua` の手順は比べない。GUI は任意の Lua を送らないからである。
 
 ### 期待値の出どころ
@@ -175,8 +188,10 @@ linespace 0
 | `title` | `set title titlestring=…` で `set_title` を通す | R6.3 |
 | `confirm` | 変更のあるバッファで `:confirm qa` を実行すると、問い合わせの種類が `-` になる。`c` で取り消す | R3.1, R3.13, R6.4 |
 | `scale_marker` | `lua` の手順で、`{bold = true}` の `NeovimGuiScale175`、`NeovimGuiScale085`、`NeovimGuiScalePad` を定義し、extmark で印を付ける。`scale` は 175、85、`"pad"` になる。`NeovimGuiScale049`、`NeovimGuiScale100`、`NeovimGuiScale201`、`NeovimGuiScale85`、`NeovimGuiScale1750` は `"none"` になる。link の `NeovimGuiScale150` と、属性のない `NeovimGuiScale125` も `"none"` になる。Visual で選んでも、`scale` は 175 のままである | R2.1, R9.1, R9.11 |
-| `client_info` | `lua` の手順で、`nvim_list_uis()` の各 UI の `chan` から `client.attributes.neovim_gui_scale` を読み、バッファの行にする。行は `1` になる | R9.10 |
+| `client_info` | `lua` の手順で、`nvim_list_uis()` の各 UI の `chan` から、`client.attributes` の `neovim_gui_scale`、`neovim_gui_image`、`neovim_gui_cell_width`、`neovim_gui_cell_height` を読み、バッファの行にする。行は `1`、`1`、`7`、`14` になる | R9.10, R10.1 |
 | `open` | `NeovimGuiOpen` の autocmd がないとき、画面は変わらない。autocmd を定義した後は、`'`、`"`、`$(…)`、`\|`、`%`、`#`、`*`、日本語、空白を含むパスが、変わらずに `data.paths` に届く。autocmd は届いたパスをバッファの行にする | R8.2, R8.4 |
+| `image_marker` | `lua` の手順で、`{bold = true}` の `NeovimGuiImage` を定義し、spec.md の Lua の `cell` で作った文字列を `virt_lines` に置く。印の付いたセルは、`image` が true、`scale` が `"none"` で、`piece` が文字列の 4 つの数になる。各数が 12543 のセルも読める。`NeovimGuiScale175` と `NeovimGuiImage` の両方を付けたセルも、`scale` は `"none"` になる。`NeovimGuiImageX` のセルは、`image` が false になる。結合文字が 7 つのセルと、c が C と等しいセルは、`piece` が `"none"` になる。`NeovimGuiImage` を link にすると、`image` は false になり、両方を付けたセルの `scale` は 175 になる。属性のない `NeovimGuiImage` でも、`image` は false になる | R10.5, R10.6, R10.10 |
+| `image_notify` | `NeovimGuiImage` の autocmd がないとき、`image_loaded` で画面は変わらない。autocmd を定義した後は、`image_loaded` と `image_failed` の `data` が、autocmd の書くバッファの行になる。`lua` の手順で、GUI のチャンネルに load と unload の通知を送る。`[[notification]]` は、`id` が 0 と 12543 の通知、相対パスの load、後ろに余分な引数のある通知を含む。範囲の外の `id`、整数でない `id`、文字列でない `path`、引数の足りない通知は、`None` になる | R10.3, R10.4 |
 
 ## 表で書くゴールデン
 
@@ -375,6 +390,33 @@ right = 56
 - float が見出しの途中を覆い、カーソルが float の左端のセルの空白にある場合。前の並びは短く切れていない。`Layout::cursor` は、見出しの末尾と同じく、並びの横の範囲を持つ。
 - カーソルが、ある並びの拡大文字のセルで、倍率の違うほかの並びの最後のセルの右隣でもある場合。カーソルは、拡大文字のセルとして扱われる。
 
+### image.toml
+
+`image::piece` の結果を比べる。期待値は、[spec.md の画像の印](spec.md#画像の印-r105-r106) の規則から手で書く。
+
+```toml
+[[case]]
+name = "4 つの数は、id、行、列、幅の順に並ぶ"
+req = ["R10.6"]
+text = " \u0300\u0301\u0300\u0302\u0300\u0303\u0300\u0304"
+expect = [1, 2, 3, 4]
+```
+
+- `text` は、セルの文字列である。結合文字は `\u` で書く。
+- `expect` は、`Piece` の `id`、`row`、`col`、`cols` の順の整数の配列か、`None` を表す `"none"` である。
+
+最低限、次の場合を含める。
+
+- 4 つの数がどれも違う文字列。
+- 上の桁が先に来る。`\u0301\u0300` は 112、`\u0300\u0301` は 1 である。
+- U+036F は、桁の値 111 である。各数が 12543 の文字列も読める。
+- 結合文字がすべて U+0300 の文字列は、C が 0 なので `"none"` になる。
+- c が C − 1 なら読める。c が C の場合と、C より大きい場合は `"none"` になる。
+- 結合文字が 7 つの文字列と、9 つの文字列は `"none"` になる。
+- 先頭が空白でない文字列は `"none"` になる。
+- U+02FF か U+0370 を含む文字列は `"none"` になる。どちらも、結合文字の範囲のすぐ外の文字である。
+- 空文字列と、空白 1 つの文字列は `"none"` になる。
+
 ## crates/app の接続テスト
 
 `crates/app` のテストは、本物の nvim を GUI と同じ経路で起動し、`nvim::spawn` と `Session` だけで動かす。AppKit は使わない。次のコマンドで実行する。
@@ -398,6 +440,15 @@ cargo test -p neovim-gui
 - 送り直す回数の上限は、別のテストで確かめる。40x8 で起動した nvim に、`columns` が 200 より小さければ `vim.schedule` で 200 にする `VimResized` の autocmd を入れ、`Session::send_keys` で `:set columns=300` を打つ。GUI は 40x8 を 2 回送り直した後は送らず、大きさは 200x8 で止まる。autocmd を消して `nvim_command` で `set columns=30` を実行しても、GUI は送り直さず、大きさは 30x8 のまま残る。`nvim_command` は `Input` ではないので、回数は 0 に戻らない。`Session::fit` で 50x8 にした後は、`set columns=30` を 2 回実行すると、GUI はどちらも 50x8 を送り直す。3 回目の `set columns=30` では送り直さず、大きさは 30x8 のまま残る (R6.5、[D30](decisions.md#送り直す回数))。
 - 人が打ったコマンドで回数が 0 に戻ることも、別のテストで確かめる。40x8 で起動した nvim で、`nvim_command` で `set columns=30` を 3 回実行する。GUI は 2 回まで 40x8 を送り直し、3 回目の 30x8 は残る。その後に、`Session::send_keys` で `:set columns=20` を 3 回打つと、GUI はどれにも 40x8 を送り直す (R6.5、[D30](decisions.md#送り直す回数))。
 - ウィンドウがフォーカスを得たときに回数が 0 に戻ることも、別のテストで確かめる。40x8 で起動した nvim で、`nvim_command` で `set columns=30` を 3 回実行する。GUI は 2 回まで 40x8 を送り直し、3 回目の 30x8 は残る。その後に、`Session::set_focus` で false と true を送ってから、`nvim_command` で `set columns=20` を実行する。これを 3 回繰り返す。GUI はどれにも 40x8 を送り直す。1 回ごとに送り直しを 1 回使うので、最初のフォーカスでしか回数を戻さない GUI は、3 回目で送り直さない (R6.5、[D30](decisions.md#フォーカスで数え直す))。
+- セルの大きさを送り直す規則も、別のテストで確かめる。40x8 で起動した nvim に、`ChanInfo` のたびに client info の名前と属性をバッファの行に足す autocmd を入れる。`Session::set_cell` に、起動時と同じ 7 × 14 を渡し、次に 7.5 × 15 を渡す。nvim は `ChanInfo` を要求の後に起こすので、テストは `vim.schedule` で印の行を足し、その行が出るまで待つ。続けて 7.5 × 15 と 8 × 16 を渡し、また印の行を待つ。`ChanInfo` の行は、2 つの印の前に 1 つずつ出る。各行は、名前の `neovim-gui`、`neovim_gui_scale` と `neovim_gui_image` の `1`、そのときのセルの幅と高さを持つ。前と同じ大きさでは、GUI は送り直さない (R10.2)。
+- 画像の読み込みも、別のテストで確かめる。テストは、`Session` と本物の画像のスレッドを使う。テストは、nvim の通知を扱ってから、画像のスレッドの結果を `Session::loaded` に渡す。結果がどの通知の後に届くかを、テストが決めるためである。
+	- nvim は `-c` で、pattern が `NeovimGuiImage` の User autocmd を定義する。autocmd は、返事の `data` を 1 行にして、バッファの末尾に足す。読めたときは `id`、`width`、`height` を書く。読めなかったときは、`id` と `error` の語を書く。
+	- テストは、144 DPI の 560 × 336 ピクセルの PNG を、一時ディレクトリに作る。
+	- id 1 にその PNG を、id 2 に相対パス `a.png` を load させる。id 2 はすぐに失敗し、id 1 は 280 × 168 ポイントで読める。
+	- 読めた id 1 を、もう一度 load させる。これは失敗する。
+	- id 3 を load させ、同じ `nvim_command` の中で unload させる。テストは、両方の通知を扱ってから、画像のスレッドの結果を渡す。この結果には、返事をしない。その後、id 3 をまた load させると、読める。
+	- id 1 を unload させ、また load させる。これも読める。
+	- バッファの行は、`2 error`、`1 280 168`、`1 error`、`3 280 168`、`1 280 168` の順になる (R10.3, R10.4)。
 - `nvim::spawn` に GUI の作業ディレクトリとして `/` を渡すと、nvim の `getcwd()` は `HOME` になる。`crates/app/src` を渡すと、`getcwd()` はそのディレクトリになる。
 - 起動していない GUI でファイルを開いたときの順も、別のテストで確かめる。nvim は `-c` で、pattern が `NeovimGuiOpen` の User autocmd を定義する。autocmd は `data.paths` をバッファの行にする。テストは、`Session::start` の直後に `Open` で 2 つのパスを送る。nvim はこの要求を `-c` より前に実行するので、`open.lua` が `VimEnter` まで待たなければ、そのときには autocmd がなく、何も起こらない。行 0 と行 1 が 2 つのパスになる (R8.3、[D42](decisions.md#initlua-より先に届く要求))。
 - `call rpcnotify(0, 'bye') | qa!` を送ると、`bye` の通知が `Output::Exited` より先に届く。nvim が終わる前に書いたバイト列は、終了の知らせより先に main に届く。
@@ -411,7 +462,7 @@ cargo test -p neovim-gui
 - 別のテストは、プラグインが GUI に要求を送った後も、nvim が入力を処理することを確かめる。`ihello<Esc>` の後に、`:silent! call rpcrequest(nvim_list_uis()[0].chan, 'gui_query')<CR>Abye<Esc>` を 1 回の `Input` で送る。`<CR>` の後のキーは、`rpcrequest` が戻るまで処理されない。GUI がエラーで返事をすると、行 0 が `hellobye` になる (issue #16)。
 - 別のテストは、nvim が GUI に送った要求が 2 つ重なっても、nvim が入力を処理することを確かめる。`call rpcrequest(nvim_list_uis()[0].chan, 'first')` を `Command` で送り、続けて `'second'` を送る同じ形の `Command` を送る。nvim は `first` への返事を待つ間に 2 つ目の `Command` を処理するので、`second` の要求は `first` の中に重なる。テストは 2 つの要求が届くまで扱わずに待ち、まとめて `Session` に渡す。GUI は届いた順に返事をする。その後に `ihello<Esc>` を送ると、行 0 が `hello` になる。`SetClientInfo` を送らない GUI では、nvim は `first` への返事でチャンネルを閉じて終了する。
 - テストが失敗しても nvim は残らない。`Nvim` は drop されるときに、動いている nvim を kill する。
-- 同じコマンドで、`guifont` の照合、文字のラスタライズ、atlas の棚の詰め方、atlas が一杯になったと扱う条件、フレームのインスタンスの列、preedit の並べ方、preedit で atlas が一杯になったときの作り直し、`NSEvent` から `KeyEvent` への変換、引数の引用、起動引数の解釈の単体テストも動く。
+- 同じコマンドで、`guifont` の照合、文字のラスタライズ、atlas の棚の詰め方、atlas が一杯になったと扱う条件、フレームのインスタンスの列、画像の切れ端の位置と順、インスタンス描画の分け方、最後のフレームが持つ画像のテクスチャ、preedit の並べ方、preedit で atlas が一杯になったときの作り直し、ImageIO での画像のファイルの読み込み、画像の mipmap のテクスチャ、画像の id ごとの状態と返事、画像のスレッドのテクスチャの device、`NSEvent` から `KeyEvent` への変換、引数の引用、起動引数の解釈の単体テストも動く。
 - 引数の引用のテストは、`SHELL`、`/bin/sh`、`/bin/bash`、`/bin/zsh`、`/bin/dash`、`/bin/ksh` と、`PATH` に fish があれば fish に、`-lc` で引数を渡す。`HOME` と作業ディレクトリは一時ディレクトリにする。どの shell でも、引数が変わらずに届き、引数の中のコマンド置換が動かないことを確かめる ([D39](decisions.md#d39-fish-でも引数を変えずに渡す))。
 
 ## crates/app の AppKit テスト
@@ -455,8 +506,17 @@ cargo test -p neovim-gui --test appkit
 	20. Cmd+h を `performKeyEquivalent:` が受ける。`--cmd` で定義した `<D-h>` の対応付けは、プラグインを使わずに、倍率の印を付ける。`NeovimGuiScale200` を前景色 `#fe00fe` の bold で、`NeovimGuiScalePad` を bold で定義する。バッファを `body`、`AB`、`tail` の 3 行にし、`AB` に `NeovimGuiScale200` の extmark を付ける。`A` と `B` の後ろに、空きの空白 1 つの inline の virt_text を置く。`AB` の上に、空きの空白の virt_lines を 1 行置く。`cursorline` は切る。行 1 が予約行、行 2 が文字の行になる。ウィンドウでは、予約行の列 0 から 3 に `#fe00fe` の画素が出る。2 倍の文字の上の部分が予約行に描かれるからである (R9.2)。
 	21. `j` でカーソルを `A` に置く。予約行の左端から右と下に 1 ポイント入った画素が `#fe00fe` になる。`Block` のカーソルは、`A` の区間に 2 行の高さで、`A` の前景色で描かれるからである (R9.7)。`firstRectForCharacterRange` は、`A` の区間の矩形を返す。幅は 2 セル、高さは 2 行で、上端は予約行の上端である (R9.9)。
 	22. `A` で、行の末尾から insert モードに入る。カーソルは列 4 にある。`setMarkedText` に `か` を渡すと、予約行の列 5 から 7 に、背景色と違う画素が出る。preedit は 2 倍で列 4 から 7 に描かれ、文字の上の部分が予約行に入るからである (R9.8)。列 4 と列 8 には、フレームと preedit の縦線のカーソルがあるので見ない。`firstRectForCharacterRange` は、`か` の区間の矩形を返す。左端は列 4、幅は 4 セル、高さは 2 行である (R9.9)。その後、Cmd+e の `<D-e>` で normal モードに戻る。
-	23. `NSApp` の `terminate:` で、nvim が `confirm qa` の問い合わせを出し、GUI は終わらない。問い合わせの種類は `-` で生のキーを受けるので、テストは `c` のキーを `sendEvent:` で送って取り消す。
-	24. `:set nomod` で変更をなくした後、`terminate:` で nvim が終わり、GUI が終了コード 0 で終わる。
+	23. Cmd+i を `performKeyEquivalent:` が受ける。`--cmd` で定義した `<D-i>` の対応付けは、プラグインを使わずに画像を置く。
+		- テストは、GUI を起動する前に、28 × 28 ピクセルの PNG を 144 DPI で一時ディレクトリに作る。左半分は `#2a7f62`、右半分は `#d2552d` である。
+		- `<D-i>` は、GUI のチャンネルに、id 1 でこのファイルの load を送る。
+		- `NeovimGuiImage` の autocmd は、返事の `width` と `height` と、属性のセルの大きさから、[置き場所](spec.md#置き場所) の式で C と R を決める。
+		- autocmd は、最後の行の下に `virt_lines` を置く。1 行目は、背景色が 2 つの色の空白 2 つで、比べるための行である。その下の行は、spec.md の `cell()` で作った画像のセルである。
+		- タイトルは `image 2x1` になる。14 × 14 ポイントの画像は、7 × 14 ポイントのセルで 2 列 1 行だからである。
+		- ウィンドウでは、画像のセルの 2 つの中央が、すぐ上の比べる行の同じ列の中央と同じ色になる (R10.3, R10.7)。2 つの色と、画像の行の列 5 の背景は、どれも違う。
+		- 色は、決まった RGB の値と比べない。ウィンドウの画像の色は、ディスプレイの色の変換を通るからである。同じウィンドウの中の、同じ色で描いたセルと比べる。
+	24. Cmd+u の `<D-u>` は、id 1 の unload を送り、タイトルを `unloaded` にする。タイトルが変わるので、nvim は unload の後に `flush` を送る。ウィンドウでは、画像のセル 2 つのすべての画素が、同じ行の列 5 の背景と同じになる。文字も描かない (R10.4, R10.10)。
+	25. `NSApp` の `terminate:` で、nvim が `confirm qa` の問い合わせを出し、GUI は終わらない。問い合わせの種類は `-` で生のキーを受けるので、テストは `c` のキーを `sendEvent:` で送って取り消す。
+	26. `:set nomod` で変更をなくした後、`terminate:` で nvim が終わり、GUI が終了コード 0 で終わる。
 - 最後の条件より前に GUI が終わると、`atexit` の処理が終了コードを 1 にする。条件を満たさなかったときも、終了コードは 1 である。
 
 ## 手動で確認すること
@@ -520,7 +580,8 @@ cargo test -p neovim-gui --test appkit
 | 操作 | 期待する結果 | 要件 |
 |---|---|---|
 | PNG、JPEG、GIF、HEIC、WebP、TIFF、AVIF のファイルを 1 つずつ開く | どれも描かれる。アニメーションの GIF は、最初のフレームで止まる | R10.3, R10.9 |
-| SVG、PDF、テキストのファイルを、プラグインに load させる | プラグインに `error` の返事が届く。セルは置かれない | R10.3, R10.9 |
+| 2 ページの PDF を開く | 最初のページだけが、白い背景で描かれる | R10.3, R10.9 |
+| SVG とテキストのファイルを、プラグインに load させる | プラグインに `error` の返事が届く。セルは置かれない | R10.3, R10.9 |
 | 同じ画素の 72 DPI と 144 DPI の PNG を開く | 144 DPI の画像は、72 DPI の画像の半分の大きさで描かれる | R10.7 |
 | macOS のスクリーンショットを、それより広い窓で開く | 撮った画面と同じ大きさで描かれ、ぼけない | R10.7 |
 | 窓より広い、文字を含む画像を開く | 窓の文字の幅に縮めて描かれ、文字が読める | R10.7, R10.8 |

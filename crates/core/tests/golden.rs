@@ -11,6 +11,7 @@ use std::rc::Rc;
 use std::sync::Once;
 
 use neovim_gui_core::font::{self, FontSpec};
+use neovim_gui_core::image::{self, Notification, Piece};
 use neovim_gui_core::input::{self, Effect, Input, KeyDown, Route};
 use neovim_gui_core::keys::{self, KeyEvent, Mods};
 use neovim_gui_core::rpc::{self, Decoder, Message, Request};
@@ -161,17 +162,21 @@ struct Scenario {
     step: Vec<ScenarioStep>,
     #[serde(default)]
     probe: Vec<Probe>,
+    #[serde(default)]
+    notification: Vec<NotificationSpec>,
 }
 
 /// A `[[step]]` table holds exactly one of these keys.
 #[derive(Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 enum ScenarioStep {
     Input(String),
     Command(String),
     Lua(IgnoredAny),
     Resize([u16; 2]),
     Open(Vec<String>),
+    ImageLoaded { id: u16, width: f64, height: f64 },
+    ImageFailed { id: u16, error: String },
 }
 
 impl ScenarioStep {
@@ -186,8 +191,24 @@ impl ScenarioStep {
                 rows: *rows,
             }),
             ScenarioStep::Open(paths) => Some(Request::Open(paths.clone())),
+            ScenarioStep::ImageLoaded { id, width, height } => Some(Request::ImageLoaded {
+                id: *id,
+                width: *width,
+                height: *height,
+            }),
+            ScenarioStep::ImageFailed { id, error } => Some(Request::ImageFailed {
+                id: *id,
+                error: error.clone(),
+            }),
         }
     }
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct NotificationSpec {
+    step: usize,
+    expect: Vec<String>,
 }
 
 #[derive(Deserialize)]
@@ -213,6 +234,8 @@ struct Probe {
     cursor_shape: Option<String>,
     cursor_blend: Option<OrNone<u8>>,
     scale: Option<ScaleProbe>,
+    image: Option<bool>,
+    piece: Option<OrNone<[u16; 4]>>,
 }
 
 /// The scale times 100 for an enlarge or shrink marker, "pad", or "none" (testing.md
@@ -244,8 +267,8 @@ fn scale_text(scale: Scale) -> String {
     }
 }
 
-/// An integer, or "none" for a color the hl_attr_define did not set and for a cursor_blend when
-/// Ui::cursor_hl is None.
+/// A value, or "none": for a color the hl_attr_define did not set, for a cursor_blend when
+/// Ui::cursor_hl is None, and for a cell text that image::piece does not read.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum OrNone<T> {
@@ -258,9 +281,7 @@ impl<T: Copy> OrNone<T> {
         match self {
             OrNone::Some(n) => Some(*n),
             OrNone::Name(name) if name == "none" => None,
-            OrNone::Name(name) => {
-                panic!("probe value must be an integer or \"none\", got {name:?}")
-            }
+            OrNone::Name(name) => panic!("expected a value or \"none\", got {name:?}"),
         }
     }
 }
@@ -273,6 +294,7 @@ enum Value {
     Colors(u32, u32, u32),
     Blend(Option<u8>),
     Scale(String),
+    Piece(Option<[u16; 4]>),
 }
 
 impl fmt::Display for Value {
@@ -285,6 +307,7 @@ impl fmt::Display for Value {
             Value::Colors(fg, bg, sp) => write!(f, "{} {} {}", hex(*fg), hex(*bg), hex(*sp)),
             Value::Blend(b) => write!(f, "{}", b.map_or("none".to_string(), |b| b.to_string())),
             Value::Scale(s) => write!(f, "{s}"),
+            Value::Piece(p) => write!(f, "{}", p.map_or("none".to_string(), |p| format!("{p:?}"))),
         }
     }
 }
@@ -307,6 +330,7 @@ impl Probe {
             ("dim", self.dim),
             ("conceal", self.conceal),
             ("overline", self.overline),
+            ("image", self.image),
         ];
         let mut out = Vec::new();
         out.extend(
@@ -339,16 +363,25 @@ impl Probe {
                 .as_ref()
                 .map(|s| ("scale", Value::Scale(s.text()))),
         );
+        out.extend(
+            self.piece
+                .as_ref()
+                .map(|p| ("piece", Value::Piece(p.value()))),
+        );
         out
     }
 
     /// The same field read back through the public API.
     fn observed(&self, field: &str, ui: &Ui) -> Value {
-        let hl = || {
-            ui.hl(
+        let at = || {
+            (
                 self.row.expect("probe needs row"),
                 self.col.expect("probe needs col"),
             )
+        };
+        let hl = || {
+            let (row, col) = at();
+            ui.hl(row, col)
         };
         match field {
             "foreground" => Value::Color(hl().foreground),
@@ -363,6 +396,7 @@ impl Probe {
             "dim" => Value::Flag(hl().dim),
             "conceal" => Value::Flag(hl().conceal),
             "overline" => Value::Flag(hl().overline),
+            "image" => Value::Flag(hl().image),
             "title" => Value::Text(ui.title().to_string()),
             "cursor_shape" => Value::Text(match ui.cursor_shape() {
                 CursorShape::Block => "block".to_string(),
@@ -371,12 +405,20 @@ impl Probe {
             }),
             "cursor_blend" => Value::Blend(ui.cursor_hl().map(|hl| hl.blend)),
             "scale" => Value::Scale(scale_text(hl().scale)),
+            "piece" => {
+                let (row, col) = at();
+                Value::Piece(numbers(image::piece(ui.cell(row, col))))
+            }
             _ => {
                 let (fg, bg, sp) = ui.default_colors();
                 Value::Colors(fg, bg, sp)
             }
         }
     }
+}
+
+fn numbers(piece: Option<Piece>) -> Option<[u16; 4]> {
+    piece.map(|p| [p.id, p.row, p.col, p.cols])
 }
 
 fn fields(values: impl Iterator<Item = (&'static str, Value)>) -> String {
@@ -404,6 +446,19 @@ fn screen(ui: &Ui) -> String {
         out.push_str("|\n");
     }
     out
+}
+
+fn recorded(dir: &Path) -> Vec<Vec<u8>> {
+    let mut steps = Vec::new();
+    while let Ok(bytes) = fs::read(dir.join(format!("{:02}.msgpack", steps.len()))) {
+        steps.push(bytes);
+    }
+    let name = dir.file_name().unwrap().to_string_lossy();
+    assert!(
+        !steps.is_empty(),
+        "{name}: no recordings. Run python3 tools/golden/golden.py record {name}"
+    );
+    steps
 }
 
 fn scenario_dirs() -> Vec<PathBuf> {
@@ -443,21 +498,12 @@ fn redraw() {
     for dir in scenario_dirs() {
         let name = dir.file_name().unwrap().to_string_lossy().into_owned();
         let scenario: Scenario = load(&dir.join("scenario.toml"));
-        let mut steps = Vec::new();
-        let mut screens = Vec::new();
-        while let Ok(bytes) = fs::read(dir.join(format!("{:02}.msgpack", steps.len()))) {
-            let path = dir.join(format!("{:02}.screen", steps.len()));
-            screens.push(
-                fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display())),
-            );
-            steps.push(bytes);
-        }
-        assert!(
-            !steps.is_empty(),
-            "{name}: no recordings. Run python3 tools/golden/golden.py record {name}"
-        );
-        let steps = Rc::new(steps);
-        for (step, expected) in screens.into_iter().enumerate() {
+        let steps = Rc::new(recorded(&dir));
+        let screens = (0..steps.len()).map(|step| {
+            let path = dir.join(format!("{step:02}.screen"));
+            fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
+        });
+        for (step, expected) in screens.enumerate() {
             for (label, chunk) in [("1 byte", Some(1)), ("7 bytes", Some(7)), ("whole", None)] {
                 let steps = steps.clone();
                 cases.push(case(
@@ -493,7 +539,52 @@ fn redraw() {
     run("redraw", cases);
 }
 
+// ---------------------------------------------------------------- notification
+
+fn notification_text(notification: Notification) -> String {
+    match notification {
+        Notification::Load { id, path } => format!("load {id} {path}"),
+        Notification::Unload { id } => format!("unload {id}"),
+    }
+}
+
+#[test]
+fn notification() {
+    let mut cases = Vec::new();
+    for dir in scenario_dirs() {
+        let name = dir.file_name().unwrap().to_string_lossy().into_owned();
+        let scenario: Scenario = load(&dir.join("scenario.toml"));
+        let steps = recorded(&dir);
+        let mut expected = vec![Vec::new(); steps.len()];
+        for (i, spec) in scenario.notification.into_iter().enumerate() {
+            assert!(
+                spec.step < steps.len(),
+                "{name}: notification {i} names step {} that was not recorded",
+                spec.step
+            );
+            expected[spec.step].extend(spec.expect);
+        }
+        for (step, (bytes, expected)) in steps.into_iter().zip(expected).enumerate() {
+            cases.push(case(
+                format!("{name} {step:02}"),
+                expected.join("\n"),
+                move || {
+                    let read: Vec<String> = decoder(&bytes)
+                        .messages()
+                        .filter_map(|msg| image::notification(&msg))
+                        .map(notification_text)
+                        .collect();
+                    read.join("\n")
+                },
+            ));
+        }
+    }
+    run("notification", cases);
+}
+
 // ---------------------------------------------------------------- requests
+
+const CELL: (f64, f64) = (7.0, 14.0);
 
 fn read(path: &Path) -> Vec<u8> {
     fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()))
@@ -561,7 +652,13 @@ fn requests() {
             let channel = channel(&replies, api_info);
             dump(
                 &[
-                    rpc::encode(client_info, &Request::SetClientInfo),
+                    rpc::encode(
+                        client_info,
+                        &Request::SetClientInfo {
+                            cell_width: CELL.0,
+                            cell_height: CELL.1,
+                        },
+                    ),
                     rpc::encode(attach, &Request::UiAttach { cols, rows }),
                     rpc::encode(api_info, &Request::GetApiInfo),
                     rpc::encode(hook, &Request::InstallCmdtypeHook { channel }),
@@ -1191,4 +1288,37 @@ fn scale() {
         })
         .collect();
     run("scale", cases);
+}
+
+// ---------------------------------------------------------------- image
+
+#[derive(Deserialize)]
+struct ImageFile {
+    case: Vec<ImageCase>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ImageCase {
+    name: String,
+    #[serde(rename = "req")]
+    _req: IgnoredAny,
+    text: String,
+    expect: OrNone<[u16; 4]>,
+}
+
+#[test]
+fn image() {
+    let file: ImageFile = load(&golden().join("image.toml"));
+    let cases = file
+        .case
+        .into_iter()
+        .map(|c| {
+            let expected = Value::Piece(c.expect.value()).to_string();
+            case(c.name, expected, move || {
+                Value::Piece(numbers(image::piece(&c.text))).to_string()
+            })
+        })
+        .collect();
+    run("image", cases);
 }

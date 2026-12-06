@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::ptr::NonNull;
 
 use neovim_gui_core::scale;
@@ -12,12 +13,14 @@ use objc2_metal::{
     MTLCreateSystemDefaultDevice, MTLDevice, MTLDrawable, MTLLibrary, MTLLoadAction,
     MTLPixelFormat, MTLPrimitiveType, MTLRenderCommandEncoder, MTLRenderPassDescriptor,
     MTLRenderPipelineDescriptor, MTLRenderPipelineState, MTLResourceOptions, MTLStoreAction,
+    MTLTexture,
 };
 use objc2_quartz_core::{CAMetalDrawable, CAMetalLayer, CATransaction};
 
 use crate::atlas::{self, Atlas};
 use crate::font::Font;
-use crate::frame::{self, Frame, Instance};
+use crate::frame::{self, Frame, Instance, Kind};
+use crate::image::Images;
 use crate::preedit::{self, Anchor, Preedit};
 
 const SHADER: &str = r#"
@@ -29,6 +32,7 @@ struct Instance {
 	float4 atlas;
 	float4 color;
 	uint kind;
+	uint image;
 };
 
 struct Uniforms {
@@ -50,16 +54,28 @@ vertex Fragment vertex_main(uint vertex_id [[vertex_id]], uint instance_id [[ins
 	float2 pixel = i.rect.xy + corner * i.rect.zw;
 	Fragment f;
 	f.position = float4(pixel / u.viewport * float2(2, -2) + float2(-1, 1), 0, 1);
-	f.uv = (i.atlas.xy + corner * i.atlas.zw) / u.atlas;
+	f.uv = i.atlas.xy + corner * i.atlas.zw;
+	if (i.kind != 3) {
+		f.uv /= u.atlas;
+	}
 	f.color = i.color;
 	f.kind = i.kind;
 	return f;
 }
 
-fragment float4 fragment_main(Fragment f [[stage_in]], texture2d<float> atlas [[texture(0)]]) {
+fragment float4 fragment_main(Fragment f [[stage_in]], texture2d<float> atlas [[texture(0)]],
+		texture2d<float> image [[texture(1)]]) {
 	constexpr sampler linear(filter::linear);
+	constexpr sampler mipmapped(mag_filter::linear, min_filter::linear, mip_filter::linear,
+		address::clamp_to_edge);
+	// Derivatives are defined only where every fragment takes the same path.
+	float2 dx = dfdx(f.uv);
+	float2 dy = dfdy(f.uv);
 	if (f.kind == 0) {
 		return f.color;
+	}
+	if (f.kind == 3) {
+		return image.sample(mipmapped, f.uv, gradient2d(dx, dy));
 	}
 	float4 texel = atlas.sample(linear, f.uv);
 	return f.kind == 1 ? f.color * texel.a : texel;
@@ -106,13 +122,21 @@ impl Gpu {
     }
 }
 
+type Textures = HashMap<u32, Retained<ProtocolObject<dyn MTLTexture>>>;
+
+struct Built {
+    frame: Frame,
+    anchor: Anchor,
+    textures: Textures,
+}
+
 pub struct Renderer {
     gpu: Gpu,
     layer: Retained<CAMetalLayer>,
     atlas: Atlas,
-    /// The last frame built from a flush, and what the preedit takes from it. None from a change
-    /// of font or scale until the next frame, because the atlas has changed.
-    frame: Option<(Frame, Anchor)>,
+    /// The last frame built from a flush. None from a change of font or scale until the next
+    /// frame, because the atlas has changed.
+    frame: Option<Built>,
     /// The default background, which fills the frame and the layer outside it (R4.6).
     background: u32,
     /// The last frame's commands, which must finish before the atlas reuses its pixels.
@@ -155,7 +179,7 @@ impl Renderer {
 
     /// Builds a frame from the flushed `ui` and shows it with `preedit` on top. If the grid fills
     /// the atlas, the grid is built again on a cleared one before the preedit (spec.md 「atlas」).
-    pub fn draw(&mut self, ui: &Ui, preedit: Option<&Preedit>) {
+    pub fn draw(&mut self, ui: &Ui, images: &Images, preedit: Option<&Preedit>) {
         let background = ui.default_colors().1;
         if background != self.background {
             self.background = background;
@@ -165,16 +189,34 @@ impl Renderer {
         }
         let metrics = self.atlas.metrics;
         let layout = scale::layout(ui, metrics.cell.0);
-        let mut frame = frame::build(ui, &layout, &metrics, &mut self.atlas);
+        let scale = self.atlas.scale();
+        let natural_px = |id| {
+            let (width, height) = images.get(id)?.natural;
+            Some((width * scale, height * scale))
+        };
+        let mut frame = frame::build(ui, &layout, &metrics, &mut self.atlas, natural_px);
         if self.atlas.full() {
             if let Some(commands) = &self.last {
                 commands.waitUntilCompleted();
             }
             self.atlas.clear();
-            frame = frame::build(ui, &layout, &metrics, &mut self.atlas);
+            frame = frame::build(ui, &layout, &metrics, &mut self.atlas, natural_px);
         }
-        self.frame = Some((frame, Anchor::of(ui, &layout)));
-        self.show(preedit, Some(ui));
+        let textures = frame.shown(None)[0]
+            .iter()
+            .filter(|instance| instance.kind == Kind::Image)
+            .map(|piece| {
+                let image = images.get(piece.image as u16);
+                let image = image.expect("the GUI holds the image of each piece");
+                (piece.image, image.texture.clone())
+            })
+            .collect();
+        self.frame = Some(Built {
+            frame,
+            anchor: Anchor::of(ui, &layout),
+            textures,
+        });
+        self.show(preedit, Some((ui, images)));
     }
 
     /// The rect in pixels that firstRectForCharacterRange reports over the last frame (spec.md
@@ -183,16 +225,16 @@ impl Renderer {
         let metrics = &self.atlas.metrics;
         self.frame
             .as_ref()
-            .map(|(_, anchor)| preedit::rect(preedit, anchor, metrics))
+            .map(|built| preedit::rect(preedit, &built.anchor, metrics))
     }
 
     /// Shows the last frame again with `preedit` on top. If the preedit fills the atlas, the frame
-    /// is built from `ui` on a new atlas, which takes over only if it holds every glyph. The
-    /// caller passes None for a Ui that may be in the middle of a batch (R2.2). Otherwise the
-    /// preedit goes without the glyphs that found no room, and the grid keeps its own (spec.md
-    /// 「atlas」).
-    pub fn show(&mut self, preedit: Option<&Preedit>, ui: Option<&Ui>) {
-        let Some(&(_, anchor)) = self.frame.as_ref() else {
+    /// is built from `flushed`, the Ui and its images, on a new atlas, which takes over only if it
+    /// holds every glyph. The caller passes None for a Ui that may be in the middle of a batch
+    /// (R2.2). Otherwise the preedit goes without the glyphs that found no room, and the grid
+    /// keeps its own (spec.md 「atlas」).
+    pub fn show(&mut self, preedit: Option<&Preedit>, flushed: Option<(&Ui, &Images)>) {
+        let Some(anchor) = self.frame.as_ref().map(|built| built.anchor) else {
             return;
         };
         let metrics = self.atlas.metrics;
@@ -201,12 +243,12 @@ impl Renderer {
             preedit.map(|preedit| preedit::overlay(preedit, &anchor, &metrics, &mut self.atlas));
         if !was_full
             && self.atlas.full()
-            && let (Some(ui), Some(preedit)) = (ui, preedit)
+            && let (Some((ui, images)), Some(preedit)) = (flushed, preedit)
             && let Some(atlas) = self.atlas_for(ui, preedit)
         {
             // The new atlas holds every glyph, so draw finds them all and shows the frame.
             self.atlas = atlas;
-            self.draw(ui, Some(preedit));
+            self.draw(ui, images, Some(preedit));
         } else {
             self.present(overlay.as_deref());
         }
@@ -218,7 +260,7 @@ impl Renderer {
         let mut atlas = Atlas::new(&self.gpu.device, self.atlas.font(), self.atlas.scale());
         let metrics = atlas.metrics;
         let layout = scale::layout(ui, metrics.cell.0);
-        frame::build(ui, &layout, &metrics, &mut atlas);
+        frame::build(ui, &layout, &metrics, &mut atlas, |_| None);
         preedit::overlay(preedit, &Anchor::of(ui, &layout), &metrics, &mut atlas);
         (!atlas.full()).then_some(atlas)
     }
@@ -260,9 +302,9 @@ impl Renderer {
         let encoder = commands
             .renderCommandEncoderWithDescriptor(&pass)
             .expect("Metal makes a render encoder");
-        let (frame, _) = self.frame.as_ref().expect("show presents a built frame");
-        let parts = frame.shown(overlay);
-        let count = parts.iter().map(|part| part.len()).sum();
+        let built = self.frame.as_ref().expect("show presents a built frame");
+        let parts = built.frame.shown(overlay);
+        let count: usize = parts.iter().map(|part| part.len()).sum();
         if count > 0 {
             let length = count * size_of::<Instance>();
             let buffer = self
@@ -282,8 +324,7 @@ impl Renderer {
             let atlas = atlas::SIZE as f32;
             let uniforms = [size.width as f32, size.height as f32, atlas, atlas];
             encoder.setRenderPipelineState(&self.gpu.pipeline);
-            // SAFETY: the buffer and the uniforms match the shader's arguments, and the shader
-            // reads `count` instances.
+            // SAFETY: the buffer and the uniforms match the shader's arguments.
             unsafe {
                 encoder.setVertexBuffer_offset_atIndex(Some(&buffer), 0, 0);
                 encoder.setVertexBytes_length_atIndex(
@@ -292,12 +333,24 @@ impl Renderer {
                     1,
                 );
                 encoder.setFragmentTexture_atIndex(Some(self.atlas.texture()), 0);
-                encoder.drawPrimitives_vertexStart_vertexCount_instanceCount(
-                    MTLPrimitiveType::TriangleStrip,
-                    0,
-                    4,
-                    count,
-                );
+            }
+            for draw in frame::draws(parts.into_iter().flatten()) {
+                let texture = match draw.texture {
+                    frame::Texture::Image(id) => &built.textures[&id],
+                    frame::Texture::Atlas => self.atlas.texture(),
+                };
+                let range = draw.instances;
+                // SAFETY: the range lies inside the `count` instances of the buffer.
+                unsafe {
+                    encoder.setFragmentTexture_atIndex(Some(texture), 1);
+                    encoder.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(
+                        MTLPrimitiveType::TriangleStrip,
+                        0,
+                        4,
+                        range.len(),
+                        range.start,
+                    );
+                }
             }
         }
         encoder.endEncoding();
@@ -314,10 +367,19 @@ impl Renderer {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+    use std::sync::mpsc;
+    use std::time::Duration;
+
+    use neovim_gui_core::image::Notification;
     use neovim_gui_core::rpc::{self, Decoder, Value};
+    use objc2_core_foundation::{CGPoint, CGRect};
+    use objc2_metal::MTLResource;
 
     use super::*;
     use crate::frame::{Glyphs, Kind};
+    use crate::image::tests::{dir, red_png};
+    use crate::image::{self, Images};
 
     /// Hands `ui` a redraw notification with `params`.
     fn redraw(ui: &mut Ui, params: Vec<Value>) {
@@ -355,10 +417,14 @@ mod tests {
         ui
     }
 
+    fn no_images() -> Images {
+        Images::new(image::spawn(|_| {}))
+    }
+
     /// The glyphs that the last frame built from a flush draws.
     fn grid_glyphs(renderer: &Renderer) -> usize {
-        let (frame, _) = renderer.frame.as_ref().expect("a frame was drawn");
-        let instances = frame.shown(None).concat();
+        let built = renderer.frame.as_ref().expect("a frame was drawn");
+        let instances = built.frame.shown(None).concat();
         instances.iter().filter(|i| i.kind != Kind::Solid).count()
     }
 
@@ -390,7 +456,7 @@ mod tests {
         let mut cleared = Atlas::new(&device, &font, 2.0);
         let metrics = cleared.metrics;
         let layout = scale::layout(&ui, metrics.cell.0);
-        frame::build(&ui, &layout, &metrics, &mut cleared);
+        frame::build(&ui, &layout, &metrics, &mut cleared, |_| None);
         assert!(
             cleared.full(),
             "a cleared atlas holds fewer of the grid's glyphs"
@@ -403,14 +469,14 @@ mod tests {
         // A new preedit shows over the last frame, and a flush draws the grid with it.
         for flush in [false, true] {
             let mut renderer = Renderer::new(Gpu::new(), CAMetalLayer::new(), &font, 2.0);
-            renderer.draw(&shortest_first, None);
-            renderer.draw(&ui, None);
+            renderer.draw(&shortest_first, &no_images(), None);
+            renderer.draw(&ui, &no_images(), None);
             assert!(!renderer.atlas.full());
             let drawn = grid_glyphs(&renderer);
             if flush {
-                renderer.draw(&ui, Some(&preedit));
+                renderer.draw(&ui, &no_images(), Some(&preedit));
             } else {
-                renderer.show(Some(&preedit), Some(&ui));
+                renderer.show(Some(&preedit), Some((&ui, &no_images())));
             }
             assert_eq!(
                 grid_glyphs(&renderer),
@@ -427,14 +493,14 @@ mod tests {
         let font = Font::load("Menlo:h200", 0);
         let mut renderer = Renderer::new(Gpu::new(), CAMetalLayer::new(), &font, 1.0);
         let ui = ui(&[]);
-        renderer.draw(&ui, None);
+        renderer.draw(&ui, &no_images(), None);
         let kanji: Vec<String> = ('\u{4E00}'..).take(240).map(String::from).collect();
         for text in kanji.chunks(40) {
             let preedit = Preedit {
                 text: text.concat(),
                 cursor_utf16: 0,
             };
-            renderer.show(Some(&preedit), Some(&ui));
+            renderer.show(Some(&preedit), Some((&ui, &no_images())));
         }
         assert!(!renderer.atlas.full());
         let last = &kanji[200..];
@@ -459,24 +525,25 @@ mod tests {
                 &scale::layout(&ui, metrics.cell.0),
                 &metrics,
                 &mut atlas,
+                |_| None,
             )
         };
-        let drawn = |renderer: &Renderer| renderer.frame.as_ref().map(|(frame, _)| frame.clone());
+        let drawn = |renderer: &Renderer| renderer.frame.as_ref().map(|built| built.frame.clone());
 
         let mut renderer = Renderer::new(Gpu::new(), CAMetalLayer::new(), &small, 1.0);
-        renderer.draw(&ui, None);
+        renderer.draw(&ui, &no_images(), None);
         assert_eq!(drawn(&renderer), Some(from_a_new_atlas(&small, 1.0)));
 
         renderer.set_font(&large);
         assert_eq!(drawn(&renderer), None, "the last frame went with its atlas");
-        renderer.draw(&ui, None);
+        renderer.draw(&ui, &no_images(), None);
         assert_eq!(drawn(&renderer), Some(from_a_new_atlas(&large, 1.0)));
 
         assert!(!renderer.set_scale(1.0), "the scale in use already");
         assert!(drawn(&renderer).is_some(), "the last frame stays");
         assert!(renderer.set_scale(2.0));
         assert_eq!(drawn(&renderer), None, "the last frame went with its atlas");
-        renderer.draw(&ui, None);
+        renderer.draw(&ui, &no_images(), None);
         assert_eq!(drawn(&renderer), Some(from_a_new_atlas(&large, 2.0)));
     }
 
@@ -490,7 +557,7 @@ mod tests {
 
         // nvim has set no colors, so the default background is black.
         let mut ui = ui(&[]);
-        renderer.draw(&ui, None);
+        renderer.draw(&ui, &no_images(), None);
         assert_eq!(
             layer.backgroundColor().as_deref(),
             Some(&*srgb(0.0, 0.0, 0.0))
@@ -506,10 +573,122 @@ mod tests {
             &mut ui,
             vec![event("default_colors_set", colors), event("flush", vec![])],
         );
-        renderer.draw(&ui, None);
+        renderer.draw(&ui, &no_images(), None);
         assert_eq!(
             layer.backgroundColor().as_deref(),
             Some(&*srgb(1.0, 0.0, 1.0))
+        );
+    }
+
+    #[test]
+    fn the_image_threads_textures_are_on_the_renderers_device() {
+        let dir = dir("device");
+        let path = dir.join("a.png");
+        red_png(&path, (4, 3), None);
+        let (sender, results) = mpsc::channel();
+        let mut images = Images::new(image::spawn(move |loaded| {
+            let _ = sender.send(loaded);
+        }));
+        let path = path.to_str().unwrap().to_owned();
+        images.handle(Notification::Load { id: 1, path });
+        let gpu = Gpu::new();
+        let loaded = results
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the image thread reads the file");
+        assert!(images.loaded(loaded).is_some());
+        let texture = &images.get(1).expect("the image loaded").texture;
+        assert_eq!(
+            Retained::as_ptr(&texture.device()),
+            Retained::as_ptr(&gpu.device)
+        );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    fn one_image(name: &str, size: (usize, usize)) -> Images {
+        let dir = dir(name);
+        let path = dir.join("a.png");
+        red_png(&path, size, None);
+        let (sender, results) = mpsc::channel();
+        let mut images = Images::new(image::spawn(move |loaded| {
+            let _ = sender.send(loaded);
+        }));
+        let path = path.to_str().unwrap().to_owned();
+        images.handle(Notification::Load { id: 1, path });
+        let loaded = results
+            .recv_timeout(Duration::from_secs(10))
+            .expect("the image thread reads the file");
+        assert!(images.loaded(loaded).is_some());
+        fs::remove_dir_all(&dir).unwrap();
+        images
+    }
+
+    fn image_row(cols: u16) -> Ui {
+        let int = |n: i64| Value::Int(n);
+        let str = |s: &str| Value::Str(s.to_owned());
+        let event =
+            |name: &str, args: Vec<Value>| Value::Array(vec![str(name), Value::Array(args)]);
+        let digits = |n: u16| [n / 112, n % 112].map(|d| char::from_u32(0x300 + u32::from(d)));
+        let cell = |col: u16| {
+            let marks = [1, 0, col, cols].into_iter().flat_map(digits).flatten();
+            let text: String = std::iter::once(' ').chain(marks).collect();
+            Value::Array(vec![str(&text), int(1)])
+        };
+        let info = Value::Map(vec![
+            (str("kind"), str("syntax")),
+            (str("hi_name"), str("NeovimGuiImage")),
+        ]);
+        let bold = Value::Map(vec![(str("bold"), Value::Bool(true))]);
+        let params = vec![
+            event("grid_resize", vec![int(1), int(10), int(3)]),
+            event(
+                "hl_attr_define",
+                vec![int(1), bold, Value::Map(vec![]), Value::Array(vec![info])],
+            ),
+            event(
+                "grid_line",
+                vec![
+                    int(1),
+                    int(0),
+                    int(0),
+                    Value::Array((0..cols).map(cell).collect()),
+                ],
+            ),
+            event("flush", vec![]),
+        ];
+        let mut ui = Ui::new();
+        redraw(&mut ui, params);
+        ui
+    }
+
+    #[test]
+    fn an_unloaded_image_draws_until_the_next_frame() {
+        let mut images = one_image("unload", (20, 20));
+        let ui = image_row(2);
+        let layer = CAMetalLayer::new();
+        layer.setBounds(CGRect::new(CGPoint::ZERO, CGSize::new(100.0, 60.0)));
+        let font = Font::load("Menlo:h12", 0);
+        let mut renderer = Renderer::new(Gpu::new(), layer, &font, 1.0);
+        let pieces = |renderer: &Renderer| {
+            let built = renderer.frame.as_ref().expect("a frame was drawn");
+            let instances = built.frame.shown(None)[0];
+            instances.iter().filter(|i| i.kind == Kind::Image).count()
+        };
+        renderer.draw(&ui, &images, None);
+        assert_eq!(pieces(&renderer), 2);
+
+        images.handle(Notification::Unload { id: 1 });
+        assert!(images.get(1).is_none());
+        let preedit = Preedit {
+            text: "a".to_owned(),
+            cursor_utf16: 0,
+        };
+        renderer.show(Some(&preedit), None);
+        assert_eq!(pieces(&renderer), 2, "the last frame still draws the image");
+        renderer.draw(&ui, &images, None);
+        assert_eq!(
+            pieces(&renderer),
+            0,
+            "the next frame draws backgrounds only"
         );
     }
 }

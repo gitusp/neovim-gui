@@ -38,6 +38,12 @@ main は `flush` のたびには描かない。nvim は、`jobwait()` で待つ�
 
 画像のスレッドは、読み終えた画像を main のキューに送る。main は、受け取った画像を持ち、返事を送る ([読み込み](#読み込み-r103-r104-r109-r1011))。画像を受け取っても、描き直さない。その画像を指すセルは、プラグインが返事の後に置くので、次の `flush` で描く。
 
+画像のスレッドは、[起動の順序](#起動の順序-r11-r12-r18-r19-r47) の手順 1 の直後に始まる。画像のスレッドは、load を届いた順に 1 つずつ扱う。前の画像を読み終えてから、次の画像を読む。
+
+- 画像のスレッドは、最初の画像を読む前に、`MTLCreateSystemDefaultDevice` で Metal の device を得て、自分の command queue を作る。
+- GPU スレッドも、同じ関数で device を得る。この関数は、同じプロセスの中では同じ device のオブジェクトを返す。そのため、画像のテクスチャは、描画と同じ device のものになる。単体テストが、これを確かめる。
+- 画像のスレッドは、mip level を作るコマンドが終わるのを待ってから、テクスチャを main に渡す。渡した後は、そのテクスチャに触れない。
+
 状態を書き換えるのは main だけである。reader とバイト列を受け渡すところだけにロックを使う。
 
 `Input` はメッセージの後の `Ui::mode` だけを見るので、1 つの通知に `mode_change` が 2 つ以上あると、途中のモードは `Input` に届かない。golden の記録には、そのような通知はなかった ([D13](decisions.md#d13-flush-は-redraw-の通知の最後に来る))。
@@ -369,6 +375,7 @@ F13 から F20 の keycode は `0x69`、`0x6B`、`0x71`、`0x6A`、`0x40`、`0x4
 
 - CAMetalLayer にインスタンス描画で描く。1 フレームは、インスタンスの列 1 つを、列の順に描く。
 - インスタンスは、ピクセルの矩形、atlas の矩形、色、種類を持つ。種類は、単色の矩形、色で塗る atlas の形、色のまま描く atlas の形、[画像の切れ端](#描き方-r107-r108-r1010) の 4 つである。画像の切れ端は、atlas の矩形の代わりに、画像のテクスチャの矩形を持つ。
+- テクスチャの矩形は、テクスチャの幅と高さを 1 とした値である。画像の切れ端は、画像の `id` も持つ。描くときに、`id` でテクスチャを選ぶ。
 - 画像の切れ端は、画像ごとにテクスチャが違うので、画像ごとに 1 回のインスタンス描画で描く。ほかのインスタンスは、列の中で切れ端に区切られた範囲ごとに、1 回のインスタンス描画で描く。画像のセルがなければ、1 フレームは 1 回のインスタンス描画である。
 - セルの背景、下線、取り消し線、上線、カーソル、[ブロック要素](#ブロック要素-r410)、[罫線](#罫線-r411)は単色の矩形である。ただし、罫線の弧の曲がった部分と斜線は atlas の形である。ほかの文字と波線も atlas の形である。
 - インスタンスは、セルの背景、画像の切れ端、文字、下線と波線と取り消し線と上線、カーソルの矩形、カーソルの中の文字の順に並べる。後のインスタンスが前のインスタンスの上に重なる。深度は使わない。拡大の並びがあれば、[並びを描く](#並びを描く-r92-r93-r94-r96) の順にする。
@@ -956,6 +963,7 @@ nvim は、`nvim_set_client_info` を受け取るたびに、`ChanInfo` の auto
 - `id` は、0 から 12543 の整数である。[画像の印](#画像の印-r105-r106) の文字列で表せる範囲である。
 - `path` は、ファイルの絶対パスの文字列である。GUI の作業ディレクトリは、nvim の作業ディレクトリと違うからである。
 - `id` が範囲の外の通知と、`path` が文字列でない load の通知は、無視する。
+- 通知の引数のうち、`id` と `path` より後ろのものは見ない。
 - GUI は、この 2 つの通知を `image::notification` で読む。`Ui::handle` は、この通知を扱わない。
 - 通知は、届いた順に扱う。redraw の通知との順も変えない。
 
@@ -984,10 +992,15 @@ load を受け取ったら、GUI は次の順に扱う。
 画像のスレッドは、次の規則でファイルを読む ([D59](decisions.md#d59-gui-はimageio-が読む画像のファイルだけを読む))。
 
 - `CGImageSourceCreateWithURL` でファイルを開き、`CGImageSourceCreateThumbnailAtIndex` で番号 0 の画像を作る。どの形式も、ファイルの最初の画像だけを読む。アニメーションの GIF は、最初のフレームになる (R10.9)。
-- `CGImageSourceCreateThumbnailAtIndex` には、true の `kCGImageSourceCreateThumbnailFromImageAlways` と `kCGImageSourceCreateThumbnailWithTransform`、16384 の `kCGImageSourceThumbnailMaxPixelSize` を渡す。
-- `kCGImageSourceCreateThumbnailWithTransform` で、EXIF の向きを直す。
+- `CGImageSourceCreateThumbnailAtIndex` には、true の `kCGImageSourceCreateThumbnailFromImageAlways` と、16384 の `kCGImageSourceThumbnailMaxPixelSize` を渡す。
+- true の `kCGImageSourceCreateThumbnailFromImageAlways` で、ファイルに埋め込まれた小さなサムネイルではなく、元の画像を読む ([D58](decisions.md#実装で確かめたこと))。
+- `kCGImageSourceCreateThumbnailWithTransform` は渡さない。ImageIO は、この値で、横と縦の DPI が違う画像の大きさも変えるからである ([D58](decisions.md#実装で確かめたこと))。
+- EXIF の向きは、画像のスレッドが、画素を描くときに直す。向きは、ImageIO の `kCGImagePropertyOrientation` の 1 から 8 の値である。値がないか、1 から 8 のどれでもなければ、1 とする。
 - 長いほうの辺が 16384 ピクセルより長い画像は、16384 ピクセルまでに縮める。Apple silicon の Metal の 2D テクスチャは、一辺が 16384 ピクセルまでだからである。それより小さい画像は、元の大きさのまま読む。
-- ImageIO が読めないファイルは、エラーにする。ファイルがないときと、ImageIO が形式を読めないときである。SVG と PDF は、ImageIO が読めない。
+- ImageIO が読めないファイルは、エラーにする。ファイルがないときと、ImageIO が形式を読めないときである。
+- 形式は、型の一覧で選ばない。`CGImageSourceCreateWithURL` で開けて、`CGImageSourceCreateThumbnailAtIndex` が画像を返したファイルは、すべて読む ([D59](decisions.md#d59-gui-はimageio-が読む画像のファイルだけを読む))。
+- PDF は、最初のページを読む。ImageIO は、ページの 1 ポイントを 1 ピクセルにして、不透明な白の上に描く。PDF には DPI の値がないので、自然な大きさは、ページのポイント数になる。
+- SVG は、ImageIO が開けないので、エラーになる。
 - 画素は、premultiplied alpha の BGRA8 で、sRGB にする。ビューは sRGB で表示するので ([ビューとレイヤー](#ビューとレイヤー-r46-r47-r56))、広い色域の画像の色は、sRGB の範囲に切られる。
 - テクスチャは、すべての mip level を持つ。画像のスレッドは、level 0 に画素を入れ、残りの level を GPU で作る。
 - GUI は、ネットワークに触れない。パスのファイルだけを読む。

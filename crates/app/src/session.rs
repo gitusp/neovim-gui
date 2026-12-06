@@ -1,9 +1,11 @@
 use std::mem;
 
+use neovim_gui_core::image;
 use neovim_gui_core::input::{Effect, Input};
 use neovim_gui_core::rpc::{Decoder, Message, Request};
 use neovim_gui_core::ui::{Ui, flushes};
 
+use crate::image::{Images, Loaded, Loader};
 use crate::nvim::Nvim;
 
 /// How many times `follow_window` sends the window's size again until the size changes, the GUI
@@ -28,12 +30,19 @@ pub struct Session {
     flushed_size: Option<(u16, u16)>,
     /// Whether the last redraw notification ended with flush, so `ui` holds no half batch.
     at_flush: bool,
+    sent_cell_points: (f64, f64),
+    pub images: Images,
 }
 
 impl Session {
     /// Sends `SetClientInfo`, `UiAttach` and `GetApiInfo` (spec.md 「起動の順序」 step 2).
-    pub fn start(mut nvim: Nvim, (cols, rows): (u16, u16)) -> Session {
-        nvim.send(&Request::SetClientInfo);
+    pub fn start(
+        mut nvim: Nvim,
+        loader: Loader,
+        (cols, rows): (u16, u16),
+        cell: (f64, f64),
+    ) -> Session {
+        send_cell(&mut nvim, cell);
         let resize = Some(nvim.send(&Request::UiAttach { cols, rows }));
         let api_info = Some(nvim.send(&Request::GetApiInfo));
         Session {
@@ -47,6 +56,21 @@ impl Session {
             resends: RESENDS,
             flushed_size: None,
             at_flush: false,
+            sent_cell_points: cell,
+            images: Images::new(loader),
+        }
+    }
+
+    pub fn loaded(&mut self, loaded: Loaded) {
+        if let Some(reply) = self.images.loaded(loaded) {
+            self.nvim.send(&reply);
+        }
+    }
+
+    pub fn set_cell(&mut self, cell: (f64, f64)) {
+        if cell != self.sent_cell_points {
+            self.sent_cell_points = cell;
+            send_cell(&mut self.nvim, cell);
         }
     }
 
@@ -144,6 +168,12 @@ impl Session {
             Message::Response { id, .. } if Some(id) == self.resize => self.resize = None,
             Message::Request { id, .. } => self.nvim.refuse(id),
             _ => {
+                if let Some(notification) = image::notification(msg) {
+                    if let Some(reply) = self.images.handle(notification) {
+                        self.nvim.send(&reply);
+                    }
+                    return;
+                }
                 let flushed = self.ui.handle(msg);
                 if matches!(msg, Message::Notification { method, .. } if method == "redraw") {
                     self.at_flush = flushed;
@@ -160,16 +190,25 @@ impl Session {
     }
 }
 
+fn send_cell(nvim: &mut Nvim, (cell_width, cell_height): (f64, f64)) {
+    nvim.send(&Request::SetClientInfo {
+        cell_width,
+        cell_height,
+    });
+}
+
 #[cfg(test)]
 mod tests {
+    use std::fs;
     use std::path::Path;
-    use std::sync::mpsc::{Receiver, RecvTimeoutError};
+    use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
     use std::time::{Duration, Instant};
 
     use neovim_gui_core::input::KeyDown;
     use neovim_gui_core::keys::{KeyEvent, Mods};
 
     use super::*;
+    use crate::image::tests::{dir, red_png};
     use crate::nvim::{self, Output};
 
     const WAIT: Duration = Duration::from_secs(10);
@@ -179,6 +218,7 @@ mod tests {
     struct Harness {
         session: Session,
         output: Receiver<Output>,
+        loaded: Receiver<Loaded>,
     }
 
     impl Harness {
@@ -188,9 +228,14 @@ mod tests {
 
         fn start_with(extra: &[&str], size: (u16, u16)) -> Harness {
             let (nvim, output) = nvim::spawn_clean(extra, Path::new(env!("CARGO_MANIFEST_DIR")));
+            let (sender, loaded) = mpsc::channel();
+            let loader = crate::image::spawn(move |result| {
+                let _ = sender.send(result);
+            });
             Harness {
-                session: Session::start(nvim, size),
+                session: Session::start(nvim, loader, size, (7.0, 14.0)),
                 output,
+                loaded,
             }
         }
 
@@ -271,6 +316,25 @@ mod tests {
                 answered |= matches!(msg, Message::Response { id: got, .. } if *got == id);
                 answered && flushes(msg)
             });
+        }
+
+        fn notify(&mut self, lua: &str, last: image::Notification) {
+            self.send(Request::Command(format!(
+                "lua local chan = vim.api.nvim_list_uis()[1].chan {lua}"
+            )));
+            self.push_until("the image notifications", |msg| {
+                image::notification(msg).as_ref() == Some(&last)
+            });
+            while self.session.until_last_flush(&mut Vec::new()) {}
+        }
+
+        fn hand_loaded(&mut self, id: u16) {
+            let loaded = self
+                .loaded
+                .recv_timeout(WAIT)
+                .unwrap_or_else(|_| panic!("the image thread reads image {id} within {WAIT:?}"));
+            assert_eq!(loaded.id, id);
+            self.session.loaded(loaded);
         }
 
         fn recv(&self, what: &str, deadline: Instant) -> Output {
@@ -432,6 +496,99 @@ mod tests {
             );
             h.flush_until("the window's size again", |ui| ui.size() == (40, 8));
         }
+    }
+
+    #[test]
+    fn sends_the_cell_size_again_only_when_it_changes() {
+        let mut h = Harness::start((40, 8));
+        h.next_flush("the first flush", Instant::now() + WAIT);
+        h.send(Request::Command(
+            "au ChanInfo * lua local c = vim.v.event.info.client \
+             local a = c.attributes \
+             vim.api.nvim_buf_set_lines(0, -1, -1, false, { table.concat({ c.name, \
+             a.neovim_gui_scale, a.neovim_gui_image, a.neovim_gui_cell_width, \
+             a.neovim_gui_cell_height }, ' ') })"
+                .to_owned(),
+        ));
+        // nvim queues each ChanInfo behind the request, and it reads the client info when it
+        // runs. A line that vim.schedule adds runs after the ChanInfo of every earlier request.
+        let mark = |h: &mut Harness, name: &str| {
+            h.send(Request::Command(format!(
+                "lua vim.schedule(function() \
+                 vim.api.nvim_buf_set_lines(0, -1, -1, false, {{ '{name}' }}) end)"
+            )));
+            h.flush_until(name, |ui| (0..8).any(|r| row(ui, r).trim_end() == name));
+        };
+        h.session.set_cell((7.0, 14.0));
+        h.session.set_cell((7.5, 15.0));
+        mark(&mut h, "first");
+        h.session.set_cell((7.5, 15.0));
+        h.session.set_cell((8.0, 16.0));
+        mark(&mut h, "second");
+        let lines: Vec<String> = (1..8)
+            .map(|r| row(&h.session.ui, r).trim_end().to_owned())
+            .take_while(|line| !line.starts_with('~'))
+            .collect();
+        assert_eq!(
+            lines,
+            [
+                "neovim-gui 1 1 7.5 15",
+                "first",
+                "neovim-gui 1 1 8 16",
+                "second"
+            ],
+            "one ChanInfo for each size that changed"
+        );
+    }
+
+    #[test]
+    fn loads_and_unloads_images_through_the_image_thread() {
+        let dir = dir("session");
+        let png = dir.join("a.png");
+        red_png(&png, (560, 336), Some(144));
+        let png = png.to_str().unwrap().to_owned();
+        let define = "lua vim.api.nvim_create_autocmd('User', { pattern = 'NeovimGuiImage', \
+                      callback = function(ev) local d = ev.data \
+                      vim.api.nvim_buf_set_lines(0, -1, -1, false, { d.error and d.id .. ' error' \
+                      or string.format('%d %g %g', d.id, d.width, d.height) }) end })";
+        let mut h = Harness::start_with(&["-c", define], (40, 8));
+        h.next_flush("the first flush", Instant::now() + WAIT);
+        let load = |id: u16, path: &str| image::Notification::Load {
+            id,
+            path: path.to_owned(),
+        };
+        let lua_load = |id: u16, path: &str| {
+            format!("vim.rpcnotify(chan, 'neovim_gui_image_load', {id}, {path:?}) ")
+        };
+
+        h.notify(
+            &(lua_load(1, &png) + &lua_load(2, "a.png")),
+            load(2, "a.png"),
+        );
+        h.hand_loaded(1);
+        h.notify(&lua_load(1, &png), load(1, &png));
+        h.notify(
+            &(lua_load(3, &png) + "vim.rpcnotify(chan, 'neovim_gui_image_unload', 3)"),
+            image::Notification::Unload { id: 3 },
+        );
+        h.hand_loaded(3);
+        h.notify(&lua_load(3, &png), load(3, &png));
+        h.hand_loaded(3);
+        h.notify(
+            &("vim.rpcnotify(chan, 'neovim_gui_image_unload', 1) ".to_owned() + &lua_load(1, &png)),
+            load(1, &png),
+        );
+        h.hand_loaded(1);
+
+        let replies = ["2 error", "1 280 168", "1 error", "3 280 168", "1 280 168"];
+        h.flush_until("a line for each reply", |ui| {
+            !row(ui, 5).trim_end().is_empty() && !row(ui, 5).starts_with('~')
+        });
+        let lines: Vec<String> = (1..=replies.len() as u16)
+            .map(|r| row(&h.session.ui, r).trim_end().to_owned())
+            .collect();
+        assert_eq!(lines, replies);
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     /// R8.3, D42.
