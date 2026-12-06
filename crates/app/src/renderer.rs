@@ -124,8 +124,6 @@ impl Gpu {
 
 type Textures = HashMap<u32, Retained<ProtocolObject<dyn MTLTexture>>>;
 
-/// A frame built from a flush, what the preedit takes from it, and the textures that it draws
-/// from. An image that is unloaded after the frame stays until the next frame (spec.md 「読み込み」).
 struct Built {
     frame: Frame,
     anchor: Anchor,
@@ -179,9 +177,8 @@ impl Renderer {
         true
     }
 
-    /// Builds a frame from the flushed `ui` and the `images` it shows, and shows it with `preedit`
-    /// on top. If the grid fills the atlas, the grid is built again on a cleared one before the
-    /// preedit (spec.md 「atlas」).
+    /// Builds a frame from the flushed `ui` and shows it with `preedit` on top. If the grid fills
+    /// the atlas, the grid is built again on a cleared one before the preedit (spec.md 「atlas」).
     pub fn draw(&mut self, ui: &Ui, images: &Images, preedit: Option<&Preedit>) {
         let background = ui.default_colors().1;
         if background != self.background {
@@ -193,17 +190,17 @@ impl Renderer {
         let metrics = self.atlas.metrics;
         let layout = scale::layout(ui, metrics.cell.0);
         let scale = self.atlas.scale();
-        let natural = |id| {
+        let natural_px = |id| {
             let (width, height) = images.get(id)?.natural;
             Some((width * scale, height * scale))
         };
-        let mut frame = frame::build(ui, &layout, &metrics, &mut self.atlas, natural);
+        let mut frame = frame::build(ui, &layout, &metrics, &mut self.atlas, natural_px);
         if self.atlas.full() {
             if let Some(commands) = &self.last {
                 commands.waitUntilCompleted();
             }
             self.atlas.clear();
-            frame = frame::build(ui, &layout, &metrics, &mut self.atlas, natural);
+            frame = frame::build(ui, &layout, &metrics, &mut self.atlas, natural_px);
         }
         let textures = frame.shown(None)[0]
             .iter()
@@ -583,8 +580,6 @@ mod tests {
         );
     }
 
-    /// The image thread gets its own device, and the textures it makes are on the device that
-    /// draws (spec.md 「スレッド」).
     #[test]
     fn the_image_threads_textures_are_on_the_renderers_device() {
         let dir = dir("device");
@@ -665,8 +660,6 @@ mod tests {
         ui
     }
 
-    /// The last frame keeps the textures it draws, so an image that is unloaded after it still
-    /// draws under a new preedit, and goes at the next frame (spec.md 「読み込み」).
     #[test]
     fn an_unloaded_image_draws_until_the_next_frame() {
         let mut images = one_image("unload", (20, 20));

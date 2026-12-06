@@ -15,7 +15,6 @@ pub enum Kind {
     Mask = 1,
     /// An atlas image drawn with its own colors, such as an emoji.
     Color = 2,
-    /// A piece of a loaded image, drawn from the image's texture (spec.md 「描き方」).
     Image = 3,
 }
 
@@ -29,10 +28,9 @@ pub struct Instance {
     /// height are 1. Solid ignores it.
     pub atlas: [f32; 4],
     /// RGBA in 0..=1, with RGB premultiplied by alpha. Alpha is 1 except for the shades ░, ▒, and
-    /// ▓ (spec.md 「ブロック要素」). Image ignores it.
+    /// ▓ (spec.md 「ブロック要素」).
     pub color: [f32; 4],
     pub kind: Kind,
-    /// For Image, the id of the image whose texture it draws from. 0 for the other kinds.
     pub image: u32,
     _pad: [u32; 2],
 }
@@ -173,7 +171,6 @@ struct Layers {
     lines: Vec<Instance>,
 }
 
-/// `pieces` grouped by image, so each image takes one draw (spec.md 「描画」).
 fn by_image(mut pieces: Vec<Instance>) -> Vec<Instance> {
     pieces.sort_by_key(|piece| piece.image);
     pieces
@@ -214,9 +211,6 @@ pub enum Texture {
     Image(u32),
 }
 
-/// The draws of `instances` in order. Each run of one image's pieces is one draw, and so is each
-/// run of other instances between them, so a frame with no image cells is one draw (spec.md
-/// 「描画」).
 pub fn draws<'a>(instances: impl IntoIterator<Item = &'a Instance>) -> Vec<Draw> {
     let mut draws: Vec<Draw> = Vec::new();
     for (i, instance) in instances.into_iter().enumerate() {
@@ -237,14 +231,13 @@ pub fn draws<'a>(instances: impl IntoIterator<Item = &'a Instance>) -> Vec<Draw>
 
 /// Builds the frame in drawing order: backgrounds, image pieces, glyphs, lines, the cursor on a
 /// run, the cells over the runs, then any other cursor (spec.md 「描画」, 「並びを描く」). `layout`
-/// holds the runs of `ui`. `natural` gives the natural size in pixels of each image that the GUI
-/// holds.
+/// holds the runs of `ui`.
 pub fn build(
     ui: &Ui,
     layout: &Layout,
     metrics: &Metrics,
     glyphs: &mut impl Glyphs,
-    natural: impl Fn(u16) -> Option<(f64, f64)>,
+    natural_px: impl Fn(u16) -> Option<(f64, f64)>,
 ) -> Frame {
     let (cols, rows) = ui.size();
     let mut plain = Layers::default();
@@ -256,7 +249,7 @@ pub fn build(
                 Role::Over => (true, &mut over),
                 Role::Run => continue,
             };
-            cell(ui, metrics, glyphs, &natural, (row, col), opaque, out);
+            cell(ui, metrics, glyphs, &natural_px, (row, col), opaque, out);
         }
     }
     let mut runs = Layers::default();
@@ -297,13 +290,12 @@ pub fn build(
 
 /// One cell at its own size, or smaller for a shrink marker (spec.md 「描画」, 「小さく描く文字」).
 /// An `opaque` cell paints even the default background, so a cell over a run hides the run's
-/// glyphs (spec.md 「拡大の並び」). An image cell draws its piece of the image instead of its text
-/// and lines (spec.md 「描き方」).
+/// glyphs (spec.md 「拡大の並び」).
 fn cell(
     ui: &Ui,
     metrics: &Metrics,
     glyphs: &mut impl Glyphs,
-    natural: &impl Fn(u16) -> Option<(f64, f64)>,
+    natural_px: &impl Fn(u16) -> Option<(f64, f64)>,
     (row, col): (u16, u16),
     opaque: bool,
     out: &mut Layers,
@@ -318,7 +310,7 @@ fn cell(
     }
     if hl.image {
         out.pieces
-            .extend(piece(metrics, &cell, ui.cell(row, col), natural));
+            .extend(piece(metrics, &cell, ui.cell(row, col), natural_px));
         return;
     }
     if !hl.conceal {
@@ -337,19 +329,14 @@ fn cell(
     lines(hl, colors, &metrics.lines(), span, wave, &mut out.lines);
 }
 
-/// The piece of its image that the image cell at `cell` with `text` draws, or None when the cell
-/// draws its background only: for text that names no piece, an image that the GUI does not hold,
-/// and a cell wholly outside the drawn image. The image's left edge is the placement's, and it is
-/// drawn C cells wide at most, and never wider than `natural`, its natural size in pixels
-/// (spec.md 「描き方」).
 fn piece(
     metrics: &Metrics,
     cell: &Cell,
     text: &str,
-    natural: &impl Fn(u16) -> Option<(f64, f64)>,
+    natural_px: &impl Fn(u16) -> Option<(f64, f64)>,
 ) -> Option<Instance> {
     let piece = image::piece(text)?;
-    let (width, height) = natural(piece.id)?;
+    let (width, height) = natural_px(piece.id)?;
     let (cw, ch) = (f64::from(metrics.cell.0), f64::from(metrics.cell.1));
     let drawn = (f64::from(piece.cols) * cw).min(width);
     let tall = drawn * height / width;
@@ -3046,10 +3033,6 @@ mod tests {
         );
     }
 
-    // ---------------------------------------------------------------- image cells
-
-    /// The text of the cell (row, col) of image `id`'s placement `cols` cells wide (spec.md
-    /// 「画像の印」).
     fn image_cell(id: u16, row: u16, col: u16, cols: u16) -> String {
         let digits = |n: u16| [n / 112, n % 112].map(|d| char::from_u32(0x300 + u32::from(d)));
         let marks = [id, row, col, cols].into_iter().flat_map(digits);

@@ -93,11 +93,6 @@ const SCALE_LUA: &str = "lua vim.keymap.set('n', '<D-h>', function() \
     vim.cmd('normal! gg0') \
 end)";
 
-/// `<D-i>` places image 1 the way a plugin would, with no plugin (spec.md 「画像」): it loads
-/// the file, and the reply places a row of reference cells in the image's two colors, then the
-/// image's cells in `virt_lines` under the last line. `<D-u>` unloads the image and sets the
-/// title, so that nvim flushes after the unload. `{path}` is the image's path, and `{a}` and `{b}`
-/// are the colors of `IMAGE_COLORS`.
 const IMAGE_LUA: &str = "lua local function gui() \
     for _, ui in ipairs(vim.api.nvim_list_uis()) do \
         local client = vim.api.nvim_get_chan_info(ui.chan).client \
@@ -554,10 +549,8 @@ fn scaled_heading(cell: (f64, f64)) {
     });
 }
 
-/// The cells that `<D-i>` places show the image, and after `<D-u>` the background only (R10.3,
-/// R10.4, R10.7, R10.10). The window's colors pass through the display's color transform, so each
-/// half of the image is compared with the reference cell of the same color in the same image.
-/// `cell` is the cell's size in points.
+/// The window's colors pass through the display's color transform, so each half of the image is
+/// compared with the reference cell of the same color in the same image.
 fn image_cells(cell: (f64, f64)) {
     assert!(press(cmd('i')), "performKeyEquivalent: takes Cmd+i");
     wait("the reply to the load places 2 x 1 image cells", |ui| {

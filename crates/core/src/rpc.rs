@@ -7,6 +7,8 @@ pub use msgpack::{Entries, Items, Value, ValueRef};
 
 const CMDTYPE_HOOK_LUA: &str = include_str!("cmdtype_hook.lua");
 const OPEN_LUA: &str = include_str!("open.lua");
+const SCALE_CONTRACT_VERSION: &str = "1";
+const IMAGE_CONTRACT_VERSION: &str = "1";
 
 #[derive(Debug)]
 pub enum Message<'a> {
@@ -173,7 +175,6 @@ pub enum Request {
 pub fn encode(id: u32, request: &Request) -> Vec<u8> {
     let str = |s: &str| Value::Str(s.to_owned());
     let size = |n: u16| Value::Int(i64::from(n));
-    // The reply to a load is the User autocmd NeovimGuiImage (spec.md 「読み込み」).
     let image = |data: Vec<(Value, Value)>| {
         let opts = vec![
             (str("pattern"), str("NeovimGuiImage")),
@@ -183,8 +184,6 @@ pub fn encode(id: u32, request: &Request) -> Vec<u8> {
     };
     let (method, params) = match request {
         // nvim takes answers from a "msgpack-rpc" channel in any order (spec.md 「メッセージの形」).
-        // The attributes tell plugins which versions of the scale and image contracts the GUI
-        // follows, and the cell size in points (spec.md 「約束を知らせる」, 「セルの大きさ」).
         Request::SetClientInfo {
             cell_width,
             cell_height,
@@ -196,8 +195,8 @@ pub fn encode(id: u32, request: &Request) -> Vec<u8> {
                 str("msgpack-rpc"),
                 Value::Map(vec![]),
                 Value::Map(vec![
-                    (str("neovim_gui_scale"), str("1")),
-                    (str("neovim_gui_image"), str("1")),
+                    (str("neovim_gui_scale"), str(SCALE_CONTRACT_VERSION)),
+                    (str("neovim_gui_image"), str(IMAGE_CONTRACT_VERSION)),
                     (str("neovim_gui_cell_width"), str(&cell_width.to_string())),
                     (str("neovim_gui_cell_height"), str(&cell_height.to_string())),
                 ]),

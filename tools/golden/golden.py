@@ -465,7 +465,6 @@ class Replay:
         return self.hl.get(attr_id, {}).get("blend", 0)
 
     def names(self, row, col):
-        """The group names in the info of the cell's hl."""
         info = self.info.get(self.cells[row][col][1]) or []
         return [item.get("hi_name", "") for item in info if isinstance(item, dict)]
 
@@ -473,8 +472,7 @@ class Replay:
         return IMAGE_NAME in self.names(row, col)
 
     def scale(self, row, col):
-        """The probe form of the cell's scale marker: the scale times 100, "pad", or "none". An image
-        marker leaves none."""
+        """The probe form of the cell's scale marker: the scale times 100, "pad", or "none"."""
         if self.image(row, col):
             return "none"
         pad = False
@@ -489,7 +487,6 @@ class Replay:
         return "pad" if pad else "none"
 
     def piece(self, row, col):
-        """The probe form of what the cell's text names: [id, row, col, cols], or "none"."""
         text = self.cells[row][col][0]
         digits = [ord(c) - FIRST_MARK for c in text[1:]]
         if text[:1] != " " or len(digits) != 8 or not all(0 <= d < MARK_BASE for d in digits):
@@ -545,7 +542,6 @@ CONFIRM_MODES = ("cmdline_normal", "r?")
 
 
 def image_reply(data):
-    """The User autocmd NeovimGuiImage that answers a load (spec.md, nvim に送る要求)."""
     return ("nvim_exec_autocmds", ["User", {"pattern": "NeovimGuiImage", "data": data}])
 
 
@@ -566,12 +562,9 @@ FLAG_FIELDS = ("bold", "italic", "underline", "undercurl", "strikethrough", "rev
 SCALE_PREFIX = "NeovimGuiScale"
 SCALE_PERCENTS = set(range(50, 100)) | set(range(101, 201))
 FLAG_KEYS = {"underline": ("underline", "underdouble", "underdotted", "underdashed"), "reverse": ("reverse", "standout")}
-# The group name that marks an image cell. The cell's text is a space and 8 marks, two to a number
-# in base 112 with the high digit first, and U+0300 + d is the digit d (spec.md, 画像の印).
 IMAGE_NAME = "NeovimGuiImage"
 FIRST_MARK = 0x300
 MARK_BASE = 112
-# The notifications that a plugin sends to the GUI's channel, and the ids they take (spec.md, 読み込み).
 IMAGE_METHODS = ("neovim_gui_image_load", "neovim_gui_image_unload")
 IMAGE_IDS = range(MARK_BASE * MARK_BASE)
 
@@ -596,7 +589,6 @@ def startup(nv, cols, rows):
     redraws and the answers always arrive in the same order. The other two
     wait for the answer only. Until the attach nvim writes nothing else.
     """
-    # 7 x 14 points is the default font's cell at backing scale 2 (testing.md, scenario.toml).
     attributes = {"neovim_gui_scale": "1", "neovim_gui_image": "1", "neovim_gui_cell_width": "7",
                   "neovim_gui_cell_height": "14"}
     nv.wait_response(nv.request("nvim_set_client_info", "neovim-gui", {}, "msgpack-rpc", {}, attributes))
@@ -608,7 +600,6 @@ def startup(nv, cols, rows):
 
 
 def image_notification(msg):
-    """The [[notification]] form of the load or unload that msg asks for, or None (spec.md, 読み込み)."""
     if msg[0] != 2 or msg[1] not in IMAGE_METHODS:
         return None
     params = msg[2]

@@ -30,15 +30,12 @@ pub struct Session {
     flushed_size: Option<(u16, u16)>,
     /// Whether the last redraw notification ended with flush, so `ui` holds no half batch.
     at_flush: bool,
-    /// The cell's size in points in the last `SetClientInfo` (spec.md 「セルの大きさ」).
-    cell: (f64, f64),
-    /// The images that plugins loaded, which the frame draws from (spec.md 「読み込み」).
+    sent_cell_points: (f64, f64),
     pub images: Images,
 }
 
 impl Session {
-    /// Sends `SetClientInfo` with `cell`, the cell's size in points, then `UiAttach` and
-    /// `GetApiInfo` (spec.md 「起動の順序」 step 2).
+    /// Sends `SetClientInfo`, `UiAttach` and `GetApiInfo` (spec.md 「起動の順序」 step 2).
     pub fn start(
         mut nvim: Nvim,
         loader: Loader,
@@ -59,25 +56,20 @@ impl Session {
             resends: RESENDS,
             flushed_size: None,
             at_flush: false,
-            cell,
+            sent_cell_points: cell,
             images: Images::new(loader),
         }
     }
 
-    /// Keeps the image that the image thread read, and sends the reply (spec.md 「読み込み」). The
-    /// cells that show it come with a later flush, so nothing is drawn now (spec.md 「スレッド」).
     pub fn loaded(&mut self, loaded: Loaded) {
         if let Some(reply) = self.images.loaded(loaded) {
             self.nvim.send(&reply);
         }
     }
 
-    /// Sends `SetClientInfo` again when `cell`, the cell's size in points, differs from the last
-    /// one sent (R10.2). The caller sends any `TryResize` first, so a plugin that places its images
-    /// again finds the windows at the new grid size (spec.md 「セルの大きさ」).
     pub fn set_cell(&mut self, cell: (f64, f64)) {
-        if cell != self.cell {
-            self.cell = cell;
+        if cell != self.sent_cell_points {
+            self.sent_cell_points = cell;
             send_cell(&mut self.nvim, cell);
         }
     }
@@ -506,7 +498,6 @@ mod tests {
         }
     }
 
-    /// R10.2: the GUI sends SetClientInfo again only for a new cell size, with every attribute.
     #[test]
     fn sends_the_cell_size_again_only_when_it_changes() {
         let mut h = Harness::start((40, 8));
@@ -550,8 +541,6 @@ mod tests {
         );
     }
 
-    /// R10.3, R10.4: the GUI loads images on the image thread, replies through the
-    /// NeovimGuiImage autocmd, and forgets an unloaded load (spec.md 「読み込み」).
     #[test]
     fn loads_and_unloads_images_through_the_image_thread() {
         let dir = dir("session");
@@ -592,7 +581,6 @@ mod tests {
         h.hand_loaded(1);
 
         let replies = ["2 error", "1 280 168", "1 error", "3 280 168", "1 280 168"];
-        // nvim runs the replies in the order the GUI sent them.
         h.flush_until("a line for each reply", |ui| {
             !row(ui, 5).trim_end().is_empty() && !row(ui, 5).starts_with('~')
         });

@@ -26,6 +26,7 @@ use objc2_metal::{
 /// The longest side of a Metal 2D texture on Apple silicon. Longer images shrink to it (spec.md
 /// 「読み込み」).
 const MAX_SIDE: i32 = 16384;
+const POINTS_PER_INCH: f64 = 72.0;
 
 type Properties = NSDictionary<NSString, AnyObject>;
 
@@ -54,18 +55,13 @@ unsafe extern "C" {
     ) -> Option<NonNull<CGImage>>;
 }
 
-/// One file read by ImageIO: premultiplied BGRA8 pixels in sRGB at the texture's size, and the
-/// natural size in points (spec.md 「読み込み」).
 pub struct Decoded {
     width: usize,
     height: usize,
-    /// `height` rows of `width * 4` bytes, from the top.
     bgra: Vec<u8>,
     pub natural: (f64, f64),
 }
 
-/// Reads the first image of the file at `path`, turned upright and shrunk to fit a texture. The
-/// error is a short English sentence for people (spec.md 「読み込み」).
 pub fn read(path: &Path) -> Result<Decoded, String> {
     let unreadable = || match File::open(path) {
         Err(err) => err.to_string(),
@@ -117,9 +113,6 @@ fn turns(orientation: isize) -> bool {
     (5..=8).contains(&orientation)
 }
 
-/// The size in points of the image before it shrinks: its pixels after orientation, at its
-/// horizontal DPI, or 72 when it has none. With no pixel size among the properties, it is
-/// `upright`, the size of the pixels read and turned.
 fn natural_size(
     properties: Option<&Properties>,
     orientation: isize,
@@ -139,12 +132,13 @@ fn natural_size(
         _ => (upright.0 as f64, upright.1 as f64),
     };
     let dpi = dpi.map_or(0.0, |dpi| dpi.doubleValue());
-    let dpi = if dpi > 0.0 { dpi } else { 72.0 };
-    (width * 72.0 / dpi, height * 72.0 / dpi)
+    let dpi = if dpi > 0.0 { dpi } else { POINTS_PER_INCH };
+    (
+        width * POINTS_PER_INCH / dpi,
+        height * POINTS_PER_INCH / dpi,
+    )
 }
 
-/// `image` turned upright for the EXIF orientation `orientation` and drawn at its own size into
-/// premultiplied BGRA8 pixels in sRGB, with their width and height.
 fn upright(image: &CGImage, orientation: isize) -> Option<(usize, usize, Vec<u8>)> {
     let stored = (CGImage::width(Some(image)), CGImage::height(Some(image)));
     let (width, height) = if turns(orientation) {
@@ -197,8 +191,6 @@ fn turn(orientation: isize, w: f64, h: f64) -> CGAffineTransform {
     CGAffineTransform { a, b, c, d, tx, ty }
 }
 
-/// A texture with every mip level: level 0 from `image`, the rest made on the GPU. Returns when
-/// the GPU has finished, so the caller can hand it to main. None when Metal cannot make it.
 pub fn texture(
     device: &ProtocolObject<dyn MTLDevice>,
     queue: &ProtocolObject<dyn MTLCommandQueue>,
@@ -242,8 +234,6 @@ pub fn texture(
     (commands.status() == MTLCommandBufferStatus::Completed).then_some(texture)
 }
 
-/// An image that main keeps for its id: the texture with every mip level, and the natural size
-/// in points (spec.md 「読み込み」).
 pub struct Image {
     pub texture: Retained<ProtocolObject<dyn MTLTexture>>,
     pub natural: (f64, f64),
@@ -267,8 +257,6 @@ struct Job {
 
 pub struct Loader(Sender<Job>);
 
-/// Starts the image thread, which reads one load at a time in the order they come and hands each
-/// result to `on_loaded` (spec.md 「スレッド」). The thread ends when the Loader drops.
 pub fn spawn(mut on_loaded: impl FnMut(Loaded) + Send + 'static) -> Loader {
     let (jobs, queue) = mpsc::channel::<Job>();
     thread::spawn(move || {
@@ -300,7 +288,6 @@ enum Slot {
     Ready(Image),
 }
 
-/// The images that main holds and the loads on the image thread, by id (spec.md 「読み込み」).
 pub struct Images {
     loader: Loader,
     slots: HashMap<u16, Slot>,
@@ -316,8 +303,6 @@ impl Images {
         }
     }
 
-    /// Follows a load or an unload, and returns the reply to send now. A load that goes to the
-    /// image thread gets its reply from `loaded` (spec.md 「読み込み」 steps 1 to 3).
     pub fn handle(&mut self, notification: Notification) -> Option<Request> {
         match notification {
             Notification::Load { id, .. } if self.slots.contains_key(&id) => {
@@ -350,8 +335,6 @@ impl Images {
         }
     }
 
-    /// Keeps the image of a load that its id still waits for, and returns the reply. A result of
-    /// a load that was unloaded gets none (spec.md 「読み込み」 step 5).
     pub fn loaded(&mut self, Loaded { id, ticket, result }: Loaded) -> Option<Request> {
         let slot = self.slots.get_mut(&id)?;
         if !matches!(*slot, Slot::Loading(waits) if waits == ticket) {
@@ -417,7 +400,6 @@ pub(crate) mod tests {
     const BLUE: [u8; 4] = [255, 0, 0, 255];
     const WHITE: [u8; 4] = [255; 4];
 
-    /// An empty directory of its own for each test.
     pub(crate) fn dir(name: &str) -> PathBuf {
         let dir = env::temp_dir().join(format!("neovim-gui-image-{name}-{}", process::id()));
         let _ = fs::remove_dir_all(&dir);
@@ -454,8 +436,6 @@ pub(crate) mod tests {
         .expect("CoreGraphics makes the bitmap")
     }
 
-    /// An image in the color space `space`, with `pixel(x, y)` as premultiplied BGRA8, from the
-    /// top left.
     fn image(
         width: usize,
         height: usize,
@@ -476,7 +456,6 @@ pub(crate) mod tests {
         image(width, height, unsafe { kCGColorSpaceSRGB }, |_, _| pixel)
     }
 
-    /// Writes `frames` to `path` as a file of the type `uti`, each frame with `properties`.
     fn write(path: &Path, uti: &str, frames: &[&CGImage], properties: &[(&NSString, &NSNumber)]) {
         let (keys, values): (Vec<&NSString>, Vec<&AnyObject>) = properties
             .iter()
@@ -532,7 +511,6 @@ pub(crate) mod tests {
         // SAFETY: the keys are ImageIO's constants.
         let (dpi_width, dpi_height) =
             unsafe { (kCGImagePropertyDPIWidth, kCGImagePropertyDPIHeight) };
-        // A file whose horizontal and vertical DPI differ keeps its pixels.
         let cases = [
             ("public.png", Some((144, 144)), (280.0, 168.0)),
             ("public.png", Some((144, 72)), (280.0, 168.0)),
@@ -567,7 +545,6 @@ pub(crate) mod tests {
         let decoded = read(&path).unwrap();
         assert_eq!(decoded.bgra, [0, 0, 128, 128, 200, 100, 50, 255]);
 
-        // The same sRGB color drawn into Display P3 has other values there.
         let mut p3 = [0; 4];
         // SAFETY: kCGColorSpaceDisplayP3 is a valid color space name, and `p3` outlives the
         // context.
@@ -595,7 +572,6 @@ pub(crate) mod tests {
     #[test]
     fn each_exif_orientation_turns_the_pixels_and_the_natural_size() {
         let dir = dir("orientations");
-        // 3 x 2 pixels that all differ. TIFF keeps them exact.
         let color = |x: usize, y: usize| [40 * x as u8, 100 * y as u8, 200, 255];
         // SAFETY: kCGColorSpaceSRGB is a valid color space name.
         let stored = image(3, 2, unsafe { kCGColorSpaceSRGB }, color);
@@ -641,7 +617,6 @@ pub(crate) mod tests {
     #[test]
     fn a_jpeg_turned_by_exif_takes_its_natural_size_from_its_pixels() {
         let dir = dir("orientation");
-        // Quadrants of 32 x 16 pixels, so their middles keep their colors through JPEG.
         let stored = srgb_quadrants(64, 32, [RED, GREEN, BLUE, WHITE]);
         let path = dir.join("6.jpg");
         // SAFETY: the keys are ImageIO's constants.
@@ -665,7 +640,6 @@ pub(crate) mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// `width` x `height` pixels in four quadrants: top left, top right, bottom left, bottom right.
     fn srgb_quadrants(width: usize, height: usize, colors: [[u8; 4]; 4]) -> CFRetained<CGImage> {
         // SAFETY: kCGColorSpaceSRGB is a valid color space name.
         image(width, height, unsafe { kCGColorSpaceSRGB }, |x, y| {
@@ -759,7 +733,6 @@ pub(crate) mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
-    /// Writes a PDF with one page per size, each with its left half painted red.
     fn pdf(path: &Path, pages: &[(f64, f64)]) {
         let url = NSURL::fileURLWithPath(&NSString::from_str(path.to_str().unwrap()));
         // SAFETY: NSURL and CFURL are toll-free bridged.

@@ -204,8 +204,6 @@ impl ScenarioStep {
     }
 }
 
-/// What image::notification reads from the messages of one step, in the form `"load ID PATH"` or
-/// `"unload ID"` (testing.md 「scenario.toml」).
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct NotificationSpec {
@@ -419,7 +417,6 @@ impl Probe {
     }
 }
 
-/// The piece in the probe form `[id, row, col, cols]`.
 fn numbers(piece: Option<Piece>) -> Option<[u16; 4]> {
     piece.map(|p| [p.id, p.row, p.col, p.cols])
 }
@@ -451,7 +448,6 @@ fn screen(ui: &Ui) -> String {
     out
 }
 
-/// The bytes of each recorded step, from 00.msgpack on.
 fn recorded(dir: &Path) -> Vec<Vec<u8>> {
     let mut steps = Vec::new();
     while let Ok(bytes) = fs::read(dir.join(format!("{:02}.msgpack", steps.len()))) {
@@ -588,8 +584,6 @@ fn notification() {
 
 // ---------------------------------------------------------------- requests
 
-/// The cell size in points that golden.py sends in step 0: the default font's cell at backing
-/// scale 2 (testing.md 「scenario.toml」).
 const CELL: (f64, f64) = (7.0, 14.0);
 
 fn read(path: &Path) -> Vec<u8> {

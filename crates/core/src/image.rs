@@ -22,10 +22,8 @@ pub struct Piece {
     pub cols: u16,
 }
 
-/// Each number is two digits in base 112, and U+0300 + d is the digit d.
 const BASE: u16 = 112;
-const ZERO: u32 = 0x300;
-/// The largest number that two digits hold, and so the largest id.
+const FIRST_MARK: u32 = 0x300;
 const MAX_ID: u16 = BASE * BASE - 1;
 
 /// The load or unload that `msg` asks for, or None for any other message and for a notification
@@ -62,10 +60,9 @@ pub fn piece(text: &str) -> Option<Piece> {
     (marks.next().is_none() && piece.col < piece.cols).then_some(piece)
 }
 
-/// The next two marks as one number, the high digit first.
 fn number(marks: &mut Chars<'_>) -> Option<u16> {
     let mut digit = || {
-        let d = u32::from(marks.next()?).checked_sub(ZERO)?;
+        let d = u32::from(marks.next()?).checked_sub(FIRST_MARK)?;
         u16::try_from(d).ok().filter(|&d| d < BASE)
     };
     Some(digit()? * BASE + digit()?)
@@ -83,8 +80,6 @@ mod tests {
         notification(&msg)
     }
 
-    /// The GUI answers every request with an error, so a request named like a load loads nothing
-    /// (spec.md 「メッセージの形」).
     #[test]
     fn only_a_notification_loads() {
         let s = |text: &str| Value::Str(text.to_owned());

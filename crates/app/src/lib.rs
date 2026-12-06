@@ -453,7 +453,6 @@ fn grid_inside(content: NSSize, font: &Font, scale: f64) -> (u16, u16) {
     )
 }
 
-/// The cell's size in points: its pixels at `scale` divided by `scale` (spec.md 「セルの大きさ」).
 fn cell_points(font: &Font, scale: f64) -> (f64, f64) {
     let (width, height) = font.metrics(scale).cell;
     (f64::from(width) / scale, f64::from(height) / scale)
@@ -512,7 +511,6 @@ fn start(frame_name: &str, nvim_args: &[OsString], activate: bool) {
     // R7.1: the Metal objects are made off the main thread, which AppKit keeps busy until run.
     let (gpu_sender, gpu) = mpsc::sync_channel(1);
     thread::spawn(move || gpu_sender.send(Gpu::new()));
-    // R10.11: files are read and textures made off the main thread.
     let loader = image::spawn(|loaded| {
         DispatchQueue::main().exec_async(move || with_app(|app| app.session.loaded(loaded)));
     });
@@ -601,8 +599,6 @@ mod tests {
 
     #[test]
     fn the_cell_in_points_is_its_whole_pixels_divided_by_the_scale() {
-        // 15 pixels at scale 2 is 7.5 points, but 7.5 points round to 8 pixels at scale 1
-        // (spec.md 「セルの大きさ」).
         let mut font = Font::load("Menlo", 0);
         font.cell = (7.5, 14.0);
         assert_eq!(cell_points(&font, 2.0), (7.5, 14.0));

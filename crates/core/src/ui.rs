@@ -262,7 +262,6 @@ impl Ui {
                 let info = call.nth(1);
                 let image = group_names(info).any(|name| name == "NeovimGuiImage");
                 let attr = HlAttr {
-                    // An image cell never joins a run (spec.md 「画像の印」).
                     scale: if image { Scale::None } else { scale(info) },
                     image,
                     ..hl_attr(rgb_attr.entries()?)?
@@ -345,7 +344,6 @@ fn scale(info: Option<ValueRef<'_>>) -> Scale {
     if pad { Scale::Pad } else { Scale::None }
 }
 
-/// The group names in hl_attr_define's `info`. An info of any other shape names none.
 fn group_names<'a>(info: Option<ValueRef<'a>>) -> impl Iterator<Item = Cow<'a, str>> {
     info.and_then(ValueRef::items)
         .into_iter()
@@ -674,7 +672,6 @@ mod tests {
         assert_eq!(ui.cell(0, 2), "c");
     }
 
-    /// A one-row grid whose cell `col` has an hl whose info names the groups `infos[col]`.
     fn marked(infos: &[&[&str]]) -> Ui {
         let group = |name: &str| {
             Value::Map(vec![
