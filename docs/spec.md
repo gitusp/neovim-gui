@@ -915,7 +915,7 @@ nvim は、画像に要るセルを grid の中に空けて送る。GUI は、�
 - GUI は、窓も、スクロールも、markdown も知らない。どのファイルが画像かも知らない。
 - 画像のファイルを 1 つだけ開く場合と、markdown の中の画像の違いは、プラグインの中にしかない。
 - GUI はプラグインを読み込まない。
-- 参照のプラグインは、GUI とは別の公開リポジトリとして、gitusp の下に作る。まだない。
+- 参照のプラグインは、GUI とは別の公開リポジトリ [gitusp/image-preview.nvim](https://github.com/gitusp/image-preview.nvim) である。
 
 ### 約束を知らせる (R10.1)
 
