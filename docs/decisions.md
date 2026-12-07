@@ -2534,6 +2534,27 @@ GUI は、セルの大きさのポイント数を、`nvim_set_client_info` の `
 - GUI は、属性を `"11"` と `"21"` にして送り直した。nvim は `ChanInfo` を 1 回起こした。
 - プラグインが置き直すまで、各画像は、置き場所の幅 × 新しいセルの幅で描かれ、一番下の行が切れた。
 
+`nvim_ui_try_resize` と `nvim_set_client_info` を続けて送るときの順を、プローブで確かめた。
+
+- 2026-12-07 に、Apple M2 Pro (Mac14,12)、macOS 27.0.1、nvim 0.12.7 で確かめた。nvim は golden.py と同じ引数で起動した。
+- 40x8 で attach し、セルの幅を `"7"` にした。その後に、60x12 の `nvim_ui_try_resize` と、セルの幅を `"8"` にした `nvim_set_client_info` を送った。
+- 送り方を 3 つ比べた。2 つの要求を 1 回の write で送る。2 回の write で続けて送る。1 つ目の返事を待ってから、2 つ目を送る。
+- `ChanInfo` の autocmd は、そのときの `&columns` と `&lines` を記録した。`VimResized` の autocmd は、そのときに `nvim_get_chan_info` が返すセルの幅を記録した。
+- 各条件 5 回である。
+
+| 先に送った要求 | 送り方 | `ChanInfo` が見た大きさ | `VimResized` が見たセルの幅 |
+|---|---|---|---|
+| `nvim_ui_try_resize` | 3 つとも | 60x12 が 5 回 | `"7"` が 5 回 |
+| `nvim_set_client_info` | 1 回の write | 60x12 が 5 回 | `"8"` が 5 回 |
+| `nvim_set_client_info` | 2 回の write | 60x12 が 3 回、40x8 が 2 回 | `"8"` が 5 回 |
+| `nvim_set_client_info` | 返事を待つ | 40x8 が 5 回 | `"8"` が 5 回 |
+
+- nvim は、`ChanInfo` を要求の後に起こす。2 つの要求が一緒に届けば、`nvim_set_client_info` が先でも、`ChanInfo` は新しい大きさを見る。
+- 2 つの要求の間が空くと、`ChanInfo` は古い大きさを見る。2 回の write では、どちらになるかが回ごとに変わった。`ChanInfo` だけを記録した別の 5 回では、60x12 が 4 回、40x8 が 1 回だった。
+- `nvim_ui_try_resize` を先に送れば、どの送り方でも、`ChanInfo` は新しい大きさを見た。そこで、GUI は `TryResize` を先に送る ([セルの大きさ](spec.md#セルの大きさ-r101-r102))。
+- `nvim_ui_try_resize` が先のときは、1 回の write でも、`VimResized` は古い幅を見た。nvim は、`VimResized` を、次の要求を扱う前に起こす。
+- そのため、`VimResized` が見たセルの幅で、nvim が 2 つの要求を受け取った順がわかる。どの送り方でも、`nvim_ui_try_resize` が先なら `"7"`、`nvim_set_client_info` が先なら `"8"` だった。
+
 次の案は採らなかった。
 
 - load の返事に、セルの大きさを入れる。フォントが変わると、古い値のまま残る。
