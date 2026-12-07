@@ -236,9 +236,6 @@ class Nvim:
         return self
 
     def __exit__(self, *exc):
-        self.close()
-
-    def close(self):
         if self.proc.poll() is None:
             try:
                 self._send([2, "nvim_command", ["qa!"]])
