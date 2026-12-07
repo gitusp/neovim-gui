@@ -177,8 +177,8 @@ impl Renderer {
         true
     }
 
-    /// Builds a frame from the flushed `ui` and shows it with `preedit` on top. If the grid fills
-    /// the atlas, the grid is built again on a cleared one before the preedit (spec.md 「atlas」).
+    /// Builds a frame from the flushed `ui` and shows it with `preedit` on top. If the two fill the
+    /// atlas, both are built again on a cleared one (spec.md 「atlas」).
     pub fn draw(&mut self, ui: &Ui, images: &Images, preedit: Option<&Preedit>) {
         let background = ui.default_colors().1;
         if background != self.background {
@@ -189,18 +189,25 @@ impl Renderer {
         }
         let metrics = self.atlas.metrics;
         let layout = scale::layout(ui, metrics.cell.0);
+        let anchor = Anchor::of(ui, &layout);
         let scale = self.atlas.scale();
         let natural_px = |id| {
             let (width, height) = images.get(id)?.natural;
             Some((width * scale, height * scale))
         };
-        let mut frame = frame::build(ui, &layout, &metrics, &mut self.atlas, natural_px);
+        let build = |atlas: &mut Atlas| {
+            let frame = frame::build(ui, &layout, &metrics, atlas, natural_px);
+            let overlay =
+                preedit.map(|preedit| preedit::overlay(preedit, &anchor, &metrics, atlas));
+            (frame, overlay)
+        };
+        let (mut frame, mut overlay) = build(&mut self.atlas);
         if self.atlas.full() {
             if let Some(commands) = &self.last {
                 commands.waitUntilCompleted();
             }
             self.atlas.clear();
-            frame = frame::build(ui, &layout, &metrics, &mut self.atlas, natural_px);
+            (frame, overlay) = build(&mut self.atlas);
         }
         let textures = frame.shown(None)[0]
             .iter()
@@ -213,10 +220,10 @@ impl Renderer {
             .collect();
         self.frame = Some(Built {
             frame,
-            anchor: Anchor::of(ui, &layout),
+            anchor,
             textures,
         });
-        self.show(preedit, Some((ui, images)));
+        self.present(overlay.as_deref());
     }
 
     /// The rect in pixels that firstRectForCharacterRange reports over the last frame (spec.md
@@ -228,11 +235,10 @@ impl Renderer {
             .map(|built| preedit::rect(preedit, &built.anchor, metrics))
     }
 
-    /// Shows the last frame again with `preedit` on top. If the preedit fills the atlas, the frame
-    /// is built from `flushed`, the Ui and its images, on a new atlas, which takes over only if it
-    /// holds every glyph. The caller passes None for a Ui that may be in the middle of a batch
-    /// (R2.2). Otherwise the preedit goes without the glyphs that found no room, and the grid
-    /// keeps its own (spec.md 「atlas」).
+    /// Shows the last frame again with `preedit` on top. If the preedit fills the atlas, `draw`
+    /// builds the frame again from `flushed`, the Ui and its images. The caller passes None for a
+    /// Ui that may be in the middle of a batch (R2.2). Then the preedit goes without the glyphs
+    /// that found no room (spec.md 「atlas」).
     pub fn show(&mut self, preedit: Option<&Preedit>, flushed: Option<(&Ui, &Images)>) {
         let Some(anchor) = self.frame.as_ref().map(|built| built.anchor) else {
             return;
@@ -243,26 +249,12 @@ impl Renderer {
             preedit.map(|preedit| preedit::overlay(preedit, &anchor, &metrics, &mut self.atlas));
         if !was_full
             && self.atlas.full()
-            && let (Some((ui, images)), Some(preedit)) = (flushed, preedit)
-            && let Some(atlas) = self.atlas_for(ui, preedit)
+            && let Some((ui, images)) = flushed
         {
-            // The new atlas holds every glyph, so draw finds them all and shows the frame.
-            self.atlas = atlas;
-            self.draw(ui, images, Some(preedit));
+            self.draw(ui, images, preedit);
         } else {
             self.present(overlay.as_deref());
         }
-    }
-
-    /// A new atlas that holds every glyph of the frame built from `ui` with `preedit` on top, or
-    /// None if the frame fills it too. The last frame's atlas stays as it is.
-    fn atlas_for(&self, ui: &Ui, preedit: &Preedit) -> Option<Atlas> {
-        let mut atlas = Atlas::new(&self.gpu.device, self.atlas.font(), self.atlas.scale());
-        let metrics = atlas.metrics;
-        let layout = scale::layout(ui, metrics.cell.0);
-        frame::build(ui, &layout, &metrics, &mut atlas, |_| None);
-        preedit::overlay(preedit, &Anchor::of(ui, &layout), &metrics, &mut atlas);
-        (!atlas.full()).then_some(atlas)
     }
 
     fn present(&mut self, overlay: Option<&[Instance]>) {
@@ -419,71 +411,6 @@ mod tests {
 
     fn no_images() -> Images {
         Images::new(image::spawn(|_| {}))
-    }
-
-    /// The glyphs that the last frame built from a flush draws.
-    fn grid_glyphs(renderer: &Renderer) -> usize {
-        let built = renderer.frame.as_ref().expect("a frame was drawn");
-        let instances = built.frame.shown(None).concat();
-        instances.iter().filter(|i| i.kind != Kind::Solid).count()
-    }
-
-    #[test]
-    fn a_preedit_that_fills_the_atlas_costs_the_grid_none_of_its_glyphs() {
-        // At 100 points and scale 2, these glyphs fill the atlas. Drawn from the shortest up, the
-        // grid fills it up to the glyph the preedit shows, and redrawn in code point order, the
-        // grid keeps them all. A cleared atlas holds fewer of them in that order, where tall and
-        // short glyphs share shelves. The layer has no size, so nothing reaches the screen.
-        let font = Font::load("Menlo:h100", 0);
-        let device = MTLCreateSystemDefaultDevice().expect("the Mac has a Metal device");
-        let mut texts: Vec<String> = ('!'..='~')
-            .chain('\u{A1}'..='\u{17F}')
-            .map(String::from)
-            .collect();
-        texts.sort_by_key(|text| font.rasterize(text, false, false, 2.0).map(|b| b.height));
-        let mut atlas = Atlas::new(&device, &font, 2.0);
-        let fit = texts
-            .iter()
-            .position(|text| {
-                atlas.glyph(text, false, false, 100);
-                atlas.full()
-            })
-            .expect("the glyphs fill the atlas");
-        let shortest_first = ui(&texts[..fit]);
-        let mut grid = texts[..fit].to_vec();
-        grid.sort();
-        let ui = ui(&grid);
-        let mut cleared = Atlas::new(&device, &font, 2.0);
-        let metrics = cleared.metrics;
-        let layout = scale::layout(&ui, metrics.cell.0);
-        frame::build(&ui, &layout, &metrics, &mut cleared, |_| None);
-        assert!(
-            cleared.full(),
-            "a cleared atlas holds fewer of the grid's glyphs"
-        );
-
-        let preedit = Preedit {
-            text: texts[fit].clone(),
-            cursor_utf16: 0,
-        };
-        // A new preedit shows over the last frame, and a flush draws the grid with it.
-        for flush in [false, true] {
-            let mut renderer = Renderer::new(Gpu::new(), CAMetalLayer::new(), &font, 2.0);
-            renderer.draw(&shortest_first, &no_images(), None);
-            renderer.draw(&ui, &no_images(), None);
-            assert!(!renderer.atlas.full());
-            let drawn = grid_glyphs(&renderer);
-            if flush {
-                renderer.draw(&ui, &no_images(), Some(&preedit));
-            } else {
-                renderer.show(Some(&preedit), Some((&ui, &no_images())));
-            }
-            assert_eq!(
-                grid_glyphs(&renderer),
-                drawn,
-                "the preedit costs the grid none of its glyphs, flush {flush}"
-            );
-        }
     }
 
     #[test]
