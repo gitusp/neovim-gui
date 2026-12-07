@@ -1,7 +1,7 @@
 mod msgpack;
 
 use std::borrow::Cow;
-use std::{mem, slice};
+use std::slice;
 
 pub use msgpack::{Entries, Items, Value, ValueRef};
 
@@ -62,8 +62,6 @@ impl<'a> Message<'a> {
 #[derive(Default)]
 pub struct Decoder {
     buf: Vec<u8>,
-    /// The bytes before this are released, and the next push drops them.
-    start: usize,
     /// Where the top-level value that the scan is in begins.
     value: usize,
     scanned: usize,
@@ -79,11 +77,6 @@ impl Decoder {
     }
 
     pub fn push(&mut self, bytes: &[u8]) {
-        let start = mem::take(&mut self.start);
-        self.buf.drain(..start);
-        self.value -= start;
-        self.scanned -= start;
-        self.begins.iter_mut().for_each(|begin| *begin -= start);
         self.buf.extend_from_slice(bytes);
         self.scan();
     }
@@ -116,11 +109,15 @@ impl Decoder {
         }
     }
 
-    /// Lets the next push drop the first `n` messages, or all of them when fewer are left.
+    /// Drops the first `n` messages, or all of them when fewer are left.
     pub fn release(&mut self, n: usize) {
         let n = n.min(self.begins.len());
-        self.start = self.begins.get(n).copied().unwrap_or(self.value);
+        let start = self.begins.get(n).copied().unwrap_or(self.value);
+        self.buf.drain(..start);
+        self.value -= start;
+        self.scanned -= start;
         self.begins.drain(..n);
+        self.begins.iter_mut().for_each(|begin| *begin -= start);
     }
 }
 
