@@ -213,7 +213,7 @@ def unpack_all(buf):
 class Nvim:
     """One nvim --embed process. Keeps every byte it wrote and every byte written to it, in order."""
 
-    def __init__(self, args, headless=False):
+    def __init__(self, args):
         self.tmp = tempfile.TemporaryDirectory(prefix="golden-nvim-")
         home = Path(self.tmp.name)
         env = {
@@ -227,10 +227,8 @@ class Nvim:
         for name in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"):
             env[name] = str(home / name.lower())
         self.stderr = open(home / "stderr", "w+b")
-        argv = [NVIM, *NVIM_ARGS, *(["--headless"] if headless else []), *args]
-        self.proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        self.proc = subprocess.Popen([NVIM, *NVIM_ARGS, *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=self.stderr, cwd="/", env=env, bufsize=0)
-        self.fd = self.proc.stdout.fileno()
         self.data = bytearray()
         self.sent = bytearray()
         self.parsed = 0
@@ -281,10 +279,10 @@ class Nvim:
 
     def _read(self, timeout):
         """Read what nvim wrote within timeout seconds. Returns False on timeout."""
-        ready, _, _ = select.select([self.fd], [], [], max(0.0, timeout))
+        ready, _, _ = select.select([self.proc.stdout], [], [], max(0.0, timeout))
         if not ready:
             return False
-        chunk = os.read(self.fd, 1 << 16)
+        chunk = self.proc.stdout.read(1 << 16)
         if not chunk:
             raise Fail(f"nvim exited: {self._stderr()}")
         self.data += chunk
@@ -745,7 +743,7 @@ def check_key(nv, key):
 
 def check_text(expect, original):
     """Type expect in insert mode on an empty buffer. The line must equal original."""
-    with Nvim([], headless=True) as nv:
+    with Nvim(["--headless"]) as nv:
         nv.call("nvim_exec_lua", TEXT_SETUP, [])
         first = len(nv.msgs)
         for keys in ("i", expect, "<F35>"):
@@ -864,7 +862,7 @@ def cmd_check():
     print(f"redraw: {len(recorded)}/{len(names)} scenarios recorded, {len(redraw_errors)} file differences")
 
     keys, texts = key_expectations()
-    with Nvim([], headless=True) as nv:
+    with Nvim(["--headless"]) as nv:
         key_errors = [f"{where}: {e}" for where, key in keys if (e := check_key(nv, key))]
     print(f"keys: {len(keys) - len(key_errors)}/{len(keys)} key strings round-trip through nvim")
     text_errors = [f"{where}: {e}" for where, original, expect in texts if (e := check_text(expect, original))]
