@@ -1084,33 +1084,34 @@ GUI は、画像のセルごとに、そのセルが受け持つ画像の部分�
 
 プラグインは、画像を、幅 C 列、高さ R 行のセルの矩形に置く。この矩形を、置き場所と呼ぶ。
 
-1. GUI のチャンネルがなければ、プラグインは何もしない。`vim.api.nvim__ns_set` がないときも、何もしない。
+1. GUI のチャンネルがなければ、プラグインは何もしない。
 2. プラグインは、画像を load し、`NeovimGuiImage` の返事を待つ。返事の前には、セルを置かない。そのため、画像のないまま画像のセルを描くフレームはない。
-3. 返事の `width` と `height` と、属性の `neovim_gui_cell_width` と `neovim_gui_cell_height` から、C と R を決める。
-4. 置き場所の各行を、`virt_lines` の 1 行にする。行 r は、c が 0 から C − 1 のセルの文字列をつなげた 1 つの chunk で、hl は `NeovimGuiImage` である。
-5. extmark は、1 つの窓に限った namespace に置く。`vim.api.nvim__ns_set(ns, {wins = {win}})` で、namespace を窓 `win` に限る。
+3. C を選ぶ。
+4. C と、返事の `width` と `height` と、属性の `neovim_gui_cell_width` と `neovim_gui_cell_height` から、R を決める。
+5. 置き場所の各行を、`virt_lines` の 1 行にする。行 r は、c が 0 から C − 1 のセルの文字列をつなげた 1 つの chunk で、hl は `NeovimGuiImage` である。
 
-C と R は、次の式で決める。単位はポイントである。
+C は、1 から 12543 の整数なら、どの値でもよい。C の選び方は約束に入らず、プラグインが決める ([D60](decisions.md#d60-置き場所の幅はプラグインが選ぶ))。
+
+- GUI は、描く幅を C から決める ([描き方](#描き方-r107-r108-r1010))。C を減らせば、画像は縦横の比を保ったまま小さく描かれる。
+- C × cell_width が画像の自然な幅より広ければ、置き場所の右に、背景だけの部分が残る。
+- 参照のプラグインは、窓の文字の幅と高さに収まるように C を選ぶ。その式と根拠は、image-preview.nvim の [design.md の置き場所](https://github.com/gitusp/image-preview.nvim/blob/main/docs/design.md#置き場所) にある。
+
+R は、次の式で決める。単位はポイントである。
 
 ```
-fit = max(1, floor((窓の文字の高さ − 1) × cell_height × width / (height × cell_width)))
-C = min(ceil(width / cell_width), 窓の文字の幅, fit)
 drawn = min(C × cell_width, width)
 R = ceil(drawn × height / width / cell_height)
 ```
 
-- 窓の文字の幅は、窓の幅から、行番号などの列を除いた列の数である。`getwininfo()` の `width - textoff` である。
-- 窓の文字の高さは、窓の高さから、'winbar' の行を除いた行の数である。`getwininfo()` の `height` である。
-- fit は、R が窓の文字の高さ − 1 を超えない、最も広い C である。nvim は窓に文字の行を 1 行は残すので、置き場所は、一度に窓の文字の高さ − 1 行までしか見えない ([D60](decisions.md#d60-置き場所は窓の文字の高さより-1-行低くする))。
-- fit は、1 より小さくしない。1 列でも窓に収まらない細長い画像は、窓より高く置かれる。
 - drawn は、GUI が描く幅をポイントで表したものである。GUI は、同じ値をピクセルで計算する ([描き方](#描き方-r107-r108-r1010))。
+- R が式より小さいと、画像の下が切れる。
 
 プラグインは、次の規則も守る。
 
-- 窓ごとに namespace を分ける。窓に限らない `virt_lines` は、同じバッファのすべての窓に出る。窓の幅か高さが違えば、C も違う。
+- 窓ごとに違う C を選ぶなら、窓ごとに namespace を分ける。窓に限らない `virt_lines` は、同じバッファのすべての窓に出る。`vim.api.nvim__ns_set(ns, {wins = {win}})` で、namespace を窓 `win` に限る。
 - `virt_lines_overflow` は、どちらの値でもよい。`"scroll"` の置き場所は、横にスクロールすると左が切れる。各セルが自分の位置を持つので、GUI は見えるセルの切れ端を描く。
 - `NeovimGuiImage` のグループに、自分の属性を 1 つ以上付ける ([画像の印](#画像の印-r105-r106))。
-- GUI のチャンネルの `ChanInfo` が起きたら、すべての画像の C と R を決め直し、置き直す ([セルの大きさ](#セルの大きさ-r101-r102))。窓の文字の幅か高さが変わったときも、C が変わることがあるので、置き直す。
+- GUI のチャンネルの `ChanInfo` が起きたら、すべての画像の置き場所を決め直し、置き直す ([セルの大きさ](#セルの大きさ-r101-r102))。セルの大きさが変わると、同じ C でも R が変わる。
 - `id` は、GUI が持つ画像と読み込み中の画像のどれとも重ならないように選ぶ。
 - 画像を使わなくなったら、セルを消してから unload する。
 - 画像のファイルを 1 つだけ開く場合も、markdown の中の画像も、同じ規則で置く。違うのは、どの行に置くかだけである。
