@@ -102,16 +102,11 @@ impl Atlas {
     }
 
     fn pack(&mut self, bitmap: Option<Bitmap>) -> Result<Option<Glyph>, Full> {
-        let glyph = match bitmap {
-            None => None,
-            Some(bitmap) => {
-                let glyph = self.insert(&bitmap);
-                if glyph.is_none() && fits_empty(bitmap.width, bitmap.height) {
-                    self.full = true;
-                }
-                glyph
-            }
-        };
+        let glyph = bitmap.and_then(|bitmap| {
+            let glyph = self.insert(&bitmap);
+            self.full |= glyph.is_none();
+            glyph
+        });
         let keys = self.keys();
         if glyph.is_none() && keys >= MAX_KEYS {
             self.full = true;
