@@ -67,19 +67,19 @@ impl Session {
         }
     }
 
-    pub fn set_cell(&mut self, cell: (f64, f64)) {
-        if cell != self.sent_cell_points {
-            self.sent_cell_points = cell;
-            send_cell(&mut self.nvim, cell);
-        }
-    }
-
-    /// Sends `TryResize` when the window and the font give a new grid size (R6.1, R5.3).
-    pub fn fit(&mut self, window: (u16, u16)) {
+    /// Sends `TryResize` when the window and the font give a new grid size (R6.1, R5.3), then
+    /// `SetClientInfo` when the cell's size in points changes (R10.2). A plugin that places its
+    /// images again on that `ChanInfo` then sees nvim at the new grid size (spec.md
+    /// 「セルの大きさ」).
+    pub fn fit(&mut self, window: (u16, u16), cell: (f64, f64)) {
         if window != self.window {
             self.window = window;
             self.resends = RESENDS;
             self.send_window();
+        }
+        if cell != self.sent_cell_points {
+            self.sent_cell_points = cell;
+            send_cell(&mut self.nvim, cell);
         }
     }
 
@@ -212,6 +212,7 @@ mod tests {
     use crate::nvim::{self, Output};
 
     const WAIT: Duration = Duration::from_secs(10);
+    const CELL: (f64, f64) = (7.0, 14.0);
 
     /// Drops the Session, and with it the Nvim, when a check panics, so nvim never outlives a
     /// failing test.
@@ -233,7 +234,7 @@ mod tests {
                 let _ = sender.send(result);
             });
             Harness {
-                session: Session::start(nvim, loader, size, (7.0, 14.0)),
+                session: Session::start(nvim, loader, size, CELL),
                 output,
                 loaded,
             }
@@ -383,7 +384,7 @@ mod tests {
 
         // D15: nvim clamps 1x1 to 12x3 in a flush before its response, and flushes again after
         // it. Main may take all of them at once, and none of the flushes sends 1x1 again.
-        h.session.fit((1, 1));
+        h.session.fit((1, 1), CELL);
         h.push_through_response("12x3 and a flush after the TryResize response");
         assert!(h.session.until_last_flush(&mut Vec::new()));
         assert!(
@@ -425,7 +426,7 @@ mod tests {
         h.settle_at("30x8 that the GUI does not send 40x8 against", (30, 8));
 
         // A new window's size starts the count again.
-        h.session.fit((50, 8));
+        h.session.fit((50, 8), CELL);
         h.flush_until("the new window's 50x8", |ui| ui.size() == (50, 8));
         for _ in 0..2 {
             h.send(Request::Command("set columns=30".to_owned()));
@@ -519,11 +520,11 @@ mod tests {
             )));
             h.flush_until(name, |ui| (0..8).any(|r| row(ui, r).trim_end() == name));
         };
-        h.session.set_cell((7.0, 14.0));
-        h.session.set_cell((7.5, 15.0));
+        h.session.fit((40, 8), CELL);
+        h.session.fit((40, 8), (7.5, 15.0));
         mark(&mut h, "first");
-        h.session.set_cell((7.5, 15.0));
-        h.session.set_cell((8.0, 16.0));
+        h.session.fit((40, 8), (7.5, 15.0));
+        h.session.fit((40, 8), (8.0, 16.0));
         mark(&mut h, "second");
         let lines: Vec<String> = (1..8)
             .map(|r| row(&h.session.ui, r).trim_end().to_owned())
@@ -538,6 +539,28 @@ mod tests {
                 "second"
             ],
             "one ChanInfo for each size that changed"
+        );
+    }
+
+    #[test]
+    fn sends_the_cell_size_after_the_grid_size() {
+        let mut h = Harness::start((40, 8));
+        h.next_flush("the first flush", Instant::now() + WAIT);
+        // nvim runs VimResized before it handles the next request, so the line shows the cell
+        // width that nvim held when the TryResize arrived (D57).
+        h.send(Request::Command(
+            "au VimResized * lua local chan = vim.api.nvim_list_uis()[1].chan \
+             local a = vim.api.nvim_get_chan_info(chan).client.attributes \
+             vim.api.nvim_buf_set_lines(0, 0, 1, false, \
+             { vim.o.columns .. ' ' .. a.neovim_gui_cell_width })"
+                .to_owned(),
+        ));
+        h.session.fit((50, 8), (8.0, 16.0));
+        h.flush_until("the VimResized line", |ui| row(ui, 0).starts_with("50 "));
+        assert_eq!(
+            row(&h.session.ui, 0).trim_end(),
+            "50 7",
+            "nvim takes the TryResize before the SetClientInfo"
         );
     }
 
