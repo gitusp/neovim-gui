@@ -2915,6 +2915,28 @@ load の後は、id の画像は変わらない。
 
 約束の版は上げない。前の式で C を選ぶプラグインの置き場所も、今の約束に従うからである。
 
+## D61 GUI が起こす User autocmd は、modeline を適用し直さない
+
+コードの監査で、画像の返事が、人が変えたオプションを戻すと指摘された。`nvim_exec_autocmds` は、合う autocmd が動いた後に、現在のバッファの modeline を適用し直す。nvim 0.12.7 の `:help nvim_exec_autocmds()` は、`modeline` の既定を true と書いている。GUI は、`ImageLoaded` と `ImageFailed` の返事と、`open.lua` の `NeovimGuiOpen` を、この既定のまま実行していた。
+
+2026-12-07 に、Apple M2 Pro、macOS 27.0.1、nvim 0.12.7 で確かめた。nvim は `--clean -n -i NONE --headless` で起動した。各条件 3 回で、3 回とも同じ結果だった。
+
+- ファイルは、1 行目が `vim: ts=3` の modeline である。
+- 画像の条件では、ファイルを開いて `:set ts=5` を実行し、`NeovimGuiImage` の `nvim_exec_autocmds` を実行した。
+- 開く条件では、`NeovimGuiOpen` の autocmd が `:edit` でファイルを開き、`tabstop` を 7 にした。autocmd には `nested = true` を付けた。
+
+| 条件 | `modeline` を渡さない | `modeline = false` |
+|---|---|---|
+| 画像、合う autocmd あり | `ts=3` | `ts=5` |
+| 画像、合う autocmd なし | `ts=5` | `ts=5` |
+| 開く | `ts=3` | `ts=7` |
+
+- 合う autocmd がなければ、modeline は適用し直されなかった。画像を置くプラグインは `NeovimGuiImage` の autocmd を持つので、返事のたびに適用し直される。
+- 開く条件では、autocmd が終わった後に、modeline がもう一度適用された。そのため、autocmd が開いた後に決めた値が戻った。
+- `tabstop` を変えない autocmd で開くと、`modeline = false` でも `ts=3` になった。開いたファイルの modeline は、`:edit` の読み込みで適用される。
+
+GUI は、この 3 つの `nvim_exec_autocmds` に `modeline = false` を渡す ([nvim に送る要求](spec.md#nvim-に送る要求-r21))。GUI の返事と Finder からのパスは、バッファの中身を変えないからである。`crates/app/src/session.rs` の `the_gui_autocmds_do_not_apply_the_modeline_again` が、本物の nvim で両方の経路を確かめる。
+
 ## 出典
 
 - [winit PR #4374](https://github.com/rust-windowing/winit/pull/4374)

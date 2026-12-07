@@ -114,8 +114,10 @@ GUI が送る要求は、次の 11 個だけである。`rpc::Request` の値ご
 | `Command(command)` | `nvim_command(command)` | 閉じる操作か終了の要求で `confirm qa` を実行するとき |
 | `SetFocus(gained)` | `nvim_ui_set_focus(gained)` | ウィンドウが key になったとき (true) と、key でなくなったとき (false) |
 | `Open(paths)` | `nvim_exec_lua(code, [paths])`。`code` は `crates/core/src/open.lua` の中身。`paths` は文字列の配列 | AppKit が `application:openURLs:` でファイルを渡したとき ([ファイルを開く](#ファイルを開く-r8)) |
-| `ImageLoaded { id, width, height }` | `nvim_exec_autocmds("User", {pattern = "NeovimGuiImage", data = {id = id, width = width, height = height}})` | 画像を読み終えたとき ([読み込み](#読み込み-r103-r104-r109-r1011)) |
-| `ImageFailed { id, error }` | `nvim_exec_autocmds("User", {pattern = "NeovimGuiImage", data = {id = id, error = error}})` | 画像を読めなかったときと、load を受け付けなかったとき ([読み込み](#読み込み-r103-r104-r109-r1011)) |
+| `ImageLoaded { id, width, height }` | `nvim_exec_autocmds("User", {pattern = "NeovimGuiImage", data = {id = id, width = width, height = height}, modeline = false})` | 画像を読み終えたとき ([読み込み](#読み込み-r103-r104-r109-r1011)) |
+| `ImageFailed { id, error }` | `nvim_exec_autocmds("User", {pattern = "NeovimGuiImage", data = {id = id, error = error}, modeline = false})` | 画像を読めなかったときと、load を受け付けなかったとき ([読み込み](#読み込み-r103-r104-r109-r1011)) |
+
+GUI が起こす User autocmd には、`modeline = false` を渡す。渡さないと、nvim は合う autocmd の後に、現在のバッファの modeline を適用し直す。人や init.lua が変えたオプションが、modeline の値に戻る ([D61](decisions.md#d61-gui-が起こす-user-autocmd-はmodeline-を適用し直さない))。
 
 GUI は、返事を待って止まることはない。`GetApiInfo` の返事が届いたら、`InstallCmdtypeHook` を送る。`UiAttach` と `TryResize` の返事は、[描く flush](#描く-flush-r47) を決めるのに使う。
 
@@ -1255,7 +1257,7 @@ Finder の「このアプリケーションで開く」、Finder でのダブル
 - `application:openURLs:` は、届いた URL のうちファイルの URL から、`path` を届いた順に集める。ファイルの URL でないものは捨てる。集めたパスが 1 つ以上あれば、`Open(paths)` を 1 回送る。1 回の呼び出しで届いた複数のファイルは、1 つの `Open` になる。
 - GUI は `Open` の返事を使わない。
 - `Open` は、`crates/core/src/open.lua` を `nvim_exec_lua` で実行する。Lua は、パスを引数の文字列の配列として受け取る。パスは msgpack の文字列のまま届くので、shell にも Vim のコマンド行にも入らない ([D39](decisions.md#d39-fish-でも引数を変えずに渡す))。
-- `open.lua` は、`nvim_exec_autocmds("User", {pattern = "NeovimGuiOpen", data = {paths = paths}})` を実行する (R8.2)。`vim.v.vim_did_enter` が 1 なら、すぐに実行する。0 なら、`once` の `VimEnter` の autocmd を作り、その中で実行する。nvim は、attach の後に届いた要求を、init.lua が autocmd を定義する前に実行することがある。`VimEnter` は、init.lua と `-c` の後に来る ([D42](decisions.md#initlua-より先に届く要求))。
+- `open.lua` は、`nvim_exec_autocmds("User", {pattern = "NeovimGuiOpen", data = {paths = paths}, modeline = false})` を実行する (R8.2)。`vim.v.vim_did_enter` が 1 なら、すぐに実行する。0 なら、`once` の `VimEnter` の autocmd を作り、その中で実行する。nvim は、attach の後に届いた要求を、init.lua が autocmd を定義する前に実行することがある。`VimEnter` は、init.lua と `-c` の後に来る ([D42](decisions.md#initlua-より先に届く要求))。
 - GUI の責務は、イベントを起こすところまでである。`NeovimGuiOpen` の autocmd がなければ、何も起こらない。`nvim_exec_autocmds` は、合う autocmd がなくても、エラーもメッセージも出さない (R8.4、[D42](decisions.md#autocmd-がないとき))。
 - autocmd の中で `:edit` や `:tabedit` を使うときは、autocmd に `nested = true` を付ける。Vim の autocmd は、`nested` がなければ、中のコマンドが起こすイベントを起こさない。そのため、開いたバッファで `BufRead` と `FileType` が起こらず、`filetype` が空のままになる ([D42](decisions.md#nested-がない-autocmd))。
 - 新しいタブで開く init.lua の例を示す。`fnameescape` は、`%`、`#`、`|`、空白を含むファイル名を、名前のまま開くために使う。
