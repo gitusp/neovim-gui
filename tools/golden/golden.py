@@ -550,10 +550,10 @@ STEP_REQUESTS = {
 COLOR_FIELDS = ("foreground", "background", "special")
 FLAG_FIELDS = ("bold", "italic", "underline", "undercurl", "strikethrough", "reverse", "dim", "conceal", "overline")
 # The rgb_attr keys that a flag reads, where spec.md (core の公開 API) reads more than its own key.
+FLAG_KEYS = {"underline": ("underline", "underdouble", "underdotted", "underdashed"), "reverse": ("reverse", "standout")}
 # The group names that mark a scale: the prefix and 3 digits, or the prefix and Pad (spec.md, 倍率の印).
 SCALE_PREFIX = "NeovimGuiScale"
 SCALE_PERCENTS = set(range(50, 100)) | set(range(101, 201))
-FLAG_KEYS = {"underline": ("underline", "underdouble", "underdotted", "underdashed"), "reverse": ("reverse", "standout")}
 IMAGE_NAME = "NeovimGuiImage"
 FIRST_MARK = 0x300
 MARK_BASE = 112
