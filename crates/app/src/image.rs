@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::ffi::c_void;
-use std::fs::File;
+use std::fs::OpenOptions;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
 use std::sync::mpsc::{self, Sender};
@@ -27,6 +28,8 @@ use objc2_metal::{
 /// 「読み込み」).
 const MAX_SIDE: i32 = 16384;
 const POINTS_PER_INCH: f64 = 72.0;
+/// open(2) returns at once for a named pipe with no writer (spec.md 「読み込み」).
+const O_NONBLOCK: i32 = 0x0004;
 
 type Properties = NSDictionary<NSString, AnyObject>;
 
@@ -63,7 +66,11 @@ struct Decoded {
 }
 
 fn read(path: &Path) -> Result<Decoded, String> {
-    let unreadable = || match File::open(path) {
+    let unreadable = || match OpenOptions::new()
+        .read(true)
+        .custom_flags(O_NONBLOCK)
+        .open(path)
+    {
         Err(err) => err.to_string(),
         Ok(_) => "ImageIO cannot read this file as an image".to_owned(),
     };
@@ -365,6 +372,7 @@ impl Images {
 pub(crate) mod tests {
     use std::path::PathBuf;
     use std::sync::mpsc::Receiver;
+    use std::time::Duration;
     use std::{env, fs, process};
 
     use objc2_core_foundation::{CFString, CFURL};
@@ -788,6 +796,40 @@ pub(crate) mod tests {
         for path in [svg, text, dir.join("missing.png"), dir.clone()] {
             assert!(read(&path).is_err(), "{path:?} reads as an image");
         }
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn a_named_pipe_fails_without_holding_up_the_loads_after_it() {
+        let dir = dir("fifo");
+        let fifo = dir.join("pipe.png");
+        let made = process::Command::new("mkfifo").arg(&fifo).status().unwrap();
+        assert!(made.success(), "mkfifo makes {fifo:?}");
+        let png = dir.join("a.png");
+        red_png(&png, (2, 2), None);
+        let (sender, loaded) = mpsc::channel();
+        let mut images = Images::new(spawn(move |result| {
+            let _ = sender.send(result);
+        }));
+
+        for (id, path) in [(1, &fifo), (2, &png)] {
+            assert_eq!(images.handle(load(id, path.to_str().unwrap())), None);
+        }
+        let mut reply = |what: &str| {
+            let result = loaded
+                .recv_timeout(Duration::from_secs(10))
+                .unwrap_or_else(|_| panic!("the image thread answers {what} within 10 s"));
+            images.loaded(result)
+        };
+        assert!(failed(reply("the named pipe"), 1));
+        assert_eq!(
+            reply("the PNG after the named pipe"),
+            Some(Request::ImageLoaded {
+                id: 2,
+                width: 2.0,
+                height: 2.0
+            })
+        );
         fs::remove_dir_all(&dir).unwrap();
     }
 

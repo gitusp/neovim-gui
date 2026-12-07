@@ -2855,6 +2855,21 @@ GUI は、次のものを描かない。
 
 GUI が持つのは、ラスタの画像を描く経路である。プラグインが画像の中身を渡す方法は、パスだけである。
 
+### 名前付きパイプ
+
+コードの監査で、プラグインが名前付きパイプのパスを load すると、画像のスレッドが止まると指摘された。画像のスレッドは 1 本なので、止まると後の load にも返事をしなくなる。
+
+2026-12-07 に、Apple M2 Pro、macOS 27.0.1 で確かめた。`mkfifo` で作った、書き手のいない名前付きパイプを使った。各 3 回である。
+
+- `CGImageSourceCreateWithURL` は、1.7–2.8 ms で nil を返した。swift のスクリプトで確かめた。
+- Rust の `File::open` は、3 秒たっても戻らなかった。GUI は、ImageIO が読めなかったときに、エラーの文を決めるためにこれを呼んでいた。
+- `O_NONBLOCK` を付けた `OpenOptions::open` は、0.04–0.13 ms で開けた。
+
+止まっていたのは ImageIO ではなく、エラーの文を決める `File::open` だった。GUI は、エラーの文を決めるときに、ファイルを `O_NONBLOCK` で開く ([読み込み](spec.md#読み込み-r103-r104-r109-r1011))。
+
+- ないファイルと、読む権限のないファイルの文は、`O_NONBLOCK` を付けても同じだった (各 1 回)。
+- `crates/app/src/image.rs` の `a_named_pipe_fails_without_holding_up_the_loads_after_it` が、名前付きパイプの後の PNG に返事が届くことを確かめる。
+
 - プラグインがデコードした画素を送る方法と、デコードする前のバイト列を送る方法も考えた。
 - どちらも採らなかった。速さを 2 つ測って決めた。
 
@@ -2914,6 +2929,60 @@ load の後は、id の画像は変わらない。
 - そこで、C の選び方を約束から外した。fit の項と、nvim が置き場所のどの行を描くかの測定は、image-preview.nvim の [design.md](https://github.com/gitusp/image-preview.nvim/blob/main/docs/design.md) に移した。
 
 約束の版は上げない。前の式で C を選ぶプラグインの置き場所も、今の約束に従うからである。
+
+## D61 GUI が起こす User autocmd は、modeline を適用し直さない
+
+コードの監査で、画像の返事が、人が変えたオプションを戻すと指摘された。`nvim_exec_autocmds` は、合う autocmd が動いた後に、現在のバッファの modeline を適用し直す。nvim 0.12.7 の `:help nvim_exec_autocmds()` は、`modeline` の既定を true と書いている。GUI は、`ImageLoaded` と `ImageFailed` の返事と、`open.lua` の `NeovimGuiOpen` を、この既定のまま実行していた。
+
+2026-12-07 に、Apple M2 Pro、macOS 27.0.1、nvim 0.12.7 で確かめた。nvim は `--clean -n -i NONE --headless` で起動した。各条件 3 回で、3 回とも同じ結果だった。
+
+- ファイルは、1 行目が `vim: ts=3` の modeline である。
+- 画像の条件では、ファイルを開いて `:set ts=5` を実行し、`NeovimGuiImage` の `nvim_exec_autocmds` を実行した。
+- 開く条件では、`NeovimGuiOpen` の autocmd が `:edit` でファイルを開き、`tabstop` を 7 にした。autocmd には `nested = true` を付けた。
+
+| 条件 | `modeline` を渡さない | `modeline = false` |
+|---|---|---|
+| 画像、合う autocmd あり | `ts=3` | `ts=5` |
+| 画像、合う autocmd なし | `ts=5` | `ts=5` |
+| 開く | `ts=3` | `ts=7` |
+
+- 合う autocmd がなければ、modeline は適用し直されなかった。画像を置くプラグインは `NeovimGuiImage` の autocmd を持つので、返事のたびに適用し直される。
+- 開く条件では、autocmd が終わった後に、modeline がもう一度適用された。そのため、autocmd が開いた後に決めた値が戻った。
+- `tabstop` を変えない autocmd で開くと、`modeline = false` でも `ts=3` になった。開いたファイルの modeline は、`:edit` の読み込みで適用される。
+
+GUI は、この 3 つの `nvim_exec_autocmds` に `modeline = false` を渡す ([nvim に送る要求](spec.md#nvim-に送る要求-r21))。GUI の返事と Finder からのパスは、バッファの中身を変えないからである。`crates/app/src/session.rs` の `the_gui_autocmds_do_not_apply_the_modeline_again` が、本物の nvim で両方の経路を確かめる。
+
+## D62 nvim_input が受け付けなかった分は送り直さない
+
+コードの監査で、長い `insertText` の後ろが、何も知らせずに失われると指摘された。nvim 0.12.7 の `:help nvim_input()` は、返事を実際に書いたバイト数とし、buffer が満ちると要求より少なくなると書いている。GUI は、この返事を読まない。
+
+2026-12-07 に、Apple M2 Pro、macOS 27.0.1、nvim 0.12.7 で測った。nvim は `--clean -n -i NONE --headless` で起動した。各条件 3 回で、3 回とも同じ値だった。
+
+Lua から `vim.api.nvim_input` を、1 つの `-c` の中で続けて呼んだ。nvim は、その間に入力を読まない。
+
+| 送ったもの | 受け付けたバイト数 |
+|---|---|
+| `a` を 32,768 個 | 16,368。続く `b` は 0 |
+| `a` を 10,000 個、続けて `b` を 10,000 個 | 10,000、続けて 6,368 |
+| `<LT>` を 5,000 個 (20,000 バイト) | 20,000 |
+| `あ` を 6,000 個 (18,000 バイト) | 16,368 |
+| `<Up>` を 6,000 個 (24,000 バイト) | 21,824 |
+
+`--embed` の nvim の stdin にも、`nvim_input` の要求を 3 つ続けて書いた。1 つ目は `a` を 32,768 個、2 つ目は `b`、3 つ目は `あ` を 10 個である。返事は、16,368、0、0 だった。
+
+- 上限は、記法を展開した後の 16,368 バイトである。`<LT>` は 1 バイトとして数えられた。`<Up>` の 21,824 バイトは 5,456 個分で、1 個を 3 バイトとすると 16,368 バイトになる。
+- nvim がまだ読んでいない入力は、同じ上限を分け合う。上限に達した後の `nvim_input` は、何も受け付けない。
+
+GUI が `nvim_input` で送るのは、キーと `insertText` の文字列だけである。貼り付けは `<D-v>` として送り、init.lua が `nvim_paste` に割り当てる ([philosophy.md のやらないこと](philosophy.md#やらないこと))。
+
+- 1 回のキーは、展開すると数バイトである。人が打つ速さで上限に届くには、nvim が入力を読まない間に、数千回キーを打つ必要がある。
+- 1 回の `insertText` で上限に届くには、ひらがなで 5,456 文字が要る。GUI の使い方で、これより長い確定が届く経路は見つかっていない。
+
+GUI は、受け付けなかった分を送り直さない。
+
+- 送り直すには、受け付けなかった分を持ち、返事を待ってから送る。その間に押されたキーも、その後ろに並べる。
+- 返事を待つ間に送る `SetFocus` や `TryResize` は、並べたキーより先に nvim に届く。キーとの順序が、今と変わる。
+- 届く経路が見つかっていない問題のために、この順序を変えない。[philosophy.md の原則](philosophy.md#原則) の 5 に合わせる。長い `insertText` が届く経路が見つかったら、送り直しを作る。
 
 ## 出典
 

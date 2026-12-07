@@ -614,6 +614,42 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
+    /// D61.
+    #[test]
+    fn the_gui_autocmds_do_not_apply_the_modeline_again() {
+        let dir = dir("modeline");
+        let text = dir.join("a.txt");
+        fs::write(&text, "vim: ts=3\n").unwrap();
+        let png = dir.join("a.png");
+        red_png(&png, (2, 2), None);
+        let png = png.to_str().unwrap().to_owned();
+        let define = "lua vim.api.nvim_create_autocmd('User', { pattern = { 'NeovimGuiOpen', \
+                      'NeovimGuiImage' }, nested = true, callback = function(ev) \
+                      if ev.match == 'NeovimGuiOpen' then \
+                      vim.cmd.edit(ev.data.paths[1]) vim.bo.tabstop = 5 end end })";
+        let mut h = Harness::start_with(&["-c", define], (40, 8));
+        h.next_flush("the first flush", Instant::now() + WAIT);
+        let tabstop = |h: &mut Harness, name: &str| {
+            h.send(Request::Command(format!(
+                "lua vim.api.nvim_buf_set_lines(0, 0, 0, false, {{ '{name} ' .. vim.bo.tabstop }})"
+            )));
+            h.flush_until(name, |ui| row(ui, 0).starts_with(name));
+            row(&h.session.ui, 0).trim_end().to_owned()
+        };
+
+        h.send(Request::Open(vec![text.to_str().unwrap().to_owned()]));
+        assert_eq!(tabstop(&mut h, "open"), "open 5");
+
+        h.send(Request::Command("set tabstop=6".to_owned()));
+        h.notify(
+            &format!("vim.rpcnotify(chan, 'neovim_gui_image_load', 1, {png:?})"),
+            image::Notification::Load { id: 1, path: png },
+        );
+        h.hand_loaded(1);
+        assert_eq!(tabstop(&mut h, "image"), "image 6");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
     /// R8.3, D42.
     #[test]
     fn open_at_launch_reaches_the_autocmd_that_init_defines_later() {

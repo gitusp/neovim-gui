@@ -176,6 +176,7 @@ pub fn encode(id: u32, request: &Request) -> Vec<u8> {
         let opts = vec![
             (str("pattern"), str("NeovimGuiImage")),
             (str("data"), Value::Map(data)),
+            (str("modeline"), Value::Bool(false)),
         ];
         ("nvim_exec_autocmds", vec![str("User"), Value::Map(opts)])
     };

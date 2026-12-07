@@ -542,7 +542,7 @@ CONFIRM_MODES = ("cmdline_normal", "r?")
 
 
 def image_reply(data):
-    return ("nvim_exec_autocmds", ["User", {"pattern": "NeovimGuiImage", "data": data}])
+    return ("nvim_exec_autocmds", ["User", {"pattern": "NeovimGuiImage", "data": data, "modeline": False}])
 
 
 # The method and params that each kind of step sends, from the value written in the step.
