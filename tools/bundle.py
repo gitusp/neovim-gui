@@ -48,10 +48,9 @@ def main() -> int:
     if result.returncode != 0:
         return 1
     # cargo builds one executable for each entry of build.target.
-    # Split only at "\n": splitlines() also splits at a U+2028 inside a path.
     executables = [
         Path(m["executable"])
-        for m in map(json.loads, filter(None, result.stdout.split("\n")))
+        for m in map(json.loads, result.stdout.splitlines())
         if m["reason"] == "compiler-artifact" and m["target"]["kind"] == ["bin"]
     ]
     for executable in executables:

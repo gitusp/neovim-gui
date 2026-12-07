@@ -5,7 +5,7 @@ use neovim_gui_core::scale;
 use neovim_gui_core::ui::{CursorShape, Ui};
 use unicode_width::UnicodeWidthChar;
 
-use crate::frame::{Cell, Glyphs, Instance, Metrics, Style, cursor_rect, glyph, text};
+use crate::frame::{Cell, Glyphs, Instance, Metrics, RunRows, Style, cursor_rect, glyph, text};
 
 /// The marked text that the input method has not committed yet.
 #[derive(Clone, Debug, PartialEq)]
@@ -71,14 +71,7 @@ impl Anchor {
 impl RunCursor {
     /// The cursor's span over the run's two rows, in pixels.
     fn span(&self, metrics: &Metrics) -> [f32; 4] {
-        let [x, y, _, height] = Cell::at(metrics, self.row, self.col).rect(false);
-        let left = x + self.left as f32;
-        [
-            left,
-            y - height,
-            (self.right - self.left) as f32,
-            2.0 * height,
-        ]
+        RunRows::of(metrics, self.row, self.col, self.reserved).span(self.left, self.right)
     }
 }
 
@@ -243,6 +236,7 @@ pub fn overlay(
     };
     let row = anchor.cursor.0;
     let (fg, bg) = anchor.colors;
+    let regular = Style::regular(metrics);
     let mut instances = Vec::new();
     let mut texts = Vec::new();
     let mut lines = Vec::new();
@@ -250,7 +244,6 @@ pub fn overlay(
         let span = Cell::at(metrics, row, piece.col).rect(piece.width == 2);
         let [x, y, width, _] = span;
         instances.push(Instance::solid(span, bg));
-        let regular = Style::regular(metrics);
         text(metrics, glyphs, &piece.text, regular, span, fg, &mut texts);
         let underline = [
             x,
@@ -270,12 +263,11 @@ pub fn overlay(
     let wide = piece.is_some_and(|piece| piece.width == 2);
     let span = Cell::at(metrics, row, col).rect(wide);
     // The cursor swaps the preedit's colors.
-    let cell = (metrics.cell.0 as f32, metrics.cell.1 as f32);
-    instances.push(Instance::solid(cursor_rect(anchor.shape, span, cell), fg));
+    let cursor = cursor_rect(anchor.shape, span, metrics);
+    instances.push(Instance::solid(cursor, fg));
     if anchor.shape == CursorShape::Block
         && let Some(piece) = piece
     {
-        let regular = Style::regular(metrics);
         text(
             metrics,
             glyphs,
@@ -330,8 +322,8 @@ fn overlay_scaled(
     if !scaled.fits(span) {
         return instances;
     }
-    let cell = (metrics.cell.0 as f32, metrics.cell.1 as f32);
-    instances.push(Instance::solid(cursor_rect(anchor.shape, span, cell), fg));
+    let cursor = cursor_rect(anchor.shape, span, metrics);
+    instances.push(Instance::solid(cursor, fg));
     if anchor.shape == CursorShape::Block
         && let Some(piece) = piece
     {

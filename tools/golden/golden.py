@@ -26,7 +26,6 @@ CMDTYPE_HOOK = ROOT / "crates" / "core" / "src" / "cmdtype_hook.lua"
 OPEN = ROOT / "crates" / "core" / "src" / "open.lua"
 NVIM = "nvim"
 CLEAN = ["--clean", "-n", "-i", "NONE"]
-NVIM_ARGS = ["--embed", *CLEAN, "--cmd", "set shell=/bin/sh shortmess+=I"]
 
 # A step is over once nvim has answered the step's request, has written only
 # whole messages, and then writes nothing for QUIET seconds. Measured on nvim
@@ -199,10 +198,7 @@ def _map(buf, pos, n):
 def unpack_all(buf):
     pos, out = 0, []
     while pos < len(buf):
-        try:
-            obj, pos = unpack(buf, pos)
-        except Incomplete:
-            raise Fail(f"truncated msgpack at byte {pos} of {len(buf)}")
+        obj, pos = unpack(buf, pos)
         out.append(obj)
     return out
 
@@ -213,12 +209,12 @@ def unpack_all(buf):
 class Nvim:
     """One nvim --embed process. Keeps every byte it wrote and every byte written to it, in order."""
 
-    def __init__(self, args, headless=False):
+    def __init__(self, args):
         self.tmp = tempfile.TemporaryDirectory(prefix="golden-nvim-")
         home = Path(self.tmp.name)
         env = {
-            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-            "HOME": os.environ.get("HOME", str(home)),
+            "PATH": os.environ["PATH"],
+            "HOME": os.environ["HOME"],
             "TMPDIR": str(home),
             "LANG": "en_US.UTF-8",
             "LC_ALL": "en_US.UTF-8",
@@ -227,10 +223,8 @@ class Nvim:
         for name in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"):
             env[name] = str(home / name.lower())
         self.stderr = open(home / "stderr", "w+b")
-        argv = [NVIM, *NVIM_ARGS, *(["--headless"] if headless else []), *args]
-        self.proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        self.proc = subprocess.Popen([NVIM, "--embed", *CLEAN, *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=self.stderr, cwd="/", env=env, bufsize=0)
-        self.fd = self.proc.stdout.fileno()
         self.data = bytearray()
         self.sent = bytearray()
         self.parsed = 0
@@ -242,12 +236,9 @@ class Nvim:
         return self
 
     def __exit__(self, *exc):
-        self.close()
-
-    def close(self):
         if self.proc.poll() is None:
             try:
-                self.notify("nvim_command", "qa!")
+                self._send([2, "nvim_command", ["qa!"]])
                 self.proc.wait(timeout=5)
             except (Fail, OSError, subprocess.TimeoutExpired):
                 self.proc.terminate()
@@ -275,19 +266,16 @@ class Nvim:
         self._send([0, msgid, method, list(params)])
         return msgid
 
-    def notify(self, method, *params):
-        self._send([2, method, list(params)])
-
     def _stderr(self):
         self.stderr.seek(0)
         return self.stderr.read().decode("utf-8", "replace").strip() or "(no stderr)"
 
     def _read(self, timeout):
         """Read what nvim wrote within timeout seconds. Returns False on timeout."""
-        ready, _, _ = select.select([self.fd], [], [], max(0.0, timeout))
+        ready, _, _ = select.select([self.proc.stdout], [], [], max(0.0, timeout))
         if not ready:
             return False
-        chunk = os.read(self.fd, 1 << 16)
+        chunk = self.proc.stdout.read(1 << 16)
         if not chunk:
             raise Fail(f"nvim exited: {self._stderr()}")
         self.data += chunk
@@ -399,7 +387,7 @@ class Replay:
     def on_grid_clear(self, grid):
         self.cells = [[(" ", 0)] * self.cols for _ in range(self.rows)]
 
-    def on_grid_line(self, grid, row, col, cells, wrap=None):
+    def on_grid_line(self, grid, row, col, cells, wrap):
         hl = 0
         line = self.cells[row]
         for cell in cells:
@@ -466,7 +454,7 @@ class Replay:
 
     def names(self, row, col):
         info = self.info.get(self.cells[row][col][1]) or []
-        return [item.get("hi_name", "") for item in info if isinstance(item, dict)]
+        return [item.get("hi_name", "") for item in info]
 
     def image(self, row, col):
         return IMAGE_NAME in self.names(row, col)
@@ -493,9 +481,6 @@ class Replay:
             return "none"
         numbers = [high * MARK_BASE + low for high, low in zip(digits[0::2], digits[1::2])]
         return numbers if numbers[2] < numbers[3] else "none"
-
-    def row_text(self, r):
-        return [text for text, _ in self.cells[r]]
 
     def attr(self, row, col, name):
         rgb = self.hl.get(self.cells[row][col][1], {})
@@ -558,21 +543,15 @@ STEP_REQUESTS = {
 COLOR_FIELDS = ("foreground", "background", "special")
 FLAG_FIELDS = ("bold", "italic", "underline", "undercurl", "strikethrough", "reverse", "dim", "conceal", "overline")
 # The rgb_attr keys that a flag reads, where spec.md (core の公開 API) reads more than its own key.
+FLAG_KEYS = {"underline": ("underline", "underdouble", "underdotted", "underdashed"), "reverse": ("reverse", "standout")}
 # The group names that mark a scale: the prefix and 3 digits, or the prefix and Pad (spec.md, 倍率の印).
 SCALE_PREFIX = "NeovimGuiScale"
 SCALE_PERCENTS = set(range(50, 100)) | set(range(101, 201))
-FLAG_KEYS = {"underline": ("underline", "underdouble", "underdotted", "underdashed"), "reverse": ("reverse", "standout")}
 IMAGE_NAME = "NeovimGuiImage"
 FIRST_MARK = 0x300
 MARK_BASE = 112
 IMAGE_METHODS = ("neovim_gui_image_load", "neovim_gui_image_unload")
 IMAGE_IDS = range(MARK_BASE * MARK_BASE)
-
-
-def screen_text(cols, rows, cursor, mode, cmdtype, guifont, linespace, grid):
-    head = [f"size {cols}x{rows}", f"cursor {cursor[0]} {cursor[1]}", f"mode {mode}", f"cmdtype {cmdtype}",
-            f"guifont {guifont}", f"linespace {linespace}", "--"]
-    return "\n".join(head + ["|" + "".join(row) + "|" for row in grid]) + "\n"
 
 
 def step_request(step):
@@ -615,29 +594,23 @@ def image_notification(msg):
 def check_probe(probe, replay):
     """Hand-written probes must match what nvim sent. Returns a list of mismatches."""
     errors = []
-    if "title" in probe and replay.title != probe["title"]:
-        errors.append(f"title: probe {probe['title']!r}, nvim {replay.title!r}")
-    if "cursor_shape" in probe and replay.cursor_shape() != probe["cursor_shape"]:
-        errors.append(f"cursor_shape: probe {probe['cursor_shape']!r}, nvim {replay.cursor_shape()!r}")
-    if "cursor_blend" in probe and replay.cursor_blend() != probe["cursor_blend"]:
-        errors.append(f"cursor_blend: probe {probe['cursor_blend']!r}, nvim {replay.cursor_blend()!r}")
+    whole = {"title": replay.title, "cursor_shape": replay.cursor_shape(), "cursor_blend": replay.cursor_blend()}
+    for field, got in whole.items():
+        if field in probe and got != probe[field]:
+            errors.append(f"{field}: probe {probe[field]!r}, nvim {got!r}")
     for field in ("scale", "image", "piece"):
         if field in probe:
             got = getattr(replay, field)(probe["row"], probe["col"])
             if got != probe[field]:
                 errors.append(f"{field} at {probe['row']},{probe['col']}: probe {probe[field]!r}, nvim {got!r}")
-    if "default_colors" in probe and list(replay.default_colors or ()) != probe["default_colors"]:
+    if "default_colors" in probe and list(replay.default_colors) != probe["default_colors"]:
         errors.append(f"default_colors: probe {probe['default_colors']}, nvim {replay.default_colors}")
-    fields = [f for f in COLOR_FIELDS + FLAG_FIELDS if f in probe]
-    if fields:
-        row, col = probe["row"], probe["col"]
-        for field in fields:
-            want = probe[field]
-            if field in COLOR_FIELDS and want == "none":
-                want = None
-            got = replay.attr(row, col, field)
+    for field in COLOR_FIELDS + FLAG_FIELDS:
+        if field in probe:
+            want = None if field in COLOR_FIELDS and probe[field] == "none" else probe[field]
+            got = replay.attr(probe["row"], probe["col"], field)
             if got != want:
-                errors.append(f"{field} at {row},{col}: probe {want!r}, nvim {got!r}")
+                errors.append(f"{field} at {probe['row']},{probe['col']}: probe {want!r}, nvim {got!r}")
     return errors
 
 
@@ -655,7 +628,7 @@ def record_scenario(name):
         notifications[n["step"]] += n["expect"]
     files = {}
     replay = Replay()
-    with Nvim(sc.get("args", [])) as nv:
+    with Nvim(["--cmd", "set shell=/bin/sh shortmess+=I", *sc.get("args", [])]) as nv:
         start = 0
         for index, (method, params) in enumerate(steps):
             try:
@@ -684,11 +657,12 @@ def record_scenario(name):
             except Fail as e:
                 raise Fail(f"step {index:02}: {e}")
             cursor = replay.cursor if replay.mode.startswith("cmdline_") else (oracle["row"], oracle["col"])
+            head = [f"size {oracle['columns']}x{oracle['lines']}", f"cursor {cursor[0]} {cursor[1]}", f"mode {replay.mode}",
+                    f"cmdtype {oracle['cmdtype']}", f"guifont {oracle['guifont']}", f"linespace {oracle['linespace']}", "--"]
+            screen = "\n".join(head + ["|" + "".join(row) + "|" for row in oracle["grid"]]) + "\n"
             files[f"{index:02}.msgpack"] = data
             files[f"{index:02}.sent.msgpack"] = sent
-            files[f"{index:02}.screen"] = screen_text(
-                oracle["columns"], oracle["lines"], cursor, replay.mode, oracle["cmdtype"],
-                oracle["guifont"], oracle["linespace"], oracle["grid"]).encode()
+            files[f"{index:02}.screen"] = screen.encode()
     return files
 
 
@@ -698,7 +672,7 @@ def compare(replay, oracle):
     if (replay.cols, replay.rows) != size:
         return [f"size: replay {replay.cols}x{replay.rows}, nvim {size[0]}x{size[1]}"]
     for r in range(replay.rows):
-        got, want = replay.row_text(r), oracle["grid"][r]
+        got, want = [text for text, _ in replay.cells[r]], oracle["grid"][r]
         if got != want:
             col = next(c for c in range(replay.cols) if got[c] != want[c])
             errors.append(f"row {r} col {col}: replay {got[col]!r}, nvim {want[col]!r}")
@@ -756,7 +730,7 @@ def check_key(nv, key):
 
 def check_text(expect, original):
     """Type expect in insert mode on an empty buffer. The line must equal original."""
-    with Nvim([], headless=True) as nv:
+    with Nvim(["--headless"]) as nv:
         nv.call("nvim_exec_lua", TEXT_SETUP, [])
         first = len(nv.msgs)
         for keys in ("i", expect, "<F35>"):
@@ -773,14 +747,14 @@ def check_text(expect, original):
 
 def key_expectations():
     keys = load_toml(GOLDEN / "keys.toml")
-    found = [(f"keys.toml {k['name']}", k["expect"]) for k in keys.get("key", []) if "expect" in k]
+    found = [(f"keys.toml {k['name']}", k["expect"]) for k in keys["key"] if "expect" in k]
     cases = load_toml(GOLDEN / "input.toml")
-    for case in cases.get("case", []):
-        for step in case.get("step", []):
-            for effect in step.get("expect", []):
+    for case in cases["case"]:
+        for step in case["step"]:
+            for effect in step["expect"]:
                 if "send_key" in effect:
                     found.append((f"input.toml {case['name']}", effect["send_key"]))
-    texts = [(f"keys.toml {t['name']}", t["input"], t["expect"]) for t in keys.get("text", [])]
+    texts = [(f"keys.toml {t['name']}", t["input"], t["expect"]) for t in keys["text"]]
     return found, texts
 
 
@@ -854,8 +828,7 @@ def diff_files(name, fresh, committed):
 def cmd_check():
     errors = []
     version = nvim_version()
-    version_file = GOLDEN / "NVIM_VERSION"
-    committed = version_file.read_text().strip() if version_file.exists() else "(missing)"
+    committed = (GOLDEN / "NVIM_VERSION").read_text().strip()
     if committed != version:
         errors.append(f"NVIM_VERSION is {committed!r} but nvim is {version!r}")
 
@@ -875,7 +848,7 @@ def cmd_check():
     print(f"redraw: {len(recorded)}/{len(names)} scenarios recorded, {len(redraw_errors)} file differences")
 
     keys, texts = key_expectations()
-    with Nvim([], headless=True) as nv:
+    with Nvim(["--headless"]) as nv:
         key_errors = [f"{where}: {e}" for where, key in keys if (e := check_key(nv, key))]
     print(f"keys: {len(keys) - len(key_errors)}/{len(keys)} key strings round-trip through nvim")
     text_errors = [f"{where}: {e}" for where, original, expect in texts if (e := check_text(expect, original))]
@@ -899,13 +872,10 @@ def main():
             cmd_record(args.scenario)
         else:
             cmd_check()
-    except Fail as e:
-        sys.stdout.flush()
-        print(f"golden.py {args.command}: {e}", file=sys.stderr)
-        return 1
     except Exception as e:
         sys.stdout.flush()
-        print(f"golden.py {args.command}: {type(e).__name__}: {e}", file=sys.stderr)
+        detail = e if isinstance(e, Fail) else f"{type(e).__name__}: {e}"
+        print(f"golden.py {args.command}: {detail}", file=sys.stderr)
         return 1
     return 0
 

@@ -18,8 +18,8 @@ pub enum Kind {
     Image = 3,
 }
 
-/// One quad. The layout matches `Instance` in the shader.
-#[repr(C)]
+/// One quad. The layout matches `Instance` in the shader. A float4 aligns that struct to 16 bytes.
+#[repr(C, align(16))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Instance {
     /// x, y, width, and height in pixels, from the top left of the drawable.
@@ -32,7 +32,6 @@ pub struct Instance {
     pub color: [f32; 4],
     pub kind: Kind,
     pub image: u32,
-    _pad: [u32; 2],
 }
 
 /// Where the atlas keeps one image.
@@ -356,7 +355,6 @@ fn piece(
         color: [1.0; 4],
         kind: Kind::Image,
         image: u32::from(piece.id),
-        _pad: [0; 2],
     })
 }
 
@@ -395,7 +393,7 @@ fn lines(
 }
 
 /// Where a run's two rows lie, in pixels (spec.md 「拡大の並び」).
-struct RunRows {
+pub struct RunRows {
     /// The run's left edge.
     x: f32,
     /// The top of the reserved row. A run without one draws from there too, then cuts.
@@ -406,19 +404,20 @@ struct RunRows {
 }
 
 impl RunRows {
-    fn of(run: &Run, metrics: &Metrics) -> RunRows {
-        let cell = Cell::at(metrics, run.row, run.col);
+    /// The rows of a run whose own row is `row` and whose first column is `col`.
+    pub fn of(metrics: &Metrics, row: u16, col: u16, reserved: bool) -> RunRows {
+        let cell = Cell::at(metrics, row, col);
         RunRows {
             x: cell.x,
             top: cell.y - cell.height,
             height: 2.0 * cell.height,
-            cut: (!run.reserved).then_some((cell.y, cell.y + cell.height)),
+            cut: (!reserved).then_some((cell.y, cell.y + cell.height)),
         }
     }
 
     /// The rect from `left` to `right` pixels after the run's left edge, over both rows.
-    fn span(&self, left: u32, right: u32) -> [f32; 4] {
-        let width = right.saturating_sub(left) as f32;
+    pub fn span(&self, left: u32, right: u32) -> [f32; 4] {
+        let width = (right - left) as f32;
         [self.x + left as f32, self.top, width, self.height]
     }
 
@@ -447,7 +446,7 @@ impl RunRows {
 /// A run's backgrounds, glyphs, and lines over its two rows (spec.md 「並びを描く」).
 fn draw_run(ui: &Ui, metrics: &Metrics, glyphs: &mut impl Glyphs, run: &Run, out: &mut Layers) {
     let (fg, bg, _) = ui.default_colors();
-    let rows = RunRows::of(run, metrics);
+    let rows = RunRows::of(metrics, run.row, run.col, run.reserved);
     let at = metrics.run_lines(run.percent);
     let mut layers = Layers::default();
     for c in &run.chars {
@@ -516,14 +515,13 @@ fn cursor(ui: &Ui, layout: &Layout, metrics: &Metrics, glyphs: &mut impl Glyphs)
         }
     };
     let shape = ui.cursor_shape();
-    let cell_size = (metrics.cell.0 as f32, metrics.cell.1 as f32);
     let redraws_text = shape == CursorShape::Block && !hl.conceal && !hl.image;
     if let Some(span) = layout.cursor {
         let run = &layout.runs[span.run];
-        let rows = RunRows::of(run, metrics);
+        let rows = RunRows::of(metrics, run.row, run.col, run.reserved);
         let rect = rows.span(span.left, span.right);
         let mut instances = vec![Instance::solid(
-            cursor_rect(shape, rect, cell_size),
+            cursor_rect(shape, rect, metrics),
             cursor_bg,
         )];
         if redraws_text && span.char.is_some() {
@@ -540,7 +538,7 @@ fn cursor(ui: &Ui, layout: &Layout, metrics: &Metrics, glyphs: &mut impl Glyphs)
     }
     let span = Cell::at(metrics, row, col).rect(wide(ui, (row, col)));
     let mut instances = vec![Instance::solid(
-        cursor_rect(shape, span, cell_size),
+        cursor_rect(shape, span, metrics),
         cursor_bg,
     )];
     if redraws_text {
@@ -559,20 +557,20 @@ fn cursor(ui: &Ui, layout: &Layout, metrics: &Metrics, glyphs: &mut impl Glyphs)
 }
 
 /// The part of `span` that a cursor of `shape` covers. Horizontal and Vertical take their share
-/// of one cell's height and width, `cell` (spec.md 「カーソル」, 「並びの上のカーソル」).
+/// of one cell's height and width (spec.md 「カーソル」, 「並びの上のカーソル」).
 pub fn cursor_rect(
     shape: CursorShape,
     [x, y, width, height]: [f32; 4],
-    (cell_width, cell_height): (f32, f32),
+    metrics: &Metrics,
 ) -> [f32; 4] {
-    let percent = |length: f32, n: u8| (length * f32::from(n) / 100.0).round().max(1.0);
+    let percent = |length: u32, n: u8| (length as f32 * f32::from(n) / 100.0).round().max(1.0);
     match shape {
         CursorShape::Block => [x, y, width, height],
         CursorShape::Horizontal(n) => {
-            let h = percent(cell_height, n);
+            let h = percent(metrics.cell.1, n);
             [x, y + height - h, width, h]
         }
-        CursorShape::Vertical(n) => [x, y, percent(cell_width, n), height],
+        CursorShape::Vertical(n) => [x, y, percent(metrics.cell.0, n), height],
     }
 }
 
@@ -584,7 +582,6 @@ impl Instance {
             color: rgba(color),
             kind: Kind::Solid,
             image: 0,
-            _pad: [0; 2],
         }
     }
 }
@@ -667,7 +664,7 @@ pub fn glyph(
     span: [f32; 4],
     color: u32,
 ) -> Option<Instance> {
-    if text.is_empty() || text == " " {
+    if text == " " {
         return None;
     }
     let glyph = glyphs.glyph(text, style.bold, style.italic, style.percent)?;
@@ -1070,7 +1067,6 @@ fn place(glyph: &Glyph, baseline: i32, [x, y, width, _]: [f32; 4], color: u32) -
         color: rgba(color),
         kind: if glyph.color { Kind::Color } else { Kind::Mask },
         image: 0,
-        _pad: [0; 2],
     }
 }
 

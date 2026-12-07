@@ -122,12 +122,10 @@ impl Gpu {
     }
 }
 
-type Textures = HashMap<u32, Retained<ProtocolObject<dyn MTLTexture>>>;
-
 struct Built {
     frame: Frame,
     anchor: Anchor,
-    textures: Textures,
+    textures: HashMap<u32, Retained<ProtocolObject<dyn MTLTexture>>>,
 }
 
 pub struct Renderer {
@@ -162,17 +160,17 @@ impl Renderer {
 
     /// Rasterizes glyphs for the new font from the next frame on (R5.3).
     pub fn set_font(&mut self, font: &Font) {
-        self.atlas = Atlas::new(&self.gpu.device, font, self.atlas.scale());
+        self.atlas = Atlas::new(&self.gpu.device, font, self.atlas.scale);
         self.frame = None;
     }
 
     /// Returns false when `scale` is the one in use already (R5.6).
     pub fn set_scale(&mut self, scale: f64) -> bool {
-        if scale == self.atlas.scale() {
+        if scale == self.atlas.scale {
             return false;
         }
         self.layer.setContentsScale(scale);
-        self.atlas = Atlas::new(&self.gpu.device, self.atlas.font(), scale);
+        self.atlas = Atlas::new(&self.gpu.device, &self.atlas.font, scale);
         self.frame = None;
         true
     }
@@ -190,7 +188,7 @@ impl Renderer {
         let metrics = self.atlas.metrics;
         let layout = scale::layout(ui, metrics.cell.0);
         let anchor = Anchor::of(ui, &layout);
-        let scale = self.atlas.scale();
+        let scale = self.atlas.scale;
         let natural_px = |id| {
             let (width, height) = images.get(id)?.natural;
             Some((width * scale, height * scale))
@@ -259,7 +257,7 @@ impl Renderer {
 
     fn present(&mut self, overlay: Option<&[Instance]>) {
         let bounds = self.layer.bounds().size;
-        let scale = self.atlas.scale();
+        let scale = self.atlas.scale;
         let size = CGSize::new(
             (bounds.width * scale).round(),
             (bounds.height * scale).round(),
@@ -324,12 +322,12 @@ impl Renderer {
                     size_of_val(&uniforms),
                     1,
                 );
-                encoder.setFragmentTexture_atIndex(Some(self.atlas.texture()), 0);
+                encoder.setFragmentTexture_atIndex(Some(&self.atlas.texture), 0);
             }
             for draw in frame::draws(parts.into_iter().flatten()) {
                 let texture = match draw.texture {
                     frame::Texture::Image(id) => &built.textures[&id],
-                    frame::Texture::Atlas => self.atlas.texture(),
+                    frame::Texture::Atlas => &self.atlas.texture,
                 };
                 let range = draw.instances;
                 // SAFETY: the range lies inside the `count` instances of the buffer.

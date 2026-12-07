@@ -215,10 +215,6 @@ fn forward(inbox: &Arc<Inbox>, activate: bool, output: Output) {
             let (answered, command) =
                 with_app(|app| (app.session.answered(), app.session.nvim.command.clone()));
             if !answered {
-                let status = match status {
-                    Ok(status) => status.to_string(),
-                    Err(err) => format!("a status that cannot be read ({err})"),
-                };
                 fail(
                     &format!(
                         "{command} ended with {status} before nvim answered. Run it in a \
