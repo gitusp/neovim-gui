@@ -418,7 +418,7 @@ impl RunRows {
 
     /// The rect from `left` to `right` pixels after the run's left edge, over both rows.
     fn span(&self, left: u32, right: u32) -> [f32; 4] {
-        let width = right.saturating_sub(left) as f32;
+        let width = (right - left) as f32;
         [self.x + left as f32, self.top, width, self.height]
     }
 
@@ -667,7 +667,7 @@ pub fn glyph(
     span: [f32; 4],
     color: u32,
 ) -> Option<Instance> {
-    if text.is_empty() || text == " " {
+    if text == " " {
         return None;
     }
     let glyph = glyphs.glyph(text, style.bold, style.italic, style.percent)?;
