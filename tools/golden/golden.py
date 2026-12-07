@@ -247,7 +247,7 @@ class Nvim:
     def close(self):
         if self.proc.poll() is None:
             try:
-                self.notify("nvim_command", "qa!")
+                self._send([2, "nvim_command", ["qa!"]])
                 self.proc.wait(timeout=5)
             except (Fail, OSError, subprocess.TimeoutExpired):
                 self.proc.terminate()
@@ -274,9 +274,6 @@ class Nvim:
         self.next_id += 1
         self._send([0, msgid, method, list(params)])
         return msgid
-
-    def notify(self, method, *params):
-        self._send([2, method, list(params)])
 
     def _stderr(self):
         self.stderr.seek(0)
@@ -494,9 +491,6 @@ class Replay:
         numbers = [high * MARK_BASE + low for high, low in zip(digits[0::2], digits[1::2])]
         return numbers if numbers[2] < numbers[3] else "none"
 
-    def row_text(self, r):
-        return [text for text, _ in self.cells[r]]
-
     def attr(self, row, col, name):
         rgb = self.hl.get(self.cells[row][col][1], {})
         if name in COLOR_FIELDS:
@@ -567,12 +561,6 @@ FIRST_MARK = 0x300
 MARK_BASE = 112
 IMAGE_METHODS = ("neovim_gui_image_load", "neovim_gui_image_unload")
 IMAGE_IDS = range(MARK_BASE * MARK_BASE)
-
-
-def screen_text(cols, rows, cursor, mode, cmdtype, guifont, linespace, grid):
-    head = [f"size {cols}x{rows}", f"cursor {cursor[0]} {cursor[1]}", f"mode {mode}", f"cmdtype {cmdtype}",
-            f"guifont {guifont}", f"linespace {linespace}", "--"]
-    return "\n".join(head + ["|" + "".join(row) + "|" for row in grid]) + "\n"
 
 
 def step_request(step):
@@ -684,11 +672,12 @@ def record_scenario(name):
             except Fail as e:
                 raise Fail(f"step {index:02}: {e}")
             cursor = replay.cursor if replay.mode.startswith("cmdline_") else (oracle["row"], oracle["col"])
+            head = [f"size {oracle['columns']}x{oracle['lines']}", f"cursor {cursor[0]} {cursor[1]}", f"mode {replay.mode}",
+                    f"cmdtype {oracle['cmdtype']}", f"guifont {oracle['guifont']}", f"linespace {oracle['linespace']}", "--"]
+            screen = "\n".join(head + ["|" + "".join(row) + "|" for row in oracle["grid"]]) + "\n"
             files[f"{index:02}.msgpack"] = data
             files[f"{index:02}.sent.msgpack"] = sent
-            files[f"{index:02}.screen"] = screen_text(
-                oracle["columns"], oracle["lines"], cursor, replay.mode, oracle["cmdtype"],
-                oracle["guifont"], oracle["linespace"], oracle["grid"]).encode()
+            files[f"{index:02}.screen"] = screen.encode()
     return files
 
 
@@ -698,7 +687,7 @@ def compare(replay, oracle):
     if (replay.cols, replay.rows) != size:
         return [f"size: replay {replay.cols}x{replay.rows}, nvim {size[0]}x{size[1]}"]
     for r in range(replay.rows):
-        got, want = replay.row_text(r), oracle["grid"][r]
+        got, want = [text for text, _ in replay.cells[r]], oracle["grid"][r]
         if got != want:
             col = next(c for c in range(replay.cols) if got[c] != want[c])
             errors.append(f"row {r} col {col}: replay {got[col]!r}, nvim {want[col]!r}")
