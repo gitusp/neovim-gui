@@ -3,10 +3,9 @@
 
     python3 tools/check_links.py
 
-A relative link must name a file that exists. A link that starts with / names a path from the
-repository root, as on GitHub. Its #anchor must match a heading of that file, turned into an id
-the way GitHub does it, without the -1 that GitHub adds to a repeated heading. Links with a scheme,
-such as https:, are not checked.
+A relative link must name a file that exists. Its #anchor must match a heading of that file,
+turned into an id the way GitHub does it, without the -1 that GitHub adds to a repeated heading.
+Links with a scheme, such as https:, are not checked.
 The k-th "## D<n>" heading of docs/decisions.md must be D<k>, so a repeated number, a gap, and a
 number out of order all fail. A heading must have a blank line before it, unless it is line 1.
 Prints every problem and exits 1 if there is one. Standard library only.
@@ -45,8 +44,7 @@ def prose_lines(text):
 def slug(heading):
     # GitHub keeps the letters, marks, numbers, connector punctuation, spaces, and hyphens of the
     # heading's text, lowercases it, and turns each space into a hyphen.
-    text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", heading).replace("`", "").lower()
-    kept = "".join(c for c in text if c in " -" or unicodedata.category(c)[0] in "LMN" or unicodedata.category(c) == "Pc")
+    kept = "".join(c for c in heading.lower() if c in " -" or unicodedata.category(c)[0] in "LMN" or unicodedata.category(c) == "Pc")
     return kept.replace(" ", "-")
 
 
@@ -69,8 +67,7 @@ def main():
                     continue
                 checked += 1
                 file_part, _, anchor = target.partition("#")
-                base = ROOT if file_part.startswith("/") else path.parent
-                dest = (base / file_part.lstrip("/")).resolve() if file_part else path
+                dest = (path.parent / file_part).resolve() if file_part else path
                 if not dest.exists():
                     problems.append(f"{where}: {target}: no such file")
                     continue
