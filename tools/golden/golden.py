@@ -214,8 +214,8 @@ class Nvim:
         self.tmp = tempfile.TemporaryDirectory(prefix="golden-nvim-")
         home = Path(self.tmp.name)
         env = {
-            "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
-            "HOME": os.environ.get("HOME", str(home)),
+            "PATH": os.environ["PATH"],
+            "HOME": os.environ["HOME"],
             "TMPDIR": str(home),
             "LANG": "en_US.UTF-8",
             "LC_ALL": "en_US.UTF-8",
@@ -751,14 +751,14 @@ def check_text(expect, original):
 
 def key_expectations():
     keys = load_toml(GOLDEN / "keys.toml")
-    found = [(f"keys.toml {k['name']}", k["expect"]) for k in keys.get("key", []) if "expect" in k]
+    found = [(f"keys.toml {k['name']}", k["expect"]) for k in keys["key"] if "expect" in k]
     cases = load_toml(GOLDEN / "input.toml")
-    for case in cases.get("case", []):
-        for step in case.get("step", []):
-            for effect in step.get("expect", []):
+    for case in cases["case"]:
+        for step in case["step"]:
+            for effect in step["expect"]:
                 if "send_key" in effect:
                     found.append((f"input.toml {case['name']}", effect["send_key"]))
-    texts = [(f"keys.toml {t['name']}", t["input"], t["expect"]) for t in keys.get("text", [])]
+    texts = [(f"keys.toml {t['name']}", t["input"], t["expect"]) for t in keys["text"]]
     return found, texts
 
 
@@ -832,8 +832,7 @@ def diff_files(name, fresh, committed):
 def cmd_check():
     errors = []
     version = nvim_version()
-    version_file = GOLDEN / "NVIM_VERSION"
-    committed = version_file.read_text().strip() if version_file.exists() else "(missing)"
+    committed = (GOLDEN / "NVIM_VERSION").read_text().strip()
     if committed != version:
         errors.append(f"NVIM_VERSION is {committed!r} but nvim is {version!r}")
 
