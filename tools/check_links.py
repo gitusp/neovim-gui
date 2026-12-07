@@ -5,7 +5,8 @@
 
 A relative link must name a file that exists. A link that starts with / names a path from the
 repository root, as on GitHub. Its #anchor must match a heading of that file, turned into an id
-the way GitHub does it. Links with a scheme, such as https:, are not checked.
+the way GitHub does it, without the -1 that GitHub adds to a repeated heading. Links with a scheme,
+such as https:, are not checked.
 The k-th "## D<n>" heading of docs/decisions.md must be D<k>, so a repeated number, a gap, and a
 number out of order all fail. A heading must have a blank line before it, unless it is line 1.
 Prints every problem and exits 1 if there is one. Standard library only.
@@ -51,17 +52,7 @@ def slug(heading):
 
 @functools.cache
 def anchors(path):
-    seen = {}
-    out = set()
-    for _, line in prose_lines(path.read_text()):
-        match = HEADING.match(line)
-        if not match:
-            continue
-        base = slug(match.group(2))
-        count = seen.get(base, 0)
-        seen[base] = count + 1
-        out.add(base if count == 0 else f"{base}-{count}")
-    return out
+    return {slug(match.group(2)) for _, line in prose_lines(path.read_text()) if (match := HEADING.match(line))}
 
 
 def main():
