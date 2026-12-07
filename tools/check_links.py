@@ -11,6 +11,7 @@ number out of order all fail. A heading must have a blank line before it, unless
 Prints every problem and exits 1 if there is one. Standard library only.
 """
 
+import functools
 import re
 import subprocess
 import sys
@@ -48,6 +49,7 @@ def slug(heading):
     return kept.replace(" ", "-")
 
 
+@functools.cache
 def anchors(path):
     seen = {}
     out = set()
@@ -63,7 +65,7 @@ def anchors(path):
 
 
 def main():
-    problems, checked, cache = [], 0, {}
+    problems, checked = [], 0
     for path in markdown_files():
         text = path.read_text()
         lines = text.splitlines()
@@ -81,11 +83,8 @@ def main():
                 if not dest.exists():
                     problems.append(f"{where}: {target}: no such file")
                     continue
-                if anchor:
-                    if dest not in cache:
-                        cache[dest] = anchors(dest) if dest.suffix == ".md" else set()
-                    if anchor not in cache[dest]:
-                        problems.append(f"{where}: {target}: no heading with id {anchor!r}")
+                if anchor and anchor not in (anchors(dest) if dest.suffix == ".md" else ()):
+                    problems.append(f"{where}: {target}: no heading with id {anchor!r}")
     k = 0
     for number, line in prose_lines((ROOT / "docs/decisions.md").read_text()):
         if match := re.match(r"##\s+D(\d+)\b", line):
