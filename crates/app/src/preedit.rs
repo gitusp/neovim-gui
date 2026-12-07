@@ -243,6 +243,7 @@ pub fn overlay(
     };
     let row = anchor.cursor.0;
     let (fg, bg) = anchor.colors;
+    let regular = Style::regular(metrics);
     let mut instances = Vec::new();
     let mut texts = Vec::new();
     let mut lines = Vec::new();
@@ -250,7 +251,6 @@ pub fn overlay(
         let span = Cell::at(metrics, row, piece.col).rect(piece.width == 2);
         let [x, y, width, _] = span;
         instances.push(Instance::solid(span, bg));
-        let regular = Style::regular(metrics);
         text(metrics, glyphs, &piece.text, regular, span, fg, &mut texts);
         let underline = [
             x,
@@ -275,7 +275,6 @@ pub fn overlay(
     if anchor.shape == CursorShape::Block
         && let Some(piece) = piece
     {
-        let regular = Style::regular(metrics);
         text(
             metrics,
             glyphs,
