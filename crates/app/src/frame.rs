@@ -18,8 +18,8 @@ pub enum Kind {
     Image = 3,
 }
 
-/// One quad. The layout matches `Instance` in the shader.
-#[repr(C)]
+/// One quad. The layout matches `Instance` in the shader. A float4 aligns that struct to 16 bytes.
+#[repr(C, align(16))]
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Instance {
     /// x, y, width, and height in pixels, from the top left of the drawable.
@@ -32,7 +32,6 @@ pub struct Instance {
     pub color: [f32; 4],
     pub kind: Kind,
     pub image: u32,
-    _pad: [u32; 2],
 }
 
 /// Where the atlas keeps one image.
@@ -356,7 +355,6 @@ fn piece(
         color: [1.0; 4],
         kind: Kind::Image,
         image: u32::from(piece.id),
-        _pad: [0; 2],
     })
 }
 
@@ -584,7 +582,6 @@ impl Instance {
             color: rgba(color),
             kind: Kind::Solid,
             image: 0,
-            _pad: [0; 2],
         }
     }
 }
@@ -1070,7 +1067,6 @@ fn place(glyph: &Glyph, baseline: i32, [x, y, width, _]: [f32; 4], color: u32) -
         color: rgba(color),
         kind: if glyph.color { Kind::Color } else { Kind::Mask },
         image: 0,
-        _pad: [0; 2],
     }
 }
 
