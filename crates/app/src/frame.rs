@@ -481,10 +481,10 @@ fn draw_run(ui: &Ui, metrics: &Metrics, glyphs: &mut impl Glyphs, run: &Run, out
     // From the last char's span to the run's last cell, the last char's background goes on.
     if let Some(last) = run.chars.last() {
         let colors = Colors::of(ui.hl(run.row, last.col), (fg, bg));
-        let [x, y, _, height] = rows.span(last.right, last.right);
+        let x = rows.x + last.right as f32;
         let end = Cell::at(metrics, run.row, run.end).x;
         if end > x && colors.bg != bg {
-            let fill = Instance::solid([x, y, end - x, height], colors.bg);
+            let fill = Instance::solid([x, rows.top, end - x, rows.height], colors.bg);
             layers.backgrounds.push(fill);
         }
     }
@@ -583,17 +583,6 @@ impl Instance {
             atlas: [0.0; 4],
             color: rgba(color),
             kind: Kind::Solid,
-            image: 0,
-            _pad: [0; 2],
-        }
-    }
-
-    fn image(rect: [f32; 4], glyph: &Glyph, color: u32) -> Instance {
-        Instance {
-            rect,
-            atlas: glyph.atlas,
-            color: rgba(color),
-            kind: if glyph.color { Kind::Color } else { Kind::Mask },
             image: 0,
             _pad: [0; 2],
         }
@@ -1075,7 +1064,14 @@ fn place(glyph: &Glyph, baseline: i32, [x, y, width, _]: [f32; 4], color: u32) -
     let pen = x + ((f64::from(width) - glyph.advance) / 2.0).round() as f32;
     let x = pen + glyph.offset.0 as f32;
     let y = y + (baseline + glyph.offset.1) as f32;
-    Instance::image([x, y, glyph.atlas[2], glyph.atlas[3]], glyph, color)
+    Instance {
+        rect: [x, y, glyph.atlas[2], glyph.atlas[3]],
+        atlas: glyph.atlas,
+        color: rgba(color),
+        kind: if glyph.color { Kind::Color } else { Kind::Mask },
+        image: 0,
+        _pad: [0; 2],
+    }
 }
 
 /// A cell's colors after the defaults, reverse, and dim apply (spec.md 「色」).
