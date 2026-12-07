@@ -26,7 +26,6 @@ CMDTYPE_HOOK = ROOT / "crates" / "core" / "src" / "cmdtype_hook.lua"
 OPEN = ROOT / "crates" / "core" / "src" / "open.lua"
 NVIM = "nvim"
 CLEAN = ["--clean", "-n", "-i", "NONE"]
-NVIM_ARGS = ["--embed", *CLEAN, "--cmd", "set shell=/bin/sh shortmess+=I"]
 
 # A step is over once nvim has answered the step's request, has written only
 # whole messages, and then writes nothing for QUIET seconds. Measured on nvim
@@ -224,7 +223,7 @@ class Nvim:
         for name in ("XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME", "XDG_CACHE_HOME"):
             env[name] = str(home / name.lower())
         self.stderr = open(home / "stderr", "w+b")
-        self.proc = subprocess.Popen([NVIM, *NVIM_ARGS, *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        self.proc = subprocess.Popen([NVIM, "--embed", *CLEAN, *args], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                      stderr=self.stderr, cwd="/", env=env, bufsize=0)
         self.data = bytearray()
         self.sent = bytearray()
@@ -632,7 +631,7 @@ def record_scenario(name):
         notifications[n["step"]] += n["expect"]
     files = {}
     replay = Replay()
-    with Nvim(sc.get("args", [])) as nv:
+    with Nvim(["--cmd", "set shell=/bin/sh shortmess+=I", *sc.get("args", [])]) as nv:
         start = 0
         for index, (method, params) in enumerate(steps):
             try:
