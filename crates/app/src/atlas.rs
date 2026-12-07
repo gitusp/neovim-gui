@@ -95,8 +95,7 @@ impl Atlas {
             self.full |= glyph.is_none();
             glyph
         });
-        let keys = self.keys();
-        if glyph.is_none() && keys >= MAX_KEYS {
+        if glyph.is_none() && self.keys() >= MAX_KEYS {
             self.full = true;
             return Err(Full);
         }
