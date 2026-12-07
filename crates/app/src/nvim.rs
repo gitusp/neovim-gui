@@ -13,8 +13,8 @@ use neovim_gui_core::rpc::{self, Request};
 
 pub enum Output {
     Bytes(Vec<u8>),
-    /// The exit status of nvim's process, or why it cannot be read.
-    Exited(io::Result<ExitStatus>),
+    /// The exit status of nvim's process.
+    Exited(ExitStatus),
 }
 
 pub struct Nvim {
@@ -89,6 +89,7 @@ pub fn spawn(
             eprintln!("neovim-gui: cannot read nvim's stdout: {err}");
         }
         let status = reaped.lock().unwrap().wait();
+        let status = status.expect("only this Child reaps the shell's process");
         on_output(Output::Exited(status));
     });
 
@@ -432,9 +433,7 @@ mod tests {
     fn exited_carries_the_exit_status() {
         let (_nvim, output) = spawn_clean(&["--badflag"], Path::new(env!("CARGO_MANIFEST_DIR")));
         match output.recv_timeout(Duration::from_secs(10)) {
-            Ok(Output::Exited(status)) => {
-                assert_eq!(status.expect("the exit status").code(), Some(1));
-            }
+            Ok(Output::Exited(status)) => assert_eq!(status.code(), Some(1)),
             Ok(Output::Bytes(bytes)) => panic!("nvim wrote {} bytes", bytes.len()),
             Err(_) => panic!("no Exited within 10 s"),
         }
