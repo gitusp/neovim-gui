@@ -199,10 +199,7 @@ def _map(buf, pos, n):
 def unpack_all(buf):
     pos, out = 0, []
     while pos < len(buf):
-        try:
-            obj, pos = unpack(buf, pos)
-        except Incomplete:
-            raise Fail(f"truncated msgpack at byte {pos} of {len(buf)}")
+        obj, pos = unpack(buf, pos)
         out.append(obj)
     return out
 
