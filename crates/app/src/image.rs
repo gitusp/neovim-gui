@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::ffi::c_void;
 use std::fs::OpenOptions;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
@@ -14,8 +13,8 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2_core_foundation::{CFRetained, CFType, CGAffineTransform, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{
-    CGBitmapContextCreate, CGColorSpace, CGContext, CGImage, CGImageAlphaInfo,
-    CGImageByteOrderInfo, kCGColorSpaceSRGB,
+    CGBitmapContextCreate, CGBitmapContextGetData, CGBlendMode, CGColorSpace, CGContext, CGImage,
+    CGImageAlphaInfo, CGImageByteOrderInfo, kCGColorSpaceSRGB,
 };
 use objc2_foundation::{NSDictionary, NSNumber, NSString, NSURL};
 use objc2_metal::{
@@ -61,8 +60,19 @@ unsafe extern "C" {
 struct Decoded {
     width: usize,
     height: usize,
-    bgra: Vec<u8>,
+    /// CoreGraphics owns these bytes, because malloc can keep a freed `Vec` of this size resident
+    /// (decisions.md D63).
+    bitmap: CFRetained<CGContext>,
     natural: (f64, f64),
+}
+
+impl Decoded {
+    fn bgra(&self) -> &[u8] {
+        let data = CGBitmapContextGetData(Some(&self.bitmap));
+        // SAFETY: `bitmap` holds `height` rows of `width * 4` bytes until it drops, and nothing
+        // draws into it after `upright`.
+        unsafe { std::slice::from_raw_parts(data.cast::<u8>(), self.width * self.height * 4) }
+    }
 }
 
 fn read(path: &Path) -> Result<Decoded, String> {
@@ -100,12 +110,12 @@ fn read(path: &Path) -> Result<Decoded, String> {
     // SAFETY: the key is ImageIO's constant.
     let key = unsafe { kCGImagePropertyOrientation };
     let orientation = number(properties.as_deref(), key).map_or(1, |o| o.integerValue());
-    let (width, height, bgra) =
+    let (width, height, bitmap) =
         upright(&image, orientation).ok_or("CoreGraphics cannot draw the image")?;
     Ok(Decoded {
         width,
         height,
-        bgra,
+        bitmap,
         natural: natural_size(properties.as_deref(), orientation, (width, height)),
     })
 }
@@ -146,22 +156,21 @@ fn natural_size(
     )
 }
 
-fn upright(image: &CGImage, orientation: isize) -> Option<(usize, usize, Vec<u8>)> {
+fn upright(image: &CGImage, orientation: isize) -> Option<(usize, usize, CFRetained<CGContext>)> {
     let stored = (CGImage::width(Some(image)), CGImage::height(Some(image)));
     let (width, height) = if turns(orientation) {
         (stored.1, stored.0)
     } else {
         stored
     };
-    let mut bgra = vec![0; width * height * 4];
     // SAFETY: kCGColorSpaceSRGB is a valid color space name.
     let srgb = CGColorSpace::with_name(Some(unsafe { kCGColorSpaceSRGB }));
     let info = CGImageByteOrderInfo::Order32Little.0 | CGImageAlphaInfo::PremultipliedFirst.0;
-    // SAFETY: `bgra` holds `height` rows of `width * 4` bytes and outlives the context, which
-    // drops at the end of this function.
-    let context = unsafe {
+    // SAFETY: with no `data`, CoreGraphics allocates the bytes and frees them when the context
+    // drops.
+    let bitmap = unsafe {
         CGBitmapContextCreate(
-            bgra.as_mut_ptr().cast::<c_void>(),
+            std::ptr::null_mut(),
             width,
             height,
             8,
@@ -170,15 +179,16 @@ fn upright(image: &CGImage, orientation: isize) -> Option<(usize, usize, Vec<u8>
             info,
         )
     }?;
+    // CoreGraphics does not say that it clears the bytes, so the image replaces them.
+    CGContext::set_blend_mode(Some(&bitmap), CGBlendMode::Copy);
     let (w, h) = (stored.0 as f64, stored.1 as f64);
-    CGContext::concat_ctm(Some(&context), turn(orientation, w, h));
+    CGContext::concat_ctm(Some(&bitmap), turn(orientation, w, h));
     CGContext::draw_image(
-        Some(&context),
+        Some(&bitmap),
         CGRect::new(CGPoint::ZERO, CGSize::new(w, h)),
         Some(image),
     );
-    drop(context);
-    Some((width, height, bgra))
+    Some((width, height, bitmap))
 }
 
 /// The transform that draws an image of `w` x `h` stored pixels upright for the EXIF orientation
@@ -228,7 +238,7 @@ fn texture(
         texture.replaceRegion_mipmapLevel_withBytes_bytesPerRow(
             region,
             0,
-            NonNull::from(&image.bgra[..]).cast(),
+            NonNull::from(image.bgra()).cast(),
             image.width * 4,
         );
     }
@@ -505,7 +515,7 @@ pub(crate) mod tests {
 
     fn pixel(decoded: &Decoded, x: usize, y: usize) -> [u8; 4] {
         let at = (y * decoded.width + x) * 4;
-        decoded.bgra[at..at + 4].try_into().unwrap()
+        decoded.bgra()[at..at + 4].try_into().unwrap()
     }
 
     fn near(a: [u8; 4], b: [u8; 4], tolerance: u8) -> bool {
@@ -551,7 +561,7 @@ pub(crate) mod tests {
         let path = dir.join("alpha.png");
         png(&path, &pixels, &[]);
         let decoded = read(&path).unwrap();
-        assert_eq!(decoded.bgra, [0, 0, 128, 128, 200, 100, 50, 255]);
+        assert_eq!(decoded.bgra(), [0, 0, 128, 128, 200, 100, 50, 255]);
 
         let mut p3 = [0; 4];
         // SAFETY: kCGColorSpaceDisplayP3 is a valid color space name, and `p3` outlives the
@@ -572,7 +582,7 @@ pub(crate) mod tests {
         assert!(
             near(pixel(&decoded, 0, 0), [200, 100, 50, 255], 1),
             "{:?}",
-            decoded.bgra
+            decoded.bgra()
         );
         fs::remove_dir_all(&dir).unwrap();
     }
@@ -673,7 +683,7 @@ pub(crate) mod tests {
                 "{width}x{height} keeps its shape: {short}"
             );
             assert_eq!(decoded.natural, (width as f64, height as f64));
-            assert!(decoded.bgra.chunks(4).all(|p| p == RED));
+            assert!(decoded.bgra().chunks(4).all(|p| p == RED));
         }
         fs::remove_dir_all(&dir).unwrap();
     }
@@ -734,7 +744,7 @@ pub(crate) mod tests {
         assert_eq!((decoded.width, decoded.height), (4, 3));
         assert!(
             decoded
-                .bgra
+                .bgra()
                 .chunks(4)
                 .all(|p| near(p.try_into().unwrap(), RED, 2))
         );
@@ -770,7 +780,7 @@ pub(crate) mod tests {
         let decoded = read(&path).unwrap();
         assert_eq!((decoded.width, decoded.height), (10, 6));
         assert_eq!(decoded.natural, (10.0, 6.0));
-        for row in decoded.bgra.chunks(10 * 4) {
+        for row in decoded.bgra().chunks(10 * 4) {
             let (left, right) = row.split_at(5 * 4);
             assert!(left.chunks(4).all(|p| near(p.try_into().unwrap(), RED, 2)));
             assert!(
@@ -850,7 +860,7 @@ pub(crate) mod tests {
             .map(|level| level_bytes(&quadrants, level))
             .collect();
         assert_eq!(levels.len(), 3, "7 x 5, 3 x 2 and 1 x 1");
-        assert_eq!(levels[0], decoded.bgra);
+        assert_eq!(levels[0], decoded.bgra());
 
         let path = dir.join("uniform.png");
         let color = [40, 80, 200, 255];
@@ -915,10 +925,11 @@ pub(crate) mod tests {
         let queue = device
             .newCommandQueue()
             .expect("Metal makes a command queue");
+        let (width, height, bitmap) = upright(&srgb(1, 1, WHITE), 1).unwrap();
         let decoded = Decoded {
-            width: 1,
-            height: 1,
-            bgra: vec![255; 4],
+            width,
+            height,
+            bitmap,
             natural,
         };
         let texture = texture(&device, &queue, &decoded).expect("Metal makes the texture");

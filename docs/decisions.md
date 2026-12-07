@@ -2984,6 +2984,68 @@ GUI は、受け付けなかった分を送り直さない。
 - 返事を待つ間に送る `SetFocus` や `TryResize` は、並べたキーより先に nvim に届く。キーとの順序が、今と変わる。
 - 届く経路が見つかっていない問題のために、この順序を変えない。[philosophy.md の原則](philosophy.md#原則) の 5 に合わせる。長い `insertText` が届く経路が見つかったら、送り直しを作る。
 
+## D63 画素を描く bitmap は、CoreGraphics に確保させる
+
+GitHub issue #140 で、画像を unload しても、画素を描いた配列と同じ大きさのメモリがプロセスに残ると報告があった。16384 × 16384 の画像では、約 1 GiB である。
+
+画像のスレッドは、Rust の `Vec` に画素を描いていた。テクスチャの level 0 に入れた後で、その `Vec` を手放していた。手放したメモリが残る理由を、swift のスクリプトで確かめた。
+
+- 2026-12-07 に、Apple M2 Pro、macOS 27.0.1 で、1 回である。
+- 8192 × 8192 × 4 バイト (256 MiB) を確保し、埋めて手放した。各段階で `vmmap --summary` を読んだ。
+- swift の配列は、`Malloc Large` の領域にあった。手放した後は `Malloc Large (empty)` になり、256 MiB が resident と dirty のまま残った。`vmmap` の `Physical footprint` も `258.8M` のままだった。
+- `CGBitmapContextCreate` に NULL を渡した bitmap は、malloc の領域ではなく、`CG Image` の領域にあった。context を手放すと、この領域はなくなった。`Physical footprint` は `2720K` に戻った。
+
+malloc が、手放した大きなブロックをいつ OS に返すかは、調べていない。返るときと残るときがある。issue #140 の swift のスクリプトでは、malloc と calloc のブロックは返った。直す前の GUI でこの issue を再現したときも、1 回目の unload では返り、2 回目と 3 回目の unload では残った。GUI は、malloc の振る舞いに頼らない。
+
+GUI は、`CGBitmapContextCreate` に NULL を渡して、CoreGraphics に bitmap を確保させる ([読み込み](spec.md#読み込み-r103-r104-r109-r1011))。テクスチャの level 0 には、`CGBitmapContextGetData` の画素を入れる。bitmap は、テクスチャを作った後に手放す。
+
+前と後を、issue #140 と同じテストで比べた。
+
+- 2026-12-07 に、Apple M2 Pro、macOS 27.0.1 で測った。nvim は使わない。
+- テストは、`crates/app` の `Images` と `image::spawn` で画像を読み、unload する。プロセスの phys_footprint は、`proc_pid_rusage` の `ri_phys_footprint` で読む。各段階の前に 1 秒待つ。テストはコミットしていない。
+- `cargo test` の debug ビルドである。前と後の実行ファイルを、交互に 3 回ずつ動かした。load average は 1.4〜5.5 だった。
+- 画像は `magick` で作った。1 つ目の条件では、16384 × 16384 の単色の PNG、5712 × 4284 の JPEG、3024 × 1964 の PNG を、この順に 3 回ずつ読んだ。
+- 2 つ目の条件では、3817 × 2913 から 4140 × 3160 まで、大きさが少しずつ違う JPEG を 20 枚、1 回ずつ読んだ。
+
+| 測ったもの | 前 | 後 |
+|---|---:|---:|
+| 16384 × 16384 の PNG を持つ間。テクスチャは 1,376 MiB | 2,409〜2,412 MiB | 1,384〜1,387 MiB |
+| 16384 × 16384 の PNG を unload した後 | 1,032〜1,035 MiB | 8〜10 MiB |
+| 1 つ目の条件の最後の unload の後 | 1,152〜1,153 MiB | 12 MiB |
+| 20 枚の JPEG で、unload した後の最大 | 487〜617 MiB | 10 MiB |
+
+- 前は、unload の後に、読んだ画像の `幅 × 高さ × 4` バイトが残った。16384 × 16384 では 1,024 MiB である。
+- 前は、画像を持つ間も、手放した `Vec` の分が残っていた。後は、持つ間も約 1 GiB 少ない。
+- 後も、読むたびに少しずつ増えた。20 枚の JPEG では、unload の後の値が 7 MiB から 10 MiB になった。
+
+本物の GUI でも、前と後を 1 回ずつ比べた。
+
+- GUI は、AppKit テストと同じく `run_inactive` で起動した。release ビルドである。nvim は 0.12.7 で、`--clean -n -i NONE` で起動した。
+- nvim の Lua が、`neovim_gui_image_load` と `neovim_gui_image_unload` を送った。返事の 1 秒後と、unload の 1 秒後に、GUI のプロセスの phys_footprint を読んだ。
+- 画像は上と同じである。JPEG は、20 枚を 3 回ずつ、合わせて 60 回読んだ。
+- load average は 1.5〜2.5 だった。動かすためのコードはコミットしていない。
+
+| 測ったもの | 前 | 後 |
+|---|---:|---:|
+| 最初の load の前 | 36 MiB | 36 MiB |
+| 16384 × 16384 の PNG を unload した後 | 1,063〜1,065 MiB | 38〜40 MiB |
+| 1 つ目の条件の最後の unload の後 | 1,182 MiB | 41 MiB |
+| 60 回の JPEG で、unload した後の最大 | 507 MiB | 39 MiB |
+
+- 後は、60 回の JPEG の間、unload の後の値は 37〜39 MiB だった。増え続けはしなかった。
+
+CoreGraphics のヘッダは、NULL を渡すと、context が bitmap を確保し、context と一緒に解放すると書いている。0 で埋めるとは書いていない。swift のスクリプトで確かめた。
+
+- 2026-12-07 に、同じ Mac で、1 回である。
+- 1 × 1 から 5712 × 4284 までの 8 つの大きさで、1 行のバイト数を自動と `幅 × 4` の 2 通りにした。
+- 各 5 回、同じ大きさの malloc のブロックと bitmap を汚して手放してから、bitmap を作った。
+- 80 回とも、bitmap は 0 で埋まっていた。
+- `幅 × 4` を渡すと、CoreGraphics はその値を使った。自動では、1 × 1 から 7 × 5 では 32 バイト、300 × 20 では 1,216 バイトになった。
+
+GUI は、0 で埋まっていることに頼らず、画像を copy の blend mode で描く。画像は bitmap の全体を覆うので、どの画素も画像の画素になる。`crates/app/src/image.rs` の `pixels_are_premultiplied_bgra_in_srgb` は、半透明の画素が前と同じバイトになることを確かめる。
+
+文字の形も、`crates/app/src/font.rs` の `draw` で Rust の配列に描く。こちらは変えない。形は空の atlas に入る大きさまでなので ([atlas](spec.md#atlas))、1 つの配列は最大 16 MiB である。
+
 ## 出典
 
 - [winit PR #4374](https://github.com/rust-windowing/winit/pull/4374)
