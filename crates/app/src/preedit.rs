@@ -470,10 +470,6 @@ mod tests {
         fn drawn(&mut self, _shape: Drawn) -> Option<Glyph> {
             None
         }
-
-        fn undercurl(&mut self) -> Option<Glyph> {
-            unreachable!("the preedit has no undercurl")
-        }
     }
 
     fn anchor(cursor: (u16, u16), shape: CursorShape) -> Anchor {

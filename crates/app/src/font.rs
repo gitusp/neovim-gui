@@ -227,26 +227,14 @@ impl Font {
     }
 }
 
-/// One cell of the undercurl: a sine wave with one period per cell, a crest-to-trough height of a
-/// quarter of the cell width, and the underline's thickness (spec.md 「書体と装飾」). Its offset
-/// centers the wave on the underline. None when the bitmap fits no empty atlas or CoreGraphics
-/// cannot make it.
-pub fn undercurl(metrics: &Metrics) -> Option<Bitmap> {
-    wave(metrics.cell.0, 1, &metrics.lines())
-}
-
-/// The undercurl of a run char whose span is `width` pixels wide: `periods` periods, centered on
-/// the run's underline at `percent` and as thick (spec.md 「並びを描く」).
-pub fn run_wave(width: u32, periods: u16, percent: u16, metrics: &Metrics) -> Option<Bitmap> {
-    wave(width, periods, &metrics.run_lines(percent))
-}
-
-/// `periods` periods of a sine wave across `width` pixels, with a crest-to-trough height of a
-/// quarter of one period and the thickness of `at`'s lines. Its offset centers it on `at`'s
-/// underline. Both ends of the wave are at phase 0, so the waves of neighbors meet.
-fn wave(width: u32, periods: u16, at: &Lines) -> Option<Bitmap> {
+/// The undercurl: `periods` periods of a sine wave across `width` pixels, with a crest-to-trough
+/// height of a quarter of one period and the thickness of `at`'s lines. Its offset centers it on
+/// `at`'s underline. Both ends of the wave are at phase 0, so the waves of neighbors meet (spec.md
+/// 「書体と装飾」, 「並びを描く」). None when the bitmap fits no empty atlas or CoreGraphics cannot
+/// make it.
+pub fn wave(width: u32, periods: u16, at: &Lines) -> Option<Bitmap> {
     let width = f64::from(width);
-    let period = width / f64::from(periods.max(1));
+    let period = width / f64::from(periods);
     let amplitude = period / 8.0;
     let thickness = f64::from(at.thickness);
     let height = (2.0 * amplitude + thickness).ceil() + 2.0;
@@ -693,7 +681,7 @@ mod tests {
         // The baseline is the top edge of the first pixel row below the text.
         assert!(m1.strikethrough < m1.baseline && m1.baseline <= m1.underline);
         assert!(m1.thickness >= 1);
-        let wave = undercurl(&m2).unwrap();
+        let wave = wave(m2.cell.0, 1, &m2.lines()).unwrap();
         assert_eq!(wave.width, m2.cell.0 as usize);
         assert!(wave.pixels.chunks(4).any(|px| px[3] > 0));
     }
