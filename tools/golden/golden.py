@@ -880,13 +880,10 @@ def main():
             cmd_record(args.scenario)
         else:
             cmd_check()
-    except Fail as e:
-        sys.stdout.flush()
-        print(f"golden.py {args.command}: {e}", file=sys.stderr)
-        return 1
     except Exception as e:
         sys.stdout.flush()
-        print(f"golden.py {args.command}: {type(e).__name__}: {e}", file=sys.stderr)
+        detail = e if isinstance(e, Fail) else f"{type(e).__name__}: {e}"
+        print(f"golden.py {args.command}: {detail}", file=sys.stderr)
         return 1
     return 0
 
