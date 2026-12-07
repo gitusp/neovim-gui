@@ -1006,6 +1006,8 @@ load を受け取ったら、GUI は次の順に扱う。
 - SVG は、ImageIO が開けないので、エラーになる。
 - 画素は、premultiplied alpha の BGRA8 で、sRGB にする。ビューは sRGB で表示するので ([ビューとレイヤー](#ビューとレイヤー-r46-r47-r56))、広い色域の画像の色は、sRGB の範囲に切られる。
 - テクスチャは、すべての mip level を持つ。画像のスレッドは、level 0 に画素を入れ、残りの level を GPU で作る。
+- 画像のスレッドは、画素を、CoreGraphics が確保した bitmap に描く。`CGBitmapContextCreate` に NULL を渡し、1 行は `幅 × 4` バイトにする。GUI が確保した配列に描くと、手放した後も、同じ大きさのメモリがプロセスに残るからである ([D63](decisions.md#d63-画素を描く-bitmap-はcoregraphics-に確保させる))。
+- bitmap には、画像を copy の blend mode で描く。CoreGraphics は、確保した bitmap を 0 で埋めるとは書いていないからである。画像は bitmap の全体を覆うので、どの画素も画像の画素になる。
 - GUI は、ネットワークに触れない。パスのファイルだけを読む。
 
 unload を受け取ったら、GUI はその `id` の画像を手放す。
