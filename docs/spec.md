@@ -921,7 +921,7 @@ nvim は、画像に要るセルを grid の中に空けて送る。GUI は、�
 - GUI は、窓も、スクロールも、markdown も知らない。どのファイルが画像かも知らない。
 - 画像のファイルを 1 つだけ開く場合と、markdown の中の画像の違いは、プラグインの中にしかない。
 - GUI はプラグインを読み込まない。
-- 参照のプラグインは、GUI とは別の公開リポジトリ [gitusp/image-preview.nvim](https://github.com/gitusp/image-preview.nvim) である。
+- 参照のプラグインは 2 つあり、どちらも GUI とは別の公開リポジトリである。[gitusp/image-preview.nvim](https://github.com/gitusp/image-preview.nvim) は、この約束を扱い、画像のファイルを開いたバッファに画像を置く。[gitusp/markdown-style.nvim](https://github.com/gitusp/markdown-style.nvim) は、markdown の中の画像を見つけ、image-preview.nvim の API で、自分の `virt_lines` に置く。
 
 ### 約束を知らせる (R10.1)
 
@@ -1093,7 +1093,7 @@ C は、1 から 12543 の整数なら、どの値でもよい。C の選び方�
 
 - GUI は、描く幅を C から決める ([描き方](#描き方-r107-r108-r1010))。C を減らせば、画像は縦横の比を保ったまま小さく描かれる。
 - C × cell_width が画像の自然な幅より広ければ、置き場所の右に、背景だけの部分が残る。
-- 参照のプラグインは、窓の文字の幅と高さに収まるように C を選ぶ。その式と根拠は、image-preview.nvim の [design.md の置き場所](https://github.com/gitusp/image-preview.nvim/blob/main/docs/design.md#置き場所) にある。
+- 参照のプラグインは、窓の文字の幅と高さに収まるように C を選ぶ。その式と根拠は、image-preview.nvim の [design.md の置き場所](https://github.com/gitusp/image-preview.nvim/blob/main/docs/design.md#置き場所) にある。markdown の画像では、収める高さを markdown-style.nvim が決める。その規則は、markdown-style.nvim の [design.md の画像](https://github.com/gitusp/markdown-style.nvim/blob/main/docs/design.md#画像) にある。
 
 R は、次の式で決める。単位はポイントである。
 
