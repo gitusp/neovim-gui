@@ -391,7 +391,7 @@ class Replay:
     def on_grid_clear(self, grid):
         self.cells = [[(" ", 0)] * self.cols for _ in range(self.rows)]
 
-    def on_grid_line(self, grid, row, col, cells, wrap=None):
+    def on_grid_line(self, grid, row, col, cells, wrap):
         hl = 0
         line = self.cells[row]
         for cell in cells:
@@ -458,7 +458,7 @@ class Replay:
 
     def names(self, row, col):
         info = self.info.get(self.cells[row][col][1]) or []
-        return [item.get("hi_name", "") for item in info if isinstance(item, dict)]
+        return [item.get("hi_name", "") for item in info]
 
     def image(self, row, col):
         return IMAGE_NAME in self.names(row, col)
@@ -607,7 +607,7 @@ def check_probe(probe, replay):
             got = getattr(replay, field)(probe["row"], probe["col"])
             if got != probe[field]:
                 errors.append(f"{field} at {probe['row']},{probe['col']}: probe {probe[field]!r}, nvim {got!r}")
-    if "default_colors" in probe and list(replay.default_colors or ()) != probe["default_colors"]:
+    if "default_colors" in probe and list(replay.default_colors) != probe["default_colors"]:
         errors.append(f"default_colors: probe {probe['default_colors']}, nvim {replay.default_colors}")
     for field in COLOR_FIELDS + FLAG_FIELDS:
         if field in probe:
