@@ -601,12 +601,10 @@ def image_notification(msg):
 def check_probe(probe, replay):
     """Hand-written probes must match what nvim sent. Returns a list of mismatches."""
     errors = []
-    if "title" in probe and replay.title != probe["title"]:
-        errors.append(f"title: probe {probe['title']!r}, nvim {replay.title!r}")
-    if "cursor_shape" in probe and replay.cursor_shape() != probe["cursor_shape"]:
-        errors.append(f"cursor_shape: probe {probe['cursor_shape']!r}, nvim {replay.cursor_shape()!r}")
-    if "cursor_blend" in probe and replay.cursor_blend() != probe["cursor_blend"]:
-        errors.append(f"cursor_blend: probe {probe['cursor_blend']!r}, nvim {replay.cursor_blend()!r}")
+    whole = {"title": replay.title, "cursor_shape": replay.cursor_shape(), "cursor_blend": replay.cursor_blend()}
+    for field, got in whole.items():
+        if field in probe and got != probe[field]:
+            errors.append(f"{field}: probe {probe[field]!r}, nvim {got!r}")
     for field in ("scale", "image", "piece"):
         if field in probe:
             got = getattr(replay, field)(probe["row"], probe["col"])
@@ -614,16 +612,12 @@ def check_probe(probe, replay):
                 errors.append(f"{field} at {probe['row']},{probe['col']}: probe {probe[field]!r}, nvim {got!r}")
     if "default_colors" in probe and list(replay.default_colors or ()) != probe["default_colors"]:
         errors.append(f"default_colors: probe {probe['default_colors']}, nvim {replay.default_colors}")
-    fields = [f for f in COLOR_FIELDS + FLAG_FIELDS if f in probe]
-    if fields:
-        row, col = probe["row"], probe["col"]
-        for field in fields:
-            want = probe[field]
-            if field in COLOR_FIELDS and want == "none":
-                want = None
-            got = replay.attr(row, col, field)
+    for field in COLOR_FIELDS + FLAG_FIELDS:
+        if field in probe:
+            want = None if field in COLOR_FIELDS and probe[field] == "none" else probe[field]
+            got = replay.attr(probe["row"], probe["col"], field)
             if got != want:
-                errors.append(f"{field} at {row},{col}: probe {want!r}, nvim {got!r}")
+                errors.append(f"{field} at {probe['row']},{probe['col']}: probe {want!r}, nvim {got!r}")
     return errors
 
 
