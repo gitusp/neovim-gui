@@ -23,9 +23,9 @@ const MAX_KEYS: usize = 65536;
 
 /// Glyph images for one font at one backing scale, packed into one BGRA8 texture.
 pub struct Atlas {
-    texture: Retained<ProtocolObject<dyn MTLTexture>>,
-    font: Font,
-    scale: f64,
+    pub texture: Retained<ProtocolObject<dyn MTLTexture>>,
+    pub font: Font,
+    pub scale: f64,
     pub metrics: Metrics,
     /// For each scale in use, as its percent, one map per style (bold, italic), keyed by the cell
     /// text, so a lookup allocates nothing. The font's own size, 100, comes first.
@@ -74,18 +74,6 @@ impl Atlas {
             shelf: Shelf::default(),
             full: false,
         }
-    }
-
-    pub fn texture(&self) -> &ProtocolObject<dyn MTLTexture> {
-        &self.texture
-    }
-
-    pub fn font(&self) -> &Font {
-        &self.font
-    }
-
-    pub fn scale(&self) -> f64 {
-        self.scale
     }
 
     /// Drops every image. The GPU must be done with the frames that sampled them.
