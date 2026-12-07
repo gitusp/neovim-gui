@@ -395,7 +395,7 @@ fn lines(
 }
 
 /// Where a run's two rows lie, in pixels (spec.md 「拡大の並び」).
-struct RunRows {
+pub struct RunRows {
     /// The run's left edge.
     x: f32,
     /// The top of the reserved row. A run without one draws from there too, then cuts.
@@ -406,18 +406,19 @@ struct RunRows {
 }
 
 impl RunRows {
-    fn of(run: &Run, metrics: &Metrics) -> RunRows {
-        let cell = Cell::at(metrics, run.row, run.col);
+    /// The rows of a run whose own row is `row` and whose first column is `col`.
+    pub fn of(metrics: &Metrics, row: u16, col: u16, reserved: bool) -> RunRows {
+        let cell = Cell::at(metrics, row, col);
         RunRows {
             x: cell.x,
             top: cell.y - cell.height,
             height: 2.0 * cell.height,
-            cut: (!run.reserved).then_some((cell.y, cell.y + cell.height)),
+            cut: (!reserved).then_some((cell.y, cell.y + cell.height)),
         }
     }
 
     /// The rect from `left` to `right` pixels after the run's left edge, over both rows.
-    fn span(&self, left: u32, right: u32) -> [f32; 4] {
+    pub fn span(&self, left: u32, right: u32) -> [f32; 4] {
         let width = (right - left) as f32;
         [self.x + left as f32, self.top, width, self.height]
     }
@@ -447,7 +448,7 @@ impl RunRows {
 /// A run's backgrounds, glyphs, and lines over its two rows (spec.md 「並びを描く」).
 fn draw_run(ui: &Ui, metrics: &Metrics, glyphs: &mut impl Glyphs, run: &Run, out: &mut Layers) {
     let (fg, bg, _) = ui.default_colors();
-    let rows = RunRows::of(run, metrics);
+    let rows = RunRows::of(metrics, run.row, run.col, run.reserved);
     let at = metrics.run_lines(run.percent);
     let mut layers = Layers::default();
     for c in &run.chars {
@@ -519,7 +520,7 @@ fn cursor(ui: &Ui, layout: &Layout, metrics: &Metrics, glyphs: &mut impl Glyphs)
     let redraws_text = shape == CursorShape::Block && !hl.conceal && !hl.image;
     if let Some(span) = layout.cursor {
         let run = &layout.runs[span.run];
-        let rows = RunRows::of(run, metrics);
+        let rows = RunRows::of(metrics, run.row, run.col, run.reserved);
         let rect = rows.span(span.left, span.right);
         let mut instances = vec![Instance::solid(
             cursor_rect(shape, rect, metrics),
