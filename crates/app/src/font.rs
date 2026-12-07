@@ -119,9 +119,7 @@ impl Font {
             )
         };
         // SAFETY: a null context measures with default settings.
-        let bar_width = regular
-            .line("│")
-            .map_or(0.0, |line| unsafe { line.image_bounds(None) }.size.width);
+        let bar_width = unsafe { regular.line("│").image_bounds(None) }.size.width;
         let baseline = ((self.linespace / 2.0 + ascent) * scale).round();
         let thickness = (thickness * scale).round().max(1.0);
         let top_of = |center: f64| (baseline + center - thickness / 2.0).round() as i32;
@@ -141,7 +139,7 @@ impl Font {
     /// atlas or CoreGraphics cannot make it (spec.md 「書体と装飾」, 「atlas」).
     pub fn rasterize(&self, text: &str, bold: bool, italic: bool, scale: f64) -> Option<Bitmap> {
         let face = self.face(bold, italic);
-        let line = face.line(text)?;
+        let line = face.line(text);
         // SAFETY: a null context measures with default settings, and null pointers skip the
         // ascent, descent, and leading.
         let (ink, advance) = unsafe {
@@ -398,7 +396,7 @@ impl Face {
 
     /// `text` laid out by CoreText as one line in this face, drawn in the context's fill color.
     /// Text of more than one character is composed first (spec.md 「書体と装飾」).
-    fn line(&self, text: &str) -> Option<CFRetained<CTLine>> {
+    fn line(&self, text: &str) -> CFRetained<CTLine> {
         let text = match text.chars().nth(1) {
             // NFC would turn a compatibility ideograph such as U+FA19 into another character.
             None => text.to_owned(),
@@ -422,9 +420,10 @@ impl Face {
                 Some(&CFString::from_str(&text)),
                 Some(attributes.as_opaque()),
             )
-        }?;
+        }
+        .expect("CoreFoundation makes the attributed string");
         // SAFETY: `string` is a valid attributed string.
-        Some(unsafe { CTLine::with_attributed_string(&string) })
+        unsafe { CTLine::with_attributed_string(&string) }
     }
 }
 
@@ -536,7 +535,7 @@ mod tests {
     fn a_stem_covers_its_outline_width_and_no_more() {
         // Font smoothing would widen it as light text on a dark background (D21).
         let font = Font::load("Menlo:h12", 0);
-        let line = font.face(false, false).line("|").unwrap();
+        let line = font.face(false, false).line("|");
         // SAFETY: a null context measures with default settings.
         let outline = unsafe { line.image_bounds(None) };
         let bar = font.rasterize("|", false, false, 2.0).unwrap();
