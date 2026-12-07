@@ -269,12 +269,9 @@ pub fn encode_value(value: &Value) -> Vec<u8> {
 
 #[cfg(test)]
 mod tests {
-    use std::process::Command;
-    use std::{env, thread};
+    use std::thread;
 
     use super::*;
-
-    const CHILD: &str = "NEOVIM_GUI_CORE_TEST_CHILD";
 
     /// A message with its values read into `Value`s, so a test can compare it.
     #[derive(Debug, PartialEq)]
@@ -333,26 +330,10 @@ mod tests {
         Value::Str(text.to_owned())
     }
 
-    /// A stack overflow aborts the whole test binary, so the reading runs in a child process of
-    /// it, on a thread with a stack far too small for a recursion 100,000 deep.
+    /// The reading runs on a thread with a stack far too small for a recursion 100,000 deep. An
+    /// overflow aborts the test binary and names the thread.
     #[test]
     fn values_nested_100_000_deep_read_without_overflowing_the_stack() {
-        if env::var_os(CHILD).is_none() {
-            let name = "rpc::tests::values_nested_100_000_deep_read_without_overflowing_the_stack";
-            let child = Command::new(env::current_exe().unwrap())
-                .args([name, "--exact"])
-                .env(CHILD, "1")
-                .output()
-                .unwrap();
-            let stdout = String::from_utf8_lossy(&child.stdout);
-            assert!(
-                child.status.success() && stdout.contains("1 passed"),
-                "{}\n{stdout}{}",
-                child.status,
-                String::from_utf8_lossy(&child.stderr)
-            );
-            return;
-        }
         // D32's probe: a list wrapped 100,000 times, here around {k: v}.
         let deep = [&[0x91; 100_000][..], &[0x81, 0xa1, b'k', 0xa1, b'v']].concat();
         let e_with_deep_and_seven = [&[0x93, 0x02, 0xa1, b'e', 0x92][..], &deep, &[0x07]].concat();
@@ -385,6 +366,7 @@ mod tests {
             assert!(params.items().unwrap().next().unwrap().items().is_some());
         };
         thread::Builder::new()
+            .name("values_nested_100_000_deep".to_owned())
             .stack_size(64 << 10)
             .spawn(decode)
             .unwrap()
