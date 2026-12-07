@@ -24,13 +24,6 @@ pub enum KeyDown {
 /// kVK_Escape.
 const ESCAPE: u16 = 0x35;
 
-const NO_MODS: Mods = Mods {
-    shift: false,
-    ctrl: false,
-    alt: false,
-    cmd: false,
-};
-
 pub fn route(mode: &str, cmdtype: &str, mods: &Mods) -> Route {
     if mods.alt || mods.cmd {
         return Route::Raw;
@@ -83,9 +76,9 @@ impl Input {
     }
 
     fn reroute(&mut self, update: impl FnOnce(&mut Input)) -> Vec<Effect> {
-        let before = route(&self.mode, &self.cmdtype, &NO_MODS);
+        let before = route(&self.mode, &self.cmdtype, &Mods::default());
         update(self);
-        let after = route(&self.mode, &self.cmdtype, &NO_MODS);
+        let after = route(&self.mode, &self.cmdtype, &Mods::default());
         if before == Route::Ime && after == Route::Raw && self.preedit {
             self.preedit = false;
             // nvim flushes after it changes the mode or the cmdline type, so the preedit stays on

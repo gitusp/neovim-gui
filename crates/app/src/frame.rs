@@ -52,8 +52,6 @@ pub trait Glyphs {
     /// nothing, such as a space.
     fn glyph(&mut self, text: &str, bold: bool, italic: bool, percent: u16) -> Option<Glyph>;
     fn drawn(&mut self, shape: Drawn) -> Option<Glyph>;
-    /// One cell of the undercurl wave, or None when it cannot be drawn.
-    fn undercurl(&mut self) -> Option<Glyph>;
 }
 
 /// The font measured in pixels at one backing scale.
@@ -325,7 +323,13 @@ fn cell(
         );
     }
     let span = [cell.x, cell.y, cell.width];
-    let wave = || glyphs.undercurl();
+    let wave = || {
+        glyphs.drawn(Drawn::Wave {
+            width: metrics.cell.0,
+            periods: 1,
+            percent: 100,
+        })
+    };
     lines(hl, colors, &metrics.lines(), span, wave, &mut out.lines);
 }
 
@@ -477,10 +481,10 @@ fn draw_run(ui: &Ui, metrics: &Metrics, glyphs: &mut impl Glyphs, run: &Run, out
     // From the last char's span to the run's last cell, the last char's background goes on.
     if let Some(last) = run.chars.last() {
         let colors = Colors::of(ui.hl(run.row, last.col), (fg, bg));
-        let [x, y, _, height] = rows.span(last.right, last.right);
+        let x = rows.x + last.right as f32;
         let end = Cell::at(metrics, run.row, run.end).x;
         if end > x && colors.bg != bg {
-            let fill = Instance::solid([x, y, end - x, height], colors.bg);
+            let fill = Instance::solid([x, rows.top, end - x, rows.height], colors.bg);
             layers.backgrounds.push(fill);
         }
     }
@@ -579,17 +583,6 @@ impl Instance {
             atlas: [0.0; 4],
             color: rgba(color),
             kind: Kind::Solid,
-            image: 0,
-            _pad: [0; 2],
-        }
-    }
-
-    fn image(rect: [f32; 4], glyph: &Glyph, color: u32) -> Instance {
-        Instance {
-            rect,
-            atlas: glyph.atlas,
-            color: rgba(color),
-            kind: if glyph.color { Kind::Color } else { Kind::Mask },
             image: 0,
             _pad: [0; 2],
         }
@@ -771,8 +764,9 @@ pub enum Drawn {
         lines: Diagonal,
         width: u32,
     },
-    /// A run char's undercurl: `periods` periods across its span `width` pixels wide, at the
-    /// run's scale (spec.md 「並びを描く」).
+    /// An undercurl of `periods` periods across a span `width` pixels wide, at `percent` of the
+    /// font size. A grid cell's is one period across the cell at 100 (spec.md 「書体と装飾」,
+    /// 「並びを描く」).
     Wave {
         width: u32,
         periods: u16,
@@ -1070,7 +1064,14 @@ fn place(glyph: &Glyph, baseline: i32, [x, y, width, _]: [f32; 4], color: u32) -
     let pen = x + ((f64::from(width) - glyph.advance) / 2.0).round() as f32;
     let x = pen + glyph.offset.0 as f32;
     let y = y + (baseline + glyph.offset.1) as f32;
-    Instance::image([x, y, glyph.atlas[2], glyph.atlas[3]], glyph, color)
+    Instance {
+        rect: [x, y, glyph.atlas[2], glyph.atlas[3]],
+        atlas: glyph.atlas,
+        color: rgba(color),
+        kind: if glyph.color { Kind::Color } else { Kind::Mask },
+        image: 0,
+        _pad: [0; 2],
+    }
 }
 
 /// A cell's colors after the defaults, reverse, and dim apply (spec.md 「色」).
@@ -1136,8 +1137,8 @@ mod tests {
     /// Hands out a 6x14 image per text, in an atlas row for its style, even for a space, so a
     /// frame that asks for one shows it. The advance is 10 (one cell), but 9.5 for i, 11 for W,
     /// 16 for あ, and 22 for 😀, times the percent. The atlas x is 100 at the font's own size and 1000 plus the percent
-    /// at any other. The undercurl and the images that the GUI draws are the real ones for
-    /// `metrics`, at a made-up place in the atlas.
+    /// at any other. The images that the GUI draws are the real ones for `metrics`, at a made-up
+    /// place in the atlas.
     struct FakeGlyphs {
         metrics: Metrics,
         drawn_images: bool,
@@ -1171,10 +1172,6 @@ mod tests {
         fn drawn(&mut self, shape: Drawn) -> Option<Glyph> {
             self.requested.push(shape);
             self.drawn_images.then(|| drawn_image(&self.metrics, shape))
-        }
-
-        fn undercurl(&mut self) -> Option<Glyph> {
-            font::undercurl(&self.metrics).map(|wave| image(wave, [300.0, 0.0]))
         }
     }
 
@@ -1212,7 +1209,11 @@ mod tests {
                 width,
                 periods,
                 percent,
-            } => (7, width, font::run_wave(width, periods, percent, metrics)),
+            } => (
+                7,
+                width,
+                font::wave(width, periods, &metrics.run_lines(percent)),
+            ),
         };
         let bitmap = bitmap.expect("CoreGraphics draws the image");
         image(bitmap, [100.0 * f32::from(spot), width as f32])

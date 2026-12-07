@@ -163,10 +163,10 @@ define_class!(
             _actual_range: NSRangePointer,
         ) -> NSRect {
             let rect = self.convertRect_toView(with_app(|app| app.preedit_rect()), None);
-            match self.window() {
-                Some(window) => window.convertRectToScreen(rect),
-                None => rect,
-            }
+            let window = self
+                .window()
+                .expect("the view is the content view of a window that never closes");
+            window.convertRectToScreen(rect)
         }
 
         #[unsafe(method(characterIndexForPoint:))]
@@ -180,10 +180,11 @@ define_class!(
 const NOT_FOUND: NSRange = NSRange::new(NSNotFound as NSUInteger, 0);
 
 impl GridView {
-    pub fn new(mtm: MainThreadMarker, frame: NSRect) -> Retained<GridView> {
+    pub fn new(mtm: MainThreadMarker) -> Retained<GridView> {
         let this = GridView::alloc(mtm).set_ivars(());
         // SAFETY: NSView's initWithFrame: has this signature.
-        let view: Retained<GridView> = unsafe { msg_send![super(this), initWithFrame: frame] };
+        let view: Retained<GridView> =
+            unsafe { msg_send![super(this), initWithFrame: NSRect::ZERO] };
         view.setWantsLayer(true);
         // Until the next frame arrives, the last one stays unscaled at the top left, and the
         // layer's background fills the rest (R4.6, R4.7).

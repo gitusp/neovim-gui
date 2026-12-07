@@ -55,14 +55,14 @@ unsafe extern "C" {
     ) -> Option<NonNull<CGImage>>;
 }
 
-pub struct Decoded {
+struct Decoded {
     width: usize,
     height: usize,
     bgra: Vec<u8>,
-    pub natural: (f64, f64),
+    natural: (f64, f64),
 }
 
-pub fn read(path: &Path) -> Result<Decoded, String> {
+fn read(path: &Path) -> Result<Decoded, String> {
     let unreadable = || match File::open(path) {
         Err(err) => err.to_string(),
         Ok(_) => "ImageIO cannot read this file as an image".to_owned(),
@@ -191,7 +191,7 @@ fn turn(orientation: isize, w: f64, h: f64) -> CGAffineTransform {
     CGAffineTransform { a, b, c, d, tx, ty }
 }
 
-pub fn texture(
+fn texture(
     device: &ProtocolObject<dyn MTLDevice>,
     queue: &ProtocolObject<dyn MTLCommandQueue>,
     image: &Decoded,

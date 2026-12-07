@@ -8,7 +8,7 @@ use objc2_metal::{
     MTLTextureUsage,
 };
 
-use crate::font::{Bitmap, Font, arc, diagonal, run_wave, undercurl};
+use crate::font::{Bitmap, Font, arc, diagonal, wave};
 use crate::frame::{Drawn, Glyph, Glyphs, Metrics};
 
 /// The atlas texture is SIZE x SIZE pixels (spec.md 「atlas」).
@@ -31,13 +31,8 @@ pub struct Atlas {
     /// text, so a lookup allocates nothing. The font's own size, 100, comes first.
     glyphs: Vec<(u16, Styles)>,
     drawn: HashMap<Drawn, Option<Glyph>>,
-    /// None when CoreGraphics cannot make it or even an empty atlas cannot hold it (spec.md
-    /// 「atlas」).
-    undercurl: Option<Glyph>,
     shelf: Shelf,
-    /// The shelf as `clear` leaves it, with only the undercurl in it, if there is one.
-    cleared: Shelf,
-    /// Set when an image that a cleared atlas holds did not fit, or a new key with no image came
+    /// Set when an image that an empty atlas holds did not fit, or a new key with no image came
     /// past `MAX_KEYS`, so the caller clears the atlas and builds the frame again.
     full: bool,
 }
@@ -69,20 +64,16 @@ impl Atlas {
         let texture = device
             .newTextureWithDescriptor(&descriptor)
             .expect("Metal makes the atlas texture");
-        let mut atlas = Atlas {
+        Atlas {
             texture,
             font: font.clone(),
             scale,
             metrics: font.metrics(scale),
             glyphs: vec![(100, Styles::default())],
             drawn: HashMap::new(),
-            undercurl: None,
             shelf: Shelf::default(),
-            cleared: Shelf::default(),
             full: false,
-        };
-        atlas.clear();
-        atlas
+        }
     }
 
     pub fn texture(&self) -> &ProtocolObject<dyn MTLTexture> {
@@ -104,31 +95,18 @@ impl Atlas {
         self.drawn.clear();
         self.shelf = Shelf::default();
         self.full = false;
-        self.undercurl = undercurl(&self.metrics).and_then(|wave| self.insert(&wave));
-        self.cleared = self.shelf;
     }
 
     pub fn full(&self) -> bool {
         self.full
     }
 
-    /// Whether `bitmap` fits the atlas as `clear` leaves it.
-    fn fits_cleared(&self, bitmap: &Bitmap) -> bool {
-        let mut shelf = self.cleared;
-        shelf.place(bitmap.width, bitmap.height).is_some()
-    }
-
     fn pack(&mut self, bitmap: Option<Bitmap>) -> Result<Option<Glyph>, Full> {
-        let glyph = match bitmap {
-            None => None,
-            Some(bitmap) => {
-                let glyph = self.insert(&bitmap);
-                if glyph.is_none() && self.fits_cleared(&bitmap) {
-                    self.full = true;
-                }
-                glyph
-            }
-        };
+        let glyph = bitmap.and_then(|bitmap| {
+            let glyph = self.insert(&bitmap);
+            self.full |= glyph.is_none();
+            glyph
+        });
         let keys = self.keys();
         if glyph.is_none() && keys >= MAX_KEYS {
             self.full = true;
@@ -207,15 +185,11 @@ impl Glyphs for Atlas {
                 width,
                 periods,
                 percent,
-            } => run_wave(width, periods, percent, &self.metrics),
+            } => wave(width, periods, &self.metrics.run_lines(percent)),
         };
         let glyph = self.pack(bitmap).ok()?;
         self.drawn.insert(shape, glyph);
         glyph
-    }
-
-    fn undercurl(&mut self) -> Option<Glyph> {
-        self.undercurl
     }
 }
 
@@ -259,28 +233,14 @@ mod tests {
     }
 
     #[test]
-    fn only_a_glyph_that_a_cleared_atlas_holds_asks_for_a_clear() {
-        // At 500 points and scale 2, ﷽ is wider than the atlas. Zapfino's G fits an empty atlas,
-        // but neither right of nor below the undercurl that a cleared atlas holds.
-        let zapfino = Font::load("Zapfino:h500", 0);
-        let mut atlas = new_atlas(&zapfino, 2.0);
-        for text in ["\u{FDFD}", "G", "\u{FDFD}"] {
-            assert_eq!(atlas.glyph(text, false, false, 100), None);
-            assert!(
-                !atlas.full(),
-                "{text} fits no cleared atlas, so a clear would not help it"
-            );
-        }
-
-        // Cells 2200 pixels wide leave no undercurl, so a cleared atlas is empty. d finds no room
-        // right of or below G, but it fits an empty atlas.
-        let mut wide = zapfino.clone();
-        wide.cell.0 = 1100.0;
-        let mut atlas = new_atlas(&wide, 2.0);
-        assert_eq!(atlas.undercurl(), None);
-        assert!(atlas.glyph("G", false, false, 100).is_some());
-        assert_eq!(atlas.glyph("d", false, false, 100), None);
-        assert!(atlas.full(), "d asks for a clear");
+    fn only_a_glyph_that_an_empty_atlas_holds_asks_for_a_clear() {
+        // At 500 points and scale 2, ﷽ is wider than the atlas.
+        let mut atlas = new_atlas(&Font::load("Zapfino:h500", 0), 2.0);
+        assert_eq!(atlas.glyph("\u{FDFD}", false, false, 100), None);
+        assert!(
+            !atlas.full(),
+            "﷽ fits no empty atlas, so a clear would not help it"
+        );
 
         let mut atlas = new_atlas(&Font::load("Menlo:h400", 0), 1.0);
         let unfit = ('!'..='~')
@@ -401,14 +361,5 @@ mod tests {
             assert_eq!(line.atlas[2..], size, "{width} pixels wide");
             assert_eq!(line.offset, offset, "{width} pixels wide");
         }
-    }
-
-    #[test]
-    fn an_undercurl_wider_than_the_atlas_leaves_the_glyphs_working() {
-        let mut font = Font::load("Menlo", 0);
-        font.cell.0 = 1100.0;
-        let mut atlas = new_atlas(&font, 2.0);
-        assert_eq!(atlas.undercurl(), None);
-        assert!(atlas.glyph("a", false, false, 100).is_some());
     }
 }

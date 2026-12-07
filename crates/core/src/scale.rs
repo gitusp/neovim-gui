@@ -9,7 +9,7 @@ pub struct Layout {
     /// Row by row, and left to right in a row.
     pub runs: Vec<Run>,
     pub cursor: Option<CursorSpan>,
-    /// Each cell's role row by row, or empty when there is no run.
+    /// Each cell's role row by row, or empty when no cell enlarges.
     roles: Vec<Role>,
     cols: u16,
 }
@@ -78,8 +78,10 @@ pub fn layout(ui: &Ui, cell_width: u32) -> Layout {
     }
     let (cols, rows) = ui.size();
     let index = |row: u16, col: u16| usize::from(row) * usize::from(cols) + usize::from(col);
-    let unmarked = |row, col| matches!(ui.hl(row, col).scale, Scale::None | Scale::Shrink(_));
     let pad = |row, col| ui.hl(row, col).scale == Scale::Pad && ui.cell(row, col) == " ";
+    // A pad, or a cell with no marker.
+    let clear =
+        |row, col| pad(row, col) || matches!(ui.hl(row, col).scale, Scale::None | Scale::Shrink(_));
     // nvim draws showbreak and breakindent on a reserved row and on the row below it alike.
     let repeats_below = |row: u16, col| {
         row + 1 < rows
@@ -92,7 +94,7 @@ pub fn layout(ui: &Ui, cell_width: u32) -> Layout {
             return None;
         };
         let text = ui.cell(row, col);
-        let clear_above = row == 0 || pad(row - 1, col) || unmarked(row - 1, col);
+        let clear_above = row == 0 || clear(row - 1, col);
         let own = text == " " || !repeats_below(row, col);
         (!text.is_empty() && clear_above && own).then_some(percent)
     };
@@ -140,10 +142,9 @@ pub fn layout(ui: &Ui, cell_width: u32) -> Layout {
             // The row above holds no other run yet but those of its own row, so a cell there with
             // a role belongs to another run.
             let reserved = row > 0
-                && span.clone().all(|c| {
-                    roles[index(row - 1, c)] == Role::Plain
-                        && (pad(row - 1, c) || unmarked(row - 1, c))
-                })
+                && span
+                    .clone()
+                    .all(|c| roles[index(row - 1, c)] == Role::Plain && clear(row - 1, c))
                 && (0..cols).any(|c| pad(row - 1, c));
             for c in span {
                 roles[index(row, c)] = Role::Run;
@@ -179,9 +180,6 @@ pub fn layout(ui: &Ui, cell_width: u32) -> Layout {
         }
     }
     let cursor = cursor(ui, &runs, cell_width);
-    if runs.is_empty() {
-        roles.clear();
-    }
     Layout {
         runs,
         cursor,
@@ -207,8 +205,9 @@ fn padded_end(run: &Run) -> u32 {
 /// last cell (spec.md 「並びの上のカーソル」).
 fn cursor(ui: &Ui, runs: &[Run], cell_width: u32) -> Option<CursorSpan> {
     let (row, col) = ui.cursor();
-    let on_char = runs.iter().enumerate().find_map(|(run, r)| {
-        let k = r.chars.iter().position(|c| r.row == row && c.col == col)?;
+    let mut on_row = runs.iter().enumerate().filter(|(_, r)| r.row == row);
+    let on_char = on_row.clone().find_map(|(run, r)| {
+        let k = r.chars.iter().position(|c| c.col == col)?;
         let RunChar { left, right, .. } = r.chars[k];
         Some(CursorSpan {
             run,
@@ -224,10 +223,10 @@ fn cursor(ui: &Ui, runs: &[Run], cell_width: u32) -> Option<CursorSpan> {
         if row >= rows || col >= cols || ui.cell(row, col) != " " {
             return None;
         }
-        runs.iter().enumerate().find_map(|(run, r)| {
+        on_row.find_map(|(run, r)| {
             let left = r.chars.last()?.right;
             let cut_short = u32::from(r.end) < padded_end(r);
-            (r.row == row && r.end == col && !cut_short).then_some(CursorSpan {
+            (r.end == col && !cut_short).then_some(CursorSpan {
                 run,
                 char: None,
                 left,
