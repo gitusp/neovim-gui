@@ -459,7 +459,7 @@ cargo test -p neovim-gui
 	- `.zprofile` が `read -r _` を実行し、nvim は `-c qa!` で終わる。GUI は終了コード 0 で終わる ([D34](decisions.md#d34-nvim-との-pipe-は-shell-の-fd-3-と-fd-4-で渡す))。
 	- `.zprofile` が `sleep 20 &!` を実行し、nvim は `-c qa!` で終わる。GUI は終了コード 0 で終わる。背景の `sleep` は、nvim の stdout になる pipe を fd 4 で持ったまま残る ([D28](decisions.md#d28-gui-は-nvim-のプロセスが終わったら終わる))。`sleep` は GUI の標準エラーも持ったまま残る。標準エラーをファイルにするのは、pipe だと、テストが `sleep` の終わりまで読み終えられないからである。
 	- `.zprofile` が `echo` で 1 行を書き、`PATH` を `/usr/bin:/bin` にする。nvim には `-c` を渡さない。その行があっても、GUI は終了コード 1 で終わり、`exit status: 127` を標準エラーに書く ([起動できないとき](spec.md#起動できないとき-r19))。
-- `SHELL` の値の検査は、設定されていない、空、`/bin/csh`、`/bin/tcsh`、`tcsh` を失敗とし、`/bin/zsh` を通す。
+- `SHELL` の値の検査は、設定されていない、`/bin/csh`、`/bin/tcsh`、`tcsh` を失敗とし、`/bin/zsh` を通す。
 - 別のテストは、プラグインが GUI に要求を送った後も、nvim が入力を処理することを確かめる。`ihello<Esc>` の後に、`:silent! call rpcrequest(nvim_list_uis()[0].chan, 'gui_query')<CR>Abye<Esc>` を 1 回の `Input` で送る。`<CR>` の後のキーは、`rpcrequest` が戻るまで処理されない。GUI がエラーで返事をすると、行 0 が `hellobye` になる (issue #16)。
 - 別のテストは、nvim が GUI に送った要求が 2 つ重なっても、nvim が入力を処理することを確かめる。`call rpcrequest(nvim_list_uis()[0].chan, 'first')` を `Command` で送り、続けて `'second'` を送る同じ形の `Command` を送る。nvim は `first` への返事を待つ間に 2 つ目の `Command` を処理するので、`second` の要求は `first` の中に重なる。テストは 2 つの要求が届くまで扱わずに待ち、まとめて `Session` に渡す。GUI は届いた順に返事をする。その後に `ihello<Esc>` を送ると、行 0 が `hello` になる。`SetClientInfo` を送らない GUI では、nvim は `first` への返事でチャンネルを閉じて終了する。
 - テストが失敗しても nvim は残らない。`Nvim` は drop されるときに、動いている nvim を kill する。

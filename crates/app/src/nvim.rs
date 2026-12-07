@@ -42,7 +42,7 @@ pub fn spawn(
 ) -> io::Result<Nvim> {
     let shell = login_shell(env::var_os("SHELL"))?;
     let dir = match env::var_os("HOME") {
-        Some(home) if !home.is_empty() && from == Path::new("/") => PathBuf::from(home),
+        Some(home) if from == Path::new("/") => PathBuf::from(home),
         _ => from.to_owned(),
     };
     let [stdin_fd, stdout_fd] = NVIM_FDS;
@@ -126,7 +126,7 @@ fn pass_pipes(pipes: [c_int; 2]) -> io::Result<()> {
 /// The value of `SHELL` if it can start nvim, or the reason it cannot (spec.md 「起動の順序」
 /// step 1).
 fn login_shell(shell: Option<OsString>) -> io::Result<OsString> {
-    let shell = shell.filter(|shell| !shell.is_empty()).ok_or_else(|| {
+    let shell = shell.ok_or_else(|| {
         io::Error::new(
             ErrorKind::NotFound,
             "SHELL is not set, and neovim-gui starts nvim only through the login shell",
@@ -449,7 +449,6 @@ mod tests {
         let kind =
             |shell: Option<&str>| login_shell(shell.map(OsString::from)).map_err(|err| err.kind());
         assert_eq!(kind(None), Err(ErrorKind::NotFound));
-        assert_eq!(kind(Some("")), Err(ErrorKind::NotFound));
         assert_eq!(kind(Some("/bin/csh")), Err(ErrorKind::Unsupported));
         assert_eq!(kind(Some("/bin/tcsh")), Err(ErrorKind::Unsupported));
         assert_eq!(kind(Some("tcsh")), Err(ErrorKind::Unsupported));
