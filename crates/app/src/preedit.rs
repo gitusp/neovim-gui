@@ -208,7 +208,6 @@ fn place(preedit: &Preedit, anchor: &Anchor) -> Option<Layout> {
 /// from: the preedit's first character, or the cursor without a preedit. On a run, the rect takes
 /// the run's scale and two rows (spec.md 「NSTextInputClient」, 「並びの上の preedit」).
 pub fn rect(preedit: Option<&Preedit>, anchor: &Anchor, metrics: &Metrics) -> [f32; 4] {
-    let preedit = preedit.filter(|preedit| !preedit.text.is_empty());
     if let Some(run) = &anchor.run {
         match preedit {
             None => return run.span(metrics),
@@ -220,18 +219,11 @@ pub fn rect(preedit: Option<&Preedit>, anchor: &Anchor, metrics: &Metrics) -> [f
             Some(_) => {}
         }
     }
-    let (row, col) = start(preedit, anchor);
-    Cell::at(metrics, row, col).rect(false)
-}
-
-/// The cell of the preedit's first character over the frame that `anchor` came from, or the
-/// frame's cursor's cell without a preedit (spec.md 「NSTextInputClient」).
-fn start(preedit: Option<&Preedit>, anchor: &Anchor) -> (u16, u16) {
     let (row, col) = anchor.cursor;
     let first = preedit
         .and_then(|preedit| place(preedit, anchor))
         .and_then(|layout| layout.pieces.first().map(|piece| piece.col));
-    (row, first.unwrap_or(col))
+    Cell::at(metrics, row, first.unwrap_or(col)).rect(false)
 }
 
 /// The preedit's instances over the frame that `anchor` came from, in the frame's order:

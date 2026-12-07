@@ -54,8 +54,6 @@ struct App {
     preedit: Option<Preedit>,
     /// Set when nvim's process ends. From then on the GUI may quit (R1.4).
     nvim_exited: bool,
-    /// Whether the first frame brings the app to the front. Only `run_inactive` clears it.
-    activate: bool,
 }
 
 /// The renderer exists from the first frame on. Until then the GPU thread may still be making
@@ -202,25 +200,20 @@ impl Inbox {
 }
 
 /// Runs on the reader thread. Main gets a new block only for bytes that no block will take yet.
-fn forward(inbox: &Arc<Inbox>, output: Output) {
+fn forward(inbox: &Arc<Inbox>, activate: bool, output: Output) {
     match output {
         Output::Bytes(bytes) => {
             if inbox.put(&bytes) {
                 let inbox = Arc::clone(inbox);
-                DispatchQueue::main().exec_async(move || on_output(&inbox));
+                DispatchQueue::main().exec_async(move || on_output(&inbox, activate));
             }
         }
         // R1.4. The blocks for every byte the process wrote ran before this one, so the session
         // knows whether nvim answered (R1.9).
         Output::Exited(status) => DispatchQueue::main().exec_async(move || {
             let mtm = MainThreadMarker::new().expect("the main queue runs on the main thread");
-            let (answered, command, activate) = with_app(|app| {
-                (
-                    app.session.answered(),
-                    app.session.nvim.command.clone(),
-                    app.activate,
-                )
-            });
+            let (answered, command) =
+                with_app(|app| (app.session.answered(), app.session.nvim.command.clone()));
             if !answered {
                 let status = match status {
                     Ok(status) => status.to_string(),
@@ -240,7 +233,8 @@ fn forward(inbox: &Arc<Inbox>, output: Output) {
     }
 }
 
-fn on_output(inbox: &Inbox) {
+/// Takes nvim's output on main. The first frame brings the app to the front if `activate`.
+fn on_output(inbox: &Inbox, activate: bool) {
     let mtm = MainThreadMarker::new().expect("the main queue runs on the main thread");
     let bytes = inbox.take();
     with_app(|app| app.session.push(&bytes));
@@ -252,7 +246,7 @@ fn on_output(inbox: &Inbox) {
             return;
         }
         if with_app(App::flushed) {
-            let (window, activate) = with_app(|app| (app.window.clone(), app.activate));
+            let window = with_app(|app| app.window.clone());
             window.makeKeyAndOrderFront(None);
             if activate {
                 NSApplication::sharedApplication(mtm).activate();
@@ -410,7 +404,7 @@ fn create_window(
     };
     // SAFETY: false is the safe value, because the Retained that App holds owns the window.
     unsafe { window.setReleasedWhenClosed(false) };
-    let view = GridView::new(mtm, NSRect::ZERO);
+    let view = GridView::new(mtm);
     window.setContentView(Some(&view));
     window.makeFirstResponder(Some(&view));
     window.setTitlebarAppearsTransparent(true);
@@ -505,8 +499,10 @@ fn start(frame_name: &str, nvim_args: &[OsString], activate: bool) {
     let from = env::current_dir().unwrap_or_else(|_| PathBuf::from("/"));
     // R1.2: nvim starts first, and the window is built while it boots.
     let inbox = Arc::new(Inbox::default());
-    let nvim = nvim::spawn(nvim_args, &from, move |output| forward(&inbox, output))
-        .unwrap_or_else(|err| fail(&format!("cannot start nvim: {err}"), activate));
+    let nvim = nvim::spawn(nvim_args, &from, move |output| {
+        forward(&inbox, activate, output)
+    })
+    .unwrap_or_else(|err| fail(&format!("cannot start nvim: {err}"), activate));
     // R7.1: the Metal objects are made off the main thread, which AppKit keeps busy until run.
     let (gpu_sender, gpu) = mpsc::sync_channel(1);
     thread::spawn(move || gpu_sender.send(Gpu::new()));
@@ -536,7 +532,6 @@ fn start(frame_name: &str, nvim_args: &[OsString], activate: bool) {
         drawing: Drawing::Starting(gpu),
         preedit: None,
         nvim_exited: false,
-        activate,
     }));
     // The delegate goes on last, because restoring the frame above resizes the window before APP
     // is set. The window and the app hold it weakly, so it lives on this frame, which run never
