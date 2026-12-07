@@ -516,14 +516,13 @@ fn cursor(ui: &Ui, layout: &Layout, metrics: &Metrics, glyphs: &mut impl Glyphs)
         }
     };
     let shape = ui.cursor_shape();
-    let cell_size = (metrics.cell.0 as f32, metrics.cell.1 as f32);
     let redraws_text = shape == CursorShape::Block && !hl.conceal && !hl.image;
     if let Some(span) = layout.cursor {
         let run = &layout.runs[span.run];
         let rows = RunRows::of(run, metrics);
         let rect = rows.span(span.left, span.right);
         let mut instances = vec![Instance::solid(
-            cursor_rect(shape, rect, cell_size),
+            cursor_rect(shape, rect, metrics),
             cursor_bg,
         )];
         if redraws_text && span.char.is_some() {
@@ -540,7 +539,7 @@ fn cursor(ui: &Ui, layout: &Layout, metrics: &Metrics, glyphs: &mut impl Glyphs)
     }
     let span = Cell::at(metrics, row, col).rect(wide(ui, (row, col)));
     let mut instances = vec![Instance::solid(
-        cursor_rect(shape, span, cell_size),
+        cursor_rect(shape, span, metrics),
         cursor_bg,
     )];
     if redraws_text {
@@ -559,20 +558,20 @@ fn cursor(ui: &Ui, layout: &Layout, metrics: &Metrics, glyphs: &mut impl Glyphs)
 }
 
 /// The part of `span` that a cursor of `shape` covers. Horizontal and Vertical take their share
-/// of one cell's height and width, `cell` (spec.md 「カーソル」, 「並びの上のカーソル」).
+/// of one cell's height and width (spec.md 「カーソル」, 「並びの上のカーソル」).
 pub fn cursor_rect(
     shape: CursorShape,
     [x, y, width, height]: [f32; 4],
-    (cell_width, cell_height): (f32, f32),
+    metrics: &Metrics,
 ) -> [f32; 4] {
-    let percent = |length: f32, n: u8| (length * f32::from(n) / 100.0).round().max(1.0);
+    let percent = |length: u32, n: u8| (length as f32 * f32::from(n) / 100.0).round().max(1.0);
     match shape {
         CursorShape::Block => [x, y, width, height],
         CursorShape::Horizontal(n) => {
-            let h = percent(cell_height, n);
+            let h = percent(metrics.cell.1, n);
             [x, y + height - h, width, h]
         }
-        CursorShape::Vertical(n) => [x, y, percent(cell_width, n), height],
+        CursorShape::Vertical(n) => [x, y, percent(metrics.cell.0, n), height],
     }
 }
 

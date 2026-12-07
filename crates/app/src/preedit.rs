@@ -270,8 +270,8 @@ pub fn overlay(
     let wide = piece.is_some_and(|piece| piece.width == 2);
     let span = Cell::at(metrics, row, col).rect(wide);
     // The cursor swaps the preedit's colors.
-    let cell = (metrics.cell.0 as f32, metrics.cell.1 as f32);
-    instances.push(Instance::solid(cursor_rect(anchor.shape, span, cell), fg));
+    let cursor = cursor_rect(anchor.shape, span, metrics);
+    instances.push(Instance::solid(cursor, fg));
     if anchor.shape == CursorShape::Block
         && let Some(piece) = piece
     {
@@ -329,8 +329,8 @@ fn overlay_scaled(
     if !scaled.fits(span) {
         return instances;
     }
-    let cell = (metrics.cell.0 as f32, metrics.cell.1 as f32);
-    instances.push(Instance::solid(cursor_rect(anchor.shape, span, cell), fg));
+    let cursor = cursor_rect(anchor.shape, span, metrics);
+    instances.push(Instance::solid(cursor, fg));
     if anchor.shape == CursorShape::Block
         && let Some(piece) = piece
     {
