@@ -2553,7 +2553,7 @@ GUI は、セルの大きさのポイント数を、`nvim_set_client_info` の `
 - 2 つの要求の間が空くと、`ChanInfo` は古い大きさを見る。2 回の write では、どちらになるかが回ごとに変わった。`ChanInfo` だけを記録した別の 5 回では、60x12 が 4 回、40x8 が 1 回だった。
 - `nvim_ui_try_resize` を先に送れば、どの送り方でも、`ChanInfo` は新しい大きさを見た。そこで、GUI は `TryResize` を先に送る ([セルの大きさ](spec.md#セルの大きさ-r101-r102))。
 - `nvim_ui_try_resize` が先のときは、1 回の write でも、`VimResized` は古い幅を見た。nvim は、`VimResized` を、次の要求を扱う前に起こす。
-- そのため、`VimResized` が見たセルの幅で、nvim が 2 つの要求を受け取った順がわかる。どの送り方でも、`nvim_ui_try_resize` が先なら `"7"`、`nvim_set_client_info` が先なら `"8"` だった。
+- そのため、`VimResized` が見たセルの幅で、nvim が 2 つの要求を受け取った順がわかる。どの送り方でも、`nvim_ui_try_resize` が先なら `"7"`、`nvim_set_client_info` が先なら `"8"` だった。[接続テスト](testing.md#cratesapp-の接続テスト) は、これで順を確かめる。
 
 次の案は採らなかった。
 
