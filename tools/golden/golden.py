@@ -570,7 +570,8 @@ def startup(nv, cols, rows):
     """
     attributes = {"neovim_gui_scale": "1", "neovim_gui_image": "1", "neovim_gui_cell_width": "7",
                   "neovim_gui_cell_height": "14"}
-    nv.wait_response(nv.request("nvim_set_client_info", "neovim-gui", {}, "msgpack-rpc", {}, attributes))
+    version = {"commit": "golden"}
+    nv.wait_response(nv.request("nvim_set_client_info", "neovim-gui", version, "msgpack-rpc", {}, attributes))
     options = {"ext_linegrid": True, "ext_hlstate": True, "rgb": True}
     nv.wait_quiet(nv.request("nvim_ui_attach", cols, rows, options))
     index = nv.wait_response(nv.request("nvim_get_api_info"))

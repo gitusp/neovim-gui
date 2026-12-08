@@ -156,17 +156,36 @@ impl ExactSizeIterator for Messages<'_> {}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Request {
-    SetClientInfo { cell_width: f64, cell_height: f64 },
-    UiAttach { cols: u16, rows: u16 },
+    SetClientInfo {
+        cell_width: f64,
+        cell_height: f64,
+        commit: Option<&'static str>,
+    },
+    UiAttach {
+        cols: u16,
+        rows: u16,
+    },
     GetApiInfo,
-    InstallCmdtypeHook { channel: i64 },
-    TryResize { cols: u16, rows: u16 },
+    InstallCmdtypeHook {
+        channel: i64,
+    },
+    TryResize {
+        cols: u16,
+        rows: u16,
+    },
     Input(String),
     Command(String),
     SetFocus(bool),
     Open(Vec<String>),
-    ImageLoaded { id: u16, width: f64, height: f64 },
-    ImageFailed { id: u16, error: String },
+    ImageLoaded {
+        id: u16,
+        width: f64,
+        height: f64,
+    },
+    ImageFailed {
+        id: u16,
+        error: String,
+    },
 }
 
 pub fn encode(id: u32, request: &Request) -> Vec<u8> {
@@ -185,11 +204,17 @@ pub fn encode(id: u32, request: &Request) -> Vec<u8> {
         Request::SetClientInfo {
             cell_width,
             cell_height,
+            commit,
         } => (
             "nvim_set_client_info",
             vec![
                 str("neovim-gui"),
-                Value::Map(vec![]),
+                Value::Map(
+                    commit
+                        .map(|c| (str("commit"), str(c)))
+                        .into_iter()
+                        .collect(),
+                ),
                 str("msgpack-rpc"),
                 Value::Map(vec![]),
                 Value::Map(vec![
@@ -632,6 +657,7 @@ mod tests {
         let request = Request::SetClientInfo {
             cell_width: 7.5,
             cell_height: 14.0,
+            commit: None,
         };
         let attributes = Value::Map(vec![
             (s("neovim_gui_scale"), s("1")),
@@ -653,6 +679,28 @@ mod tests {
                 "nvim_set_client_info".to_owned(),
                 Value::Array(params)
             )]
+        );
+    }
+
+    #[test]
+    fn set_client_info_puts_the_commit_in_the_version() {
+        let version = |commit| {
+            let request = Request::SetClientInfo {
+                cell_width: 7.0,
+                cell_height: 14.0,
+                commit,
+            };
+            let [Read::Request(_, _, Value::Array(params))] =
+                &read_pieces([&encode(1, &request)[..]])[..]
+            else {
+                panic!("encode wrote something other than one request");
+            };
+            params[1].clone()
+        };
+        assert_eq!(version(None), Value::Map(vec![]));
+        assert_eq!(
+            version(Some("v0.1.0-3-g34f193e-dirty")),
+            Value::Map(vec![(s("commit"), s("v0.1.0-3-g34f193e-dirty"))])
         );
     }
 }

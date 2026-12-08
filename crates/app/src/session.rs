@@ -12,6 +12,10 @@ use crate::nvim::Nvim;
 /// sends keys or the window gains focus (spec.md R6.5, D30).
 const RESENDS: u8 = 2;
 
+/// The commit that built the .app. `tools/bundle.py` gives it to cargo, and `cargo build` alone
+/// leaves it out (spec.md 「GUI のビルド」).
+const COMMIT: Option<&str> = option_env!("NEOVIM_GUI_COMMIT");
+
 pub struct Session {
     pub nvim: Nvim,
     decoder: Decoder,
@@ -194,6 +198,7 @@ fn send_cell(nvim: &mut Nvim, (cell_width, cell_height): (f64, f64)) {
     nvim.send(&Request::SetClientInfo {
         cell_width,
         cell_height,
+        commit: COMMIT,
     });
 }
 
