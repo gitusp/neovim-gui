@@ -105,7 +105,7 @@ GUI が送る要求は、次の 11 個だけである。`rpc::Request` の値ご
 
 | `Request` | メソッドと引数 | 送るとき |
 |---|---|---|
-| `SetClientInfo { cell_width, cell_height }` | `nvim_set_client_info("neovim-gui", {}, "msgpack-rpc", {}, {neovim_gui_scale = "1", neovim_gui_image = "1", neovim_gui_cell_width = w, neovim_gui_cell_height = h})`。`w` と `h` は、`cell_width` と `cell_height` を書いた文字列 | 起動。最初の要求。セルの大きさのポイント数が変わったとき ([セルの大きさ](#セルの大きさ-r101-r102)) |
+| `SetClientInfo { cell_width, cell_height, commit }` | `nvim_set_client_info("neovim-gui", version, "msgpack-rpc", {}, {neovim_gui_scale = "1", neovim_gui_image = "1", neovim_gui_cell_width = w, neovim_gui_cell_height = h})`。`version` は、`commit` が `Some(c)` なら `{commit = c}`、`None` なら `{}`。`w` と `h` は、`cell_width` と `cell_height` を書いた文字列 | 起動。最初の要求。セルの大きさのポイント数が変わったとき ([セルの大きさ](#セルの大きさ-r101-r102)) |
 | `UiAttach { cols, rows }` | `nvim_ui_attach(cols, rows, {ext_linegrid = true, ext_hlstate = true, rgb = true})` | 起動 |
 | `GetApiInfo` | `nvim_get_api_info()` | 起動 |
 | `InstallCmdtypeHook { channel }` | `nvim_exec_lua(code, [channel])`。`code` は `crates/core/src/cmdtype_hook.lua` の中身 | 起動。`GetApiInfo` の返事の後 |
@@ -120,6 +120,19 @@ GUI が送る要求は、次の 11 個だけである。`rpc::Request` の値ご
 GUI が起こす User autocmd には、`modeline = false` を渡す。渡さないと、nvim は合う autocmd の後に、現在のバッファの modeline を適用し直す。人や init.lua が変えたオプションが、modeline の値に戻る ([D61](decisions.md#d61-gui-が起こす-user-autocmd-はmodeline-を適用し直さない))。
 
 GUI は、返事を待って止まることはない。`GetApiInfo` の返事が届いたら、`InstallCmdtypeHook` を送る。`UiAttach` と `TryResize` の返事は、[描く flush](#描く-flush-r47) を決めるのに使う。
+
+### GUI のビルド (R1.10)
+
+GUI は、自分を作ったコミットを、`nvim_set_client_info` の 2 つ目の引数 `version` で nvim に知らせる ([D64](decisions.md#d64-gui-のビルドはclient-info-の-version-で-nvim-に知らせる))。
+
+- コミットを表す文字列は、`.app` を作るときに `tools/bundle.py` が決める ([.app](#app-r15-r110))。
+- `crates/app` は、その文字列を、コンパイルのときに環境変数 `NEOVIM_GUI_COMMIT` から読む。読むのは `session.rs` の 1 か所だけである。
+- `SetClientInfo` は、`version` を `{commit = id}` にする。`id` は、その文字列である。
+- `cargo build` だけで作った GUI は、`NEOVIM_GUI_COMMIT` を持たない。この GUI は、`version` に `{}` を送る。
+- nvim は、`version` に `major` がなければ、`major` を 0 にして持つ。そのため、`nvim_get_chan_info` が返す `version` は、`.app` の GUI では `{commit = id, major = 0}`、`cargo build` だけの GUI では `{major = 0}` になる。
+- `NEOVIM_GUI_COMMIT` は、コンパイルのときにだけ使う。GUI は、コミットを環境変数に入れない。そのため、`:terminal` の shell、LSP のサーバー、ビルドのツールなど、nvim の子プロセスには、コミットが渡らない。
+- nvim の中では、`nvim_list_uis()` の UI の `chan` を `nvim_get_chan_info` に渡し、返った `client.version.commit` を読む。
+- `version` は、属性と同じ `SetClientInfo` で届く。そのため、属性と同じく、init.lua の中でも読める ([約束を知らせる](#約束を知らせる-r910))。
 
 ### 対応する redraw イベント (R2.4)
 
@@ -946,7 +959,7 @@ GUI は、画像の約束に従うことを、client info の属性でプラグ�
 - 最初の `SetClientInfo` は、起動時のフォントのセルの大きさを持つ。GUI は、[起動の順序](#起動の順序-r11-r12-r18-r19-r47) の手順 2 で、このセルの大きさから `cols` と `rows` を計算している。
 - フォントを読み直したとき (R5.3) と、表示倍率が変わったとき (R5.6) に、どちらかの値が変われば、GUI は `SetClientInfo` を送り直す。
 - `TryResize` も送るときは、`SetClientInfo` をその後に送る。プラグインが置き直すとき、nvim の窓の大きさは、新しい grid の大きさになっている。
-- どの `SetClientInfo` も、`neovim_gui_scale` を含む 4 つのキーをすべて持つ。nvim は、2 回目の `nvim_set_client_info` で、前の情報をすべて置き換えるからである。nvim 0.12.7 の `:help nvim_set_client_info` は、呼ぶ側が前の情報を合わせて送るように書いている。名前とチャンネルの種類も、最初と同じである ([D33](decisions.md#d33-gui-のチャンネルの種類は-msgpack-rpc-にする))。
+- どの `SetClientInfo` も、`neovim_gui_scale` を含む 4 つのキーをすべて持つ。nvim は、2 回目の `nvim_set_client_info` で、前の情報をすべて置き換えるからである。nvim 0.12.7 の `:help nvim_set_client_info` は、呼ぶ側が前の情報を合わせて送るように書いている。名前、`version`、チャンネルの種類も、最初と同じである ([D33](decisions.md#d33-gui-のチャンネルの種類は-msgpack-rpc-にする)、[GUI のビルド](#gui-のビルド-r110))。
 
 nvim は、`nvim_set_client_info` を受け取るたびに、`ChanInfo` の autocmd を起こす。
 
@@ -1215,7 +1228,7 @@ GUI は、送り直すかどうかを、その `flush` を描くかどうかよ�
 - ウィンドウが key になったら `SetFocus(true)` を、key でなくなったら `SetFocus(false)` を送る (R6.2)。`SetFocus(true)` は、[nvim が変えた大きさを戻す](#nvim-が変えた大きさを戻す-r65) で送り直す回数も 0 に戻す。
 - 起動時に、`ApplePressAndHoldEnabled = NO` を `NSUserDefaults` の `registerDefaults` でアプリの既定値として登録する (R1.6)。
 
-### .app (R1.5)
+### .app (R1.5, R1.10)
 
 `.app` は `tools/bundle.py` で作る。`golden.py` と同じく、Python の標準ライブラリだけを使う。
 
@@ -1223,13 +1236,17 @@ GUI は、送り直すかどうかを、その `flush` を描くかどうかよ�
 python3 tools/bundle.py
 ```
 
-- `cargo build --release -p neovim-gui --message-format=json-render-diagnostics` を実行する。ビルドが失敗したら、`.app` に触れずに終了コード 1 で終わる。
+- 最初に、リポジトリのルートで `git describe --always --dirty` を実行する。出力の前後の空白を除いた文字列を、`.app` を作ったコミットとする。たとえば、`34f193e`、`34f193e-dirty`、タグを作った後の `v0.1.0-3-g34f193e` である。
+- git が失敗したら、`.app` に触れずに終了コード 1 で終わる。理由は、git が標準エラーに書く。
+- 次に、`cargo build --release -p neovim-gui --message-format=json-render-diagnostics` を実行する。cargo には、`bundle.py` が受け取った環境変数に、`NEOVIM_GUI_COMMIT` を足して渡す。値は、`.app` を作ったコミットである ([GUI のビルド](#gui-のビルド-r110))。ビルドが失敗したら、`.app` に触れずに終了コード 1 で終わる。
+- `NEOVIM_GUI_COMMIT` の値が前のビルドと違えば、cargo は `crates/app` をコンパイルし直す。
 - 包む実行ファイルのパスは、cargo が標準出力に書く `compiler-artifact` の `executable` から読む。`target/release` を決め打ちすると、`CARGO_TARGET_DIR` や `build.target` で出力先が変わったときに、古い実行ファイルを包んでしまう。
 - `.app` は、実行ファイルと同じディレクトリに `neovim-gui.app` として作る。既定の出力先では `target/release/neovim-gui.app` になる。
 - `build.target` に複数のターゲットを書くと、cargo はターゲットごとに実行ファイルを作る。`.app` も、それぞれの実行ファイルの隣に 1 つずつ作る。
 - 実行ファイルは `neovim-gui.app/Contents/MacOS/neovim-gui` に写す。
 - `.app` を 1 つ作り終えるごとに、そのパスを 1 行で標準出力に書く。
 - `Contents/Info.plist` の `CFBundleIdentifier` は `io.github.gitusp.neovim-gui`、`CFBundleExecutable` は `neovim-gui`、`CFBundlePackageType` は `APPL` である。`NSHighResolutionCapable` は true にする。
+- `CFBundleShortVersionString` は、`.app` を作ったコミットにする。Finder の「情報を見る」に出る。
 - `assets/icon/AppIcon.icns` を `Contents/Resources/AppIcon.icns` に写し、`CFBundleIconFile` を `AppIcon` にする。
 - `NSHumanReadableCopyright` は `App icon based on the Neovim logo by Jason Long, CC BY 3.0 (https://creativecommons.org/licenses/by/3.0/).` にする。Finder の「情報を見る」に出る。
 - `CFBundleDocumentTypes` は、要素を 1 つだけ持つ配列にする。要素の `CFBundleTypeName` は `File`、`CFBundleTypeRole` は `Editor`、`LSHandlerRank` は `Alternate`、`LSItemContentTypes` は `["public.data"]` である ([ファイルを開く](#ファイルを開く-r8))。
@@ -1255,7 +1272,7 @@ python3 tools/bundle.py
 
 Finder の「このアプリケーションで開く」、Finder でのダブルクリック、Dock のアイコンへのドロップは、どれも Apple Event で GUI に届く。AppKit は、delegate の `application:openURLs:` を呼ぶ。GUI はファイルを開かない。GUI はパスを nvim の User autocmd に渡し、開き方は init.lua が決める ([D42](decisions.md#d42-finder-と-dock-から開くファイルは-user-autocmd-で-nvim-に渡す))。
 
-- `.app` は、`public.data` のファイルを開けると宣言する ([.app](#app-r15))。`.rs`、`.lua`、`.vim`、`.gitignore` などのテキストのファイルは、`public.text` に含まれず、`public.data` にだけ含まれるからである。そのため、画像や PDF の「このアプリケーションで開く」にも GUI が出る。
+- `.app` は、`public.data` のファイルを開けると宣言する ([.app](#app-r15-r110))。`.rs`、`.lua`、`.vim`、`.gitignore` などのテキストのファイルは、`public.text` に含まれず、`public.data` にだけ含まれるからである。そのため、画像や PDF の「このアプリケーションで開く」にも GUI が出る。
 - `LSHandlerRank` は `Alternate` にする。GUI は、ほかのアプリから既定を奪わない。GUI を既定にするかどうかは、使う人が Finder の「情報を見る」で決める。
 - ディレクトリは宣言しない。ディレクトリは `public.folder` で、`public.data` に含まれない。
 - `application:openURLs:` は、届いた URL のうちファイルの URL から、`path` を届いた順に集める。ファイルの URL でないものは捨てる。集めたパスが 1 つ以上あれば、`Open(paths)` を 1 回送る。1 回の呼び出しで届いた複数のファイルは、1 つの `Open` になる。
@@ -1333,7 +1350,7 @@ pub mod rpc {
 	impl DoubleEndedIterator for Messages<'_> {}
 	impl ExactSizeIterator for Messages<'_> {}
 	pub enum Request {
-		SetClientInfo { cell_width: f64, cell_height: f64 },
+		SetClientInfo { cell_width: f64, cell_height: f64, commit: Option<&'static str> },
 		UiAttach { cols: u16, rows: u16 },
 		GetApiInfo,
 		InstallCmdtypeHook { channel: i64 },
@@ -1500,6 +1517,7 @@ pub mod image {
 - `ValueRef::items` は配列の要素を、`ValueRef::entries` は map のキーと値の組を、前から順に返す。次へ進むときは、今の要素を読み飛ばす。そのため、配列の後ろの要素ほど、取り出すのに時間がかかる。
 - `rpc::encode_error` は、msgid が `id` の要求へのエラーの返事 `[1, id, message, nil]` を作る。
 - `Request::SetClientInfo` の `cell_width` と `cell_height` は、[セルの大きさ](#セルの大きさ-r101-r102) のポイント数である。`rpc::encode` は、各値を Rust の `f64` の `Display` で文字列にする。`7.0` は `"7"`、`7.5` は `"7.5"` になる。
+- `Request::SetClientInfo` の `commit` は、GUI を作ったコミットである ([GUI のビルド](#gui-のビルド-r110))。`rpc::encode` は、`Some(c)` なら `version` を `{commit = c}` に、`None` なら `{}` にする。
 - `Request::ImageLoaded` の `width` と `height` は、画像の自然な大きさのポイント数である ([読み込み](#読み込み-r103-r104-r109-r1011))。
 - `Ui::handle` は、redraw と `neovim_gui_cmdtype` の通知だけを扱い、ほかのメッセージは無視する。
 - `Ui::handle` は、`flush` を含む redraw の通知を適用したときに true を返し、それ以外では false を返す。nvim は `flush` を通知の最後に置くので、true が返ったときの状態は `flush` の時点の状態である ([D13](decisions.md#d13-flush-は-redraw-の通知の最後に来る))。

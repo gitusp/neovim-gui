@@ -3046,6 +3046,32 @@ GUI は、0 で埋まっていることに頼らず、画像を copy の blend m
 
 文字の形も、`crates/app/src/font.rs` の `draw` で Rust の配列に描く。こちらは変えない。形は空の atlas に入る大きさまでなので ([atlas](spec.md#atlas))、1 つの配列は最大 16 MiB である。
 
+## D64 GUI のビルドは、client info の version で nvim に知らせる
+
+使う人は、動いている GUI がどのビルドかを、nvim の中で知りたい。ビルドを見分ける値は、nvim の子プロセスには渡したくない。
+
+GUI は、`.app` を作ったコミットを、`nvim_set_client_info` の `version` の `commit` に入れる ([GUI のビルド](spec.md#gui-のビルド-r110))。
+
+- `version` は、nvim がクライアントの版のために持つ引数である。nvim 0.12.7 の `:help nvim_set_client_info` は、`commit` を、コミットのハッシュか、それに似た識別子と書いている。
+- GUI は、`SetClientInfo` を最初の要求としてすでに送っている。`version` を埋めるだけで、要求は増えない。
+- 同じコミットを、`.app` の `Info.plist` の `CFBundleShortVersionString` にも入れる。Finder の「情報を見る」に出る。
+- 版の番号ではなくコミットにするのは、版の番号ではビルドを見分けられないからである。`crates/app/Cargo.toml` と `crates/core/Cargo.toml` の `version` は、ファイルを作ったコミットから 34f193e まで、`0.1.0` のまま変わっていない。`git log -L` で確かめた。34f193e の時点で、リポジトリにタグはない。
+- タグを作れば、`git describe` は `v0.1.0-3-g34f193e` の形で、タグとコミットの両方を示す。
+
+nvim が `version` をどう持つかを、プローブで確かめた。
+
+- 2026-12-08 に、Apple M2 Pro (Mac14,12)、macOS 27.0.1、nvim 0.12.7 で確かめた。nvim は `--embed --clean -n -i NONE --headless` で起動した。
+- `version` が `{commit = "abc1234-dirty"}` の `nvim_set_client_info` を送ると、`nvim_get_chan_info` の `client.version` は `{commit = "abc1234-dirty", major = 0}` だった。
+- `version` が `{}` なら、`client.version` は `{major = 0}` だった。`:help nvim_set_client_info` は、`major` を省くと 0 になると書いている。
+- 3 回動かし、3 回とも同じだった。
+- プローブのスクリプトは一時的なもので、コミットしていない。
+
+次の案は採らなかった。
+
+- About のメニュー項目に出す。About の項目にはメインメニューが要る。[philosophy.md のやらないこと](philosophy.md#やらないこと) は、メニューを作らないと決めている。
+- 環境変数で nvim に渡す。環境変数は、nvim のすべての子プロセスに渡る。`:terminal` の shell、LSP のサーバー、ビルドのツールも受け取る。使う人は、nvim の中からだけ見たい。
+- GUI が RPC で `g:` の変数を設定する。要求が 1 つ増える。`g:` の名前は、使う人の設定が上書きできる。
+
 ## 出典
 
 - [winit PR #4374](https://github.com/rust-windowing/winit/pull/4374)
