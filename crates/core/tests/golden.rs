@@ -657,6 +657,7 @@ fn requests() {
                         &Request::SetClientInfo {
                             cell_width: CELL.0,
                             cell_height: CELL.1,
+                            commit: Some("golden"),
                         },
                     ),
                     rpc::encode(attach, &Request::UiAttach { cols, rows }),

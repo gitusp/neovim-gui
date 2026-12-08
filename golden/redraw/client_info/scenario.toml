@@ -1,6 +1,6 @@
-description = "nvim_list_uis() の UI の client info に、約束の版とセルの大きさの属性がある"
-requirements = ["R9.10", "R10.1"]
-size = [40, 6]
+description = "nvim_list_uis() の UI の client info に、約束の版とセルの大きさの属性と、GUI のコミットがある"
+requirements = ["R1.10", "R9.10", "R10.1"]
+size = [40, 7]
 
 [[step]]
 lua = '''
@@ -12,6 +12,7 @@ for _, ui in ipairs(vim.api.nvim_list_uis()) do
   for _, key in ipairs(keys) do
     lines[#lines + 1] = tostring(attributes[key])
   end
+  lines[#lines + 1] = tostring(client and client.version.commit)
 end
 vim.api.nvim_buf_set_lines(0, 0, -1, false, lines)
 '''

@@ -92,6 +92,7 @@ bold = true
 - nvim は `nvim --embed --clean -n -i NONE --cmd "set shell=/bin/sh shortmess+=I"` と `args` で起動する。
 - 手順 0 は GUI の起動と同じ要求を送る。`nvim_set_client_info` でチャンネルの種類を `msgpack-rpc` にして `attributes` に 4 つのキーを入れ、`size` の大きさで `nvim_ui_attach` を `ext_hlstate` 付きで送り、`nvim_get_api_info` でチャンネル番号を得て、`crates/core/src/cmdtype_hook.lua` を `nvim_exec_lua` で入れる。フックの Lua はこのファイルだけに置き、Rust と `golden.py` の両方がこのファイルを読む。`crates/core/src/open.lua` も同じである。
 - 手順 0 の `attributes` は、`neovim_gui_scale = "1"`、`neovim_gui_image = "1"`、`neovim_gui_cell_width = "7"`、`neovim_gui_cell_height = "14"` である。7 × 14 ポイントは、既定のフォントの、表示倍率 2 のセルの大きさである ([D58](decisions.md#d58-画像は自然な大きさを超えずにmipmap-から描く))。
+- 手順 0 の `version` は `{commit = "golden"}` である。`.app` の GUI と同じく、`commit` を持つ形で送る ([GUI のビルド](spec.md#gui-のビルド-r110))。
 - 手順の種類は `input` (`nvim_input`)、`command` (`nvim_command`)、`lua` (`nvim_exec_lua`)、`resize` (`nvim_ui_try_resize`)、`open`、`image_loaded`、`image_failed` のどれか 1 つである。`open` にはパスの配列を書く。`golden.py` は、`crates/core/src/open.lua` とその配列を `nvim_exec_lua` で送る。手順の番号は、起動が 0、最初の `[[step]]` が 1 である。
 - `image_loaded` には `{ id = 0, width = 280.5, height = 168.0 }` の形の表を、`image_failed` には `{ id = 0, error = "…" }` の形の表を書く。`golden.py` は、どちらも [nvim に送る要求](spec.md#nvim-に送る要求-r21) の表の `nvim_exec_autocmds` で送る。`width` と `height` は小数として送る。
 - nvim は、作業ディレクトリを `/`、`LANG` と `LC_ALL` を `en_US.UTF-8`、XDG のディレクトリと `NVIM_LOG_FILE` を一時ディレクトリにして動かす。
@@ -114,7 +115,7 @@ step = 2
 expect = ["load 0 /a.png", "unload 12543"]
 ```
 
-- R2.1 で `ext_hlstate` を足すと、手順 0 の `nvim_ui_attach` の引数と、nvim が送る `hl_attr_define` の `info` が変わる。R9.10 で `attributes` を足すと、手順 0 の `nvim_set_client_info` の引数が変わる。そのため、すべてのシナリオを記録し直す。CLAUDE.md の「シナリオを変えたとき」に当たる。R10.1 の属性を足したときも、手順 0 の引数が変わったので、同じく記録し直した。
+- R2.1 で `ext_hlstate` を足すと、手順 0 の `nvim_ui_attach` の引数と、nvim が送る `hl_attr_define` の `info` が変わる。R9.10 で `attributes` を足すと、手順 0 の `nvim_set_client_info` の引数が変わる。そのため、すべてのシナリオを記録し直す。CLAUDE.md の「シナリオを変えたとき」に当たる。R10.1 の属性を足したときも、手順 0 の引数が変わったので、同じく記録し直した。R1.10 で `version` を埋めたときも、同じである。
 - `terminal` のシナリオは `laststatus=0` にする。statusline にプロセスの番号が出て、記録のたびに変わるからである。
 - `:confirm` の問い合わせの間、nvim は要求を処理するたびに cmdline を描き直し、問い合わせの文を消す。期待値の問い合わせも要求なので、その描き直しは次の手順の `NN.msgpack` の先頭に入る。描き直しが返事と同じ読み取りで届くか、後の読み取りで届くかは、実行ごとに変わる。どちらでも同じ手順に入るので、記録は変わらない。nvim 0.12.6、40x8、`cmdheight=3` で測った。要求を送った 140 回 (期待値の問い合わせで 60 回、`return 1` だけの Lua で 80 回) のすべてで描き直しが届いた。要求を送らなかった 20 回では、0.5 秒待っても届かなかった。
 - `confirm` のシナリオは `cmdheight=3` にする。問い合わせが cmdline の行に収まらないと、メッセージの上に区切りの行が出る。`screenstring()` はその行を返さず、下のウィンドウの `~` を返す。nvim 0.12.6 で、`cmdheight=1` のときに 1 回確かめた。
@@ -148,7 +149,7 @@ linespace 0
 テストの `requests` は、GUI が同じ場面で作る要求が、このバイト列と一致することを確かめる (R2.1)。期待値は `golden.py` の packer が作り、nvim が受け付けたバイト列なので、テスト対象のコードからは作っていない。
 
 - テストは `NN.sent.msgpack` を `rpc::Decoder` で読み、各要求の msgid を取り出す。`golden.py` は期待値の問い合わせにも msgid を使うので、msgid は手順の番号からは決まらない。
-- 手順 0 では、`SetClientInfo`、`UiAttach`、`GetApiInfo`、`InstallCmdtypeHook` を `rpc::encode` で作り、つなげたものと比べる。`SetClientInfo` のセルの大きさは 7 × 14 である。`UiAttach` の大きさは `scenario.toml` の `size` である。チャンネル番号は、`00.msgpack` の中の `GetApiInfo` への返事から取る。GUI の起動と同じ手順で取るので、返事の扱いも確かめられる。
+- 手順 0 では、`SetClientInfo`、`UiAttach`、`GetApiInfo`、`InstallCmdtypeHook` を `rpc::encode` で作り、つなげたものと比べる。`SetClientInfo` のセルの大きさは 7 × 14 で、`commit` は `"golden"` である。`UiAttach` の大きさは `scenario.toml` の `size` である。チャンネル番号は、`00.msgpack` の中の `GetApiInfo` への返事から取る。GUI の起動と同じ手順で取るので、返事の扱いも確かめられる。
 - `input`、`command`、`resize`、`open`、`image_loaded`、`image_failed` の手順では、`Input`、`Command`、`TryResize`、`Open`、`ImageLoaded`、`ImageFailed` を作って比べる。
 - `lua` の手順は比べない。GUI は任意の Lua を送らないからである。
 
@@ -188,7 +189,7 @@ linespace 0
 | `title` | `set title titlestring=…` で `set_title` を通す | R6.3 |
 | `confirm` | 変更のあるバッファで `:confirm qa` を実行すると、問い合わせの種類が `-` になる。`c` で取り消す | R3.1, R3.13, R6.4 |
 | `scale_marker` | `lua` の手順で、`{bold = true}` の `NeovimGuiScale175`、`NeovimGuiScale085`、`NeovimGuiScalePad` を定義し、extmark で印を付ける。`scale` は 175、85、`"pad"` になる。`NeovimGuiScale049`、`NeovimGuiScale100`、`NeovimGuiScale201`、`NeovimGuiScale85`、`NeovimGuiScale1750` は `"none"` になる。link の `NeovimGuiScale150` と、属性のない `NeovimGuiScale125` も `"none"` になる。Visual で選んでも、`scale` は 175 のままである | R2.1, R9.1, R9.11 |
-| `client_info` | `lua` の手順で、`nvim_list_uis()` の各 UI の `chan` から、`client.attributes` の `neovim_gui_scale`、`neovim_gui_image`、`neovim_gui_cell_width`、`neovim_gui_cell_height` を読み、バッファの行にする。行は `1`、`1`、`7`、`14` になる | R9.10, R10.1 |
+| `client_info` | `lua` の手順で、`nvim_list_uis()` の各 UI の `chan` から、`client.attributes` の `neovim_gui_scale`、`neovim_gui_image`、`neovim_gui_cell_width`、`neovim_gui_cell_height` と、`client.version.commit` を読み、バッファの行にする。行は `1`、`1`、`7`、`14`、`golden` になる | R1.10, R9.10, R10.1 |
 | `open` | `NeovimGuiOpen` の autocmd がないとき、画面は変わらない。autocmd を定義した後は、`'`、`"`、`$(…)`、`\|`、`%`、`#`、`*`、日本語、空白を含むパスが、変わらずに `data.paths` に届く。autocmd は届いたパスをバッファの行にする | R8.2, R8.4 |
 | `image_marker` | `lua` の手順で、`{bold = true}` の `NeovimGuiImage` を定義し、spec.md の Lua の `cell` で作った文字列を `virt_lines` に置く。印の付いたセルは、`image` が true、`scale` が `"none"` で、`piece` が文字列の 4 つの数になる。各数が 12543 のセルも読める。`NeovimGuiScale175` と `NeovimGuiImage` の両方を付けたセルも、`scale` は `"none"` になる。`NeovimGuiImageX` のセルは、`image` が false になる。結合文字が 7 つのセルと、c が C と等しいセルは、`piece` が `"none"` になる。`NeovimGuiImage` を link にすると、`image` は false になり、両方を付けたセルの `scale` は 175 になる。属性のない `NeovimGuiImage` でも、`image` は false になる | R10.5, R10.6, R10.10 |
 | `image_notify` | `NeovimGuiImage` の autocmd がないとき、`image_loaded` で画面は変わらない。autocmd を定義した後は、`image_loaded` と `image_failed` の `data` が、autocmd の書くバッファの行になる。`lua` の手順で、GUI のチャンネルに load と unload の通知を送る。`[[notification]]` は、`id` が 0 と 12543 の通知、相対パスの load、後ろに余分な引数のある通知を含む。範囲の外の `id`、整数でない `id`、文字列でない `path`、引数の足りない通知は、`None` になる | R10.3, R10.4 |
@@ -545,6 +546,7 @@ cargo test -p neovim-gui --test appkit
 | `:terminal` の terminal モードで日本語を入力 | shell に日本語が入る | R3.1 |
 | Dock から起動して `:!which macism node clangd` | 3 つのパスが表示される | R1.1 |
 | Dock から起動して `:pwd` | `HOME` のディレクトリが表示される | R1.8 |
+| Dock から起動し、`:lua =vim.api.nvim_get_chan_info(vim.api.nvim_list_uis()[1].chan).client.version` | `commit` に `.app` を作ったコミットが表示される | R1.10 |
 | `SHELL=/bin/tcsh` で `.app` の実行ファイルを起動 | csh と tcsh に対応しないことを示す alert が出る。閉じると終了コード 1 で終わる | R1.9 |
 | login shell の `PATH` に nvim がない状態で起動 | shell のコマンドと `exit status: 127` を示す alert が出る | R1.9 |
 | `.rs`、`.txt`、`.gitignore` のファイルを Finder で Control キーを押しながらクリックし、「このアプリケーションで開く」を見る | neovim-gui が出る。既定のアプリは変わらない | R8.1 |

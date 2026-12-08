@@ -1,4 +1,4 @@
-size 40x6
+size 40x7
 cursor 0 0
 mode normal
 cmdtype 
@@ -9,5 +9,6 @@ linespace 0
 |1                                       |
 |7                                       |
 |14                                      |
+|golden                                  |
 |[No Name] [+]         1,1            All|
 |                                        |

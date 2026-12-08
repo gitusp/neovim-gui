@@ -26,6 +26,8 @@ python3 tools/bundle.py
 
 既定では `target/release/neovim-gui.app` ができる。`CARGO_TARGET_DIR` などで cargo の出力先を変えたときは、その中の実行ファイルの隣にできる。`build.target` に複数のターゲットを書いたときは、ターゲットごとに `.app` ができる。`bundle.py` は、作った `.app` のパスを最後に表示する。bundle ID は `io.github.gitusp.neovim-gui` である。`/Applications` などに置くのは、使う人が行う。
 
+`.app` は、作ったときのコミットを持つ。動いている GUI のコミットは、nvim の中で `vim.api.nvim_get_chan_info(vim.api.nvim_list_uis()[1].chan).client.version.commit` で読める。Finder の「情報を見る」のバージョンにも出る。
+
 ## Finder から開く
 
 Finder や Dock から開いたファイルのパスは、init.lua の User autocmd `NeovimGuiOpen` に届く。GUI は自分ではファイルを開かない。autocmd がなければ、何も起こらない。autocmd の例は [spec.md のファイルを開く](docs/spec.md#ファイルを開く-r8) にある。
