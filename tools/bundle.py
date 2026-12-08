@@ -7,6 +7,7 @@ directory.
 """
 
 import json
+import os
 import plistlib
 import shutil
 import subprocess
@@ -40,11 +41,17 @@ INFO = {
 
 
 def main() -> int:
+    # The commit that builds the .app, which nvim and Finder show (R1.10, D64).
+    describe = subprocess.run(["git", "describe", "--always", "--dirty"], cwd=ROOT, stdout=subprocess.PIPE, text=True)
+    if describe.returncode != 0:
+        return 1
+    commit = describe.stdout.strip()
     build = [
         "cargo", "build", "--release", "-p", "neovim-gui",
         "--message-format=json-render-diagnostics",
     ]
-    result = subprocess.run(build, cwd=ROOT, stdout=subprocess.PIPE, text=True)
+    env = {**os.environ, "NEOVIM_GUI_COMMIT": commit}
+    result = subprocess.run(build, cwd=ROOT, stdout=subprocess.PIPE, text=True, env=env)
     if result.returncode != 0:
         return 1
     # cargo builds one executable for each entry of build.target.
@@ -64,7 +71,7 @@ def main() -> int:
         resources.mkdir()
         shutil.copy2(ICON, resources / "AppIcon.icns")
         with open(app / "Contents" / "Info.plist", "wb") as f:
-            plistlib.dump(INFO, f)
+            plistlib.dump({**INFO, "CFBundleShortVersionString": commit}, f)
         if subprocess.run(["codesign", "--force", "--sign", "-", app]).returncode != 0:
             return 1
         print(app)
