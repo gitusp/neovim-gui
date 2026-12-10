@@ -166,7 +166,7 @@ impl Session {
             Message::Response { id, result, .. } if Some(id) == self.api_info => {
                 self.api_info = None;
                 if let Some(channel) = result.items().and_then(|mut info| info.next()?.as_int()) {
-                    self.nvim.send(&Request::InstallHook { channel });
+                    self.nvim.send(&Request::InstallCmdtypeHook { channel });
                 }
             }
             Message::Response { id, .. } if Some(id) == self.resize => self.resize = None,

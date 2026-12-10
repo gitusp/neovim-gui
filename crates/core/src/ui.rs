@@ -106,7 +106,6 @@ pub struct Ui {
     mode: String,
     mode_idx: usize,
     cmdtype: String,
-    text: Option<(String, String)>,
     cursor_style_enabled: bool,
     mode_info: Vec<ModeInfo>,
     guifont: String,
@@ -145,14 +144,6 @@ impl Ui {
                 }
                 false
             }
-            "neovim_gui_text" => {
-                let mut text = params.map(ValueRef::as_str);
-                self.text = match (text.next().flatten(), text.next().flatten()) {
-                    (Some(before), Some(after)) => Some((before.into_owned(), after.into_owned())),
-                    _ => None,
-                };
-                false
-            }
             _ => false,
         }
     }
@@ -184,13 +175,6 @@ impl Ui {
 
     pub fn cmdtype(&self) -> &str {
         &self.cmdtype
-    }
-
-    /// The line split at the cursor, or None without a document (spec.md 「IME に見せる文書」).
-    pub fn text(&self) -> Option<(&str, &str)> {
-        self.text
-            .as_ref()
-            .map(|(before, after)| (before.as_str(), after.as_str()))
     }
 
     pub fn guifont(&self) -> &str {
@@ -613,33 +597,6 @@ mod tests {
             assert_eq!(handle(&mut ui, msg), (flush, flush), "{what}");
         }
         assert_eq!(ui.cmdtype(), ":");
-    }
-
-    #[test]
-    fn neovim_gui_text_keeps_two_strings_and_anything_else_is_no_document() {
-        let text = |params: Vec<Value>| {
-            Value::Array(vec![int(2), str("neovim_gui_text"), Value::Array(params)])
-        };
-        let mut ui = Ui::new();
-        assert_eq!(ui.text(), None);
-        assert_eq!(
-            handle(&mut ui, text(vec![str("日本"), str(""), int(3)])),
-            (false, false)
-        );
-        assert_eq!(ui.text(), Some(("日本", "")));
-        for params in [
-            vec![Value::Nil, Value::Nil],
-            vec![str("a"), Value::Nil],
-            vec![int(1), str("b")],
-            vec![str("a")],
-            vec![],
-        ] {
-            let what = format!("{params:?}");
-            handle(&mut ui, text(vec![str("a"), str("b")]));
-            assert_eq!(ui.text(), Some(("a", "b")));
-            handle(&mut ui, text(params));
-            assert_eq!(ui.text(), None, "{what}");
-        }
     }
 
     #[test]
