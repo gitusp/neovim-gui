@@ -275,7 +275,7 @@ expect = []
 - `mode` の手順は `Input::set_mode` を、`cmdtype` の手順は `Input::set_cmdtype` を呼び、返った効果を `expect` と比べる。
 - `key` の手順は `Input::key_down` を呼ぶ。返り値が `route` と合っていることを確かめる。経路が IME なら、`ime` の callback を順に呼び、最後に `finish_ime` を呼ぶ。手順全体の効果を、順番も含めて `expect` と比べる。経路が生なら、`ime` は「IME に渡したら起きたはずのこと」の記録であり、呼ばれない。
 - `ime` の要素は `{ insert_text = "…" }`、`{ set_marked_text = "…", selected = N, selected_length = M }`、`{ unmark_text = true }`、`{ do_command = "selector:" }` のどれかである。`selected_length` は省くと 0 になる。`do_command` の値は、callback に届いた selector の記録である。`Input::do_command` には渡さない。
-- `expect` の要素は `{ send_key = "…" }`、`{ send_text = "…" }`、`{ preedit = "…", cursor = N }`、`{ clear_preedit = true }`、`{ clear_preedit_at_flush = true }`、`{ discard_marked_text = true }` のどれかである。`send_key` と `send_text` は、どちらも `Effect::Send` と比べる。`golden.py check` は `send_key` の値を keys.toml と同じ方法で確かめる。
+- `expect` の要素は `{ send_key = "…" }`、`{ send_text = "…" }`、`{ preedit = "…", selected = N, selected_length = M }`、`{ clear_preedit = true }`、`{ clear_preedit_at_flush = true }`、`{ discard_marked_text = true }` のどれかである。`send_key` と `send_text` は、どちらも `Effect::Send` と比べる。`preedit` の要素は、`selected_utf16` が `N..N + M` の `Effect::Preedit` と比べる。`selected_length` は省くと 0 になる。`golden.py check` は `send_key` の値を keys.toml と同じ方法で確かめる。
 
 最低限、次の場面を含める。
 
@@ -290,7 +290,8 @@ expect = []
 - insert で `<C-o>` を押すと、`normal` の間のキーは生で届き、`insert` に戻ると IME を通す。どちらの経路でも、入力ソースを切り替える効果は出ない。
 - かなモードで `a` を押すと、marked text なしで「あ」が確定する。
 - `k` で marked text が出て、`a` で「か」が確定する。preedit は、次の flush のフレームで消える。
-- 変換で語全体が選ばれると、preedit のカーソルは語の終わりに来る。
+- 変換で語全体が選ばれると、選んだ範囲は語の全体になる。
+- 連文節変換で文節を移ると、選んだ範囲は変換中の文節と一緒に移る ([D65](decisions.md#d65-変換中の文節はime-が選んだ範囲を反転して描く))。
 - かなモードの `l` と `q`、ascii モードの `C-j` は何も送らない。
 - ▽ の状態で `C-j` を押すと、確定した文字列だけが送られ、改行は送られない。
 - 確定の後に `doCommandBySelector` が呼ばれると、確定した文字列と元のキーの両方が送られる。
@@ -523,7 +524,7 @@ cargo test -p neovim-gui --test appkit
 
 ## 手動で確認すること
 
-次の項目は、実機の macSKK でしか確かめられない。リリースの前に、すべてを手で確認する。
+次の項目は、実機の IME でしか確かめられない。IME は、sokki と書いた項目では sokki、ほかの項目では macSKK である。リリースの前に、すべてを手で確認する。
 
 手で打つ代わりに、GUI を前面に出し、CGEvent から作ったキーをプロセスの中から `sendEvent:` に渡してもよい。キーは本物の macSKK に届く ([D20](decisions.md#前面のアプリではcgevent-から作ったキーは-macskk-に届く))。前面に出している間、使う人のキーは GUI に入る。そのため、AppKit テストはこの方法を使わない。
 
@@ -533,8 +534,10 @@ cargo test -p neovim-gui --test appkit
 | insert で、かなモードの `q` | カタカナモードになり、何も入力されない | R3.4 |
 | insert で、ascii モードの `C-j` | かなモードになり、改行されない | R3.4 |
 | insert で、かなモードの `aiu` | 「あいう」が入力される | R3.5 |
-| insert で、`Kanji` からの変換と確定 | 候補ウィンドウがカーソルの下に出る。変換中のカーソルは語の右隣にある。確定の瞬間にも語は消えず、選んだ漢字が入る | R3.6, R3.9, R4.8, R4.9 |
-| insert で、カーソルを右端の列に置いて `Kanji` から変換 | preedit は左にずれ、右隣のカーソルが最後の列に来る。元のカーソルは見えない。候補ウィンドウは、ずれた preedit の下に出る | R3.9, R4.3, R4.8 |
+| insert で、`Kanji` からの変換と確定 | 候補ウィンドウが preedit の下に出る。変換中の語は反転し、preedit のカーソルは見えない。確定の瞬間にも語は消えず、選んだ漢字が入る | R3.6, R3.9, R4.8, R4.9 |
+| insert で、カーソルを右端の列に置いて `Kanji` から変換 | preedit は左にずれ、preedit の右隣の 1 セルが最後の列に来る。元のカーソルは見えない。候補ウィンドウは、ずれた preedit の下に出る | R3.9, R4.3, R4.8 |
+| sokki の insert で、`Watashinonamae` を変換し、`→` と `←` で文節を移る | 変換中の文節だけが反転する。反転は文節と一緒に移る。preedit のカーソルは見えない | R4.8 |
+| sokki の terminal で、`Watashinonamae` を変換し、`→` と `←` で文節を移る | insert と同じに見える。反転した文節の右隣に `Block` は出ない | R4.8 |
 | ▽ の状態で `C-j` | 確定し、改行されない | R3.1 |
 | ▽ の状態で `<Esc>` | `<Esc>` は macSKK に渡る。今の macSKK の設定は `<Esc>` を `cancel` に割り当てていないので、macSKK は ESC を未確定の文字列に足し、insert のままになる ([D20](decisions.md#d20-inserttext-の制御文字は取り除かない)) | R3.6, R3.14 |
 | かなモードで「あ」を確定した後に `<Esc>`、すぐに `j` | normal に戻り、カーソルが下に動く ([D22](decisions.md#d22-preedit-のない-esc-は-ime-に通さない)) | R3.2, R3.14 |

@@ -295,7 +295,7 @@ enum Disposition {
 | callback | `Disposition` | 効果 |
 |---|---|---|
 | `insertText(s)` | `Acted` | `s` が空でなければ、`<` を `<lt>` にして送る。制御文字は取り除かない ([D20](decisions.md#d20-inserttext-の制御文字は取り除かない))。preedit があれば消す。`s` が空でなければ、画面の preedit は次の flush のフレームで消す (R4.9)。 |
-| `setMarkedText(s, selected)` | `Acted` | `s` から制御文字を除く。空なら、preedit があれば消す。空でなければ preedit を `s` にし、カーソル位置を `selected` の終わり (`location + length`) にする (R4.8、[D23](decisions.md#d23-preedit-のカーソルは選んだ範囲の終わりに置く))。`selected` は、制御文字を除く前の `s` の UTF-16 単位で数える。カーソル位置は、除く前の `s` の先頭から `selected` の終わりまでにある UTF-16 単位のうち、制御文字でないものの数にする。終わりが `s` の末尾を超えるなら、カーソル位置は preedit の長さになる。 |
+| `setMarkedText(s, selected)` | `Acted` | `s` から制御文字を除く。空なら、preedit があれば消す。空でなければ preedit を `s` にし、選んだ範囲を `selected` にする (R4.8、[D65](decisions.md#d65-変換中の文節はime-が選んだ範囲を反転して描く))。`selected` は、制御文字を除く前の `s` の UTF-16 単位で数える。範囲の始まりは、除く前の `s` の先頭から `location` までにある UTF-16 単位のうち、制御文字でないものの数にする。範囲の終わりは、同じ数え方で、先頭から `location + length` までの数にする。どちらの端も、`s` の末尾を超えるなら preedit の長さになる。 |
 | `unmarkText` | `Acted` | preedit があれば消す。 |
 | `doCommandBySelector(sel)` | `Continue` | なし。 |
 
@@ -645,16 +645,19 @@ U+2500 から U+257F の 128 文字を、この文書では罫線と呼ぶ。罫
 - カーソルが予約行のある拡大の並びの上にあるときは、[並びの上の preedit](#並びの上の-preedit-r98-r99) の規則で描く。以下は 1 倍の preedit の規則である。
 - preedit は、最後に描いたフレームのカーソルのセルから、右へ 1 文字ずつ並べる。
 - preedit と、その右隣の 1 セルが grid の右端を超えるなら、preedit 全体を左にずらす。右隣の 1 セルが grid の最後の列に来るまでずらす ([D37](decisions.md#d37-右端に収まらない-preedit-は左にずらす))。
-- 右隣の 1 セルは、preedit の末尾のカーソルを置く場所である。
+- 右隣の 1 セルは、preedit の末尾のカーソルを置く場所である。選んだ範囲があってカーソルを描かないときも、同じだけずらす。
 - grid の左端より左にはずらさない。左端から並べても収まらない preedit は、左端から並べる。
 - 各文字の幅は、`unicode-width` crate の `UnicodeWidthChar::width` で決める。2 なら 2 セル、1 なら 1 セルを使う。0 の文字は、直前の文字と同じセルに入れる。nvim は preedit を知らないので、grid の全角の規則は使えない。
 - 先頭の文字の幅が 0 なら、その文字は 1 セルを使う。
 - 文字の形は、grid と同じ atlas から、bold と italic なしで取る。ブロック要素と罫線は、grid と同じ規則で描く。1 つのセルに入れた文字の並びを、1 つのセルの文字として扱う。
 - preedit のセルは既定の背景色で塗り、文字を既定の前景色で描き、既定の前景色で下線を引く。
+- preedit の中の位置は、UTF-16 単位で数える。位置は、その位置から始まるセルを指す。その位置がセルの文字の途中なら、次のセルを指す。preedit の末尾なら、preedit の右隣のセルを指す。
+- 選んだ範囲のセルは、範囲の始まりが指すセルから、範囲の終わりが指すセルの手前までである。
+- 選んだ範囲のセルは、前景色と背景色を入れ替えて描く。セルを既定の前景色で塗り、文字を既定の背景色で描き、既定の背景色で下線を引く ([D65](decisions.md#d65-変換中の文節はime-が選んだ範囲を反転して描く))。
 - grid の右端を超える文字は描かない。
-- preedit がある間、カーソルは preedit の中の `cursor_utf16` の位置に、今のカーソルの形で描く。カーソルの色は、preedit の前景色と背景色を入れ替えたものである。
+- 選んだ範囲のセルがなければ、preedit のカーソルを、範囲の終わりが指すセルに、今のカーソルの形で描く。カーソルの色は、preedit の前景色と背景色を入れ替えたものである。
+- 選んだ範囲のセルが 1 つ以上あれば、preedit のカーソルは描かない。範囲の右隣に `Block` を描くと、次の文節の最初の文字を覆うからである ([D65](decisions.md#d65-変換中の文節はime-が選んだ範囲を反転して描く))。
 - preedit がある間は、最後に描いたフレームのカーソルを描かない。描くと、preedit が覆わないところにフレームのカーソルが残り、カーソルが 2 つ見える。たとえば、全角文字の上の `Block` は 2 セルを覆う。半角 1 文字の preedit は、そのうち 1 セルしか覆わない。
-- カーソルは、`cursor_utf16` の位置から始まるセルに置く。位置は UTF-16 単位で数える。その位置がセルの文字の途中なら、次のセルに置く。preedit の末尾なら、preedit の右隣のセルに置く。
 - カーソルのセルの preedit の文字が 2 セルなら、`Block` と `Horizontal` は 2 セル分の幅にする。
 - `Block` では、カーソルのセルの preedit の文字を、カーソルの前景色で描き直す。
 - preedit の右隣のカーソルは 1 セル分の幅にする。その下の grid の文字は描き直さないので、`Block` はその文字を隠す。
@@ -906,7 +909,9 @@ float が見出しの文字を隠すと、後ろの並びが 1 セル短く切�
 - 文字の形の置き方は、並びの文字と同じである。ブロック要素と罫線も、並びと同じく、フォントの字形で描く。
 - 区間の右端が grid の右端を超える文字は、描かない。
 - 下線は、[並びを描く](#並びを描く-r92-r93-r94-r96) の下線と同じ位置と太さで、既定の前景色で引く。
-- preedit のカーソルは、[並びの上のカーソル](#並びの上のカーソル-r97) と同じ形の規則で、`cursor_utf16` の位置の区間に描く。preedit の末尾なら、右隣の区間に描く。色は、preedit の前景色と背景色を入れ替えたものである。
+- 選んだ範囲のセルは、1 倍と同じ規則で決める。その区間は既定の前景色で塗り、文字と下線は既定の背景色で描く。
+- 選んだ範囲のセルがなければ、preedit のカーソルを、[並びの上のカーソル](#並びの上のカーソル-r97) と同じ形の規則で、範囲の終わりが指すセルの区間に描く。preedit の末尾なら、右隣の区間に描く。色は、preedit の前景色と背景色を入れ替えたものである。
+- 選んだ範囲のセルが 1 つ以上あれば、1 倍の preedit と同じく、preedit のカーソルは描かない。
 - 最後に描いたフレームのカーソルは、1 倍の preedit と同じく描かない。
 - カーソルの区間の右端が grid の右端を超えるときと、最後に描いたフレームの `Ui::busy` が true のときは、preedit のカーソルを描かない。1 倍の preedit と同じである。
 
@@ -1428,7 +1433,7 @@ pub mod input {
 	pub enum Route { Ime, Raw }
 	pub enum Effect {
 		Send(String),
-		Preedit { text: String, cursor_utf16: usize },
+		Preedit { text: String, selected_utf16: std::ops::Range<usize> },
 		ClearPreedit,
 		ClearPreeditAtFlush,
 		DiscardMarkedText,
@@ -1539,6 +1544,7 @@ pub mod image {
 - `Ui::busy` は、`busy_start` の後は true、`busy_stop` の後は false を返す。初めは false である。
 - `Input::key_down` は、経路が生なら `Done` に送る文字列を入れて返す。経路が IME なら `AskIme` を返す。preedit がないときの `<Esc>` は、ルート表で IME でも生として扱う (R3.14)。呼び出し側は `interpretKeyEvents` を呼び、届いた callback を `insert_text` などに渡し、最後に `finish_ime` を呼ぶ。
 - `Input::do_command` は selector を受け取らない。どの selector でも、`finish_ime` が元のキーを生のキーとして送る (R3.7)。
+- `Effect::Preedit` の `selected_utf16` は、IME が preedit の中で選んだ範囲である。`text` の UTF-16 単位で数える。`start` は `end` 以下で、`end` は `text` の UTF-16 の長さ以下である。長さが 0 の範囲は、IME のカーソルの位置を表す。
 - `Effect` の並びは、起きた順にする。preedit を消してから文字列を送る場合は、`ClearPreeditAtFlush` が `Send` より前に来る。`set_mode` と `set_cmdtype` で preedit を破棄する場合は、`DiscardMarkedText` が `ClearPreeditAtFlush` より前に来る。経路が IME のまま変わる場合は、preedit を残す。
 - `set_mode` と `set_cmdtype` が返す効果は、`DiscardMarkedText` と `ClearPreeditAtFlush` だけである。どちらも描き直さないので、main がブロックの中で描くのは、手元の最後の `flush` のときだけになる ([D36](decisions.md#d36-経路の変化で破棄した-preedit-は次の-flush-まで描く))。
 - `scale::layout` は、`ui` の grid 全体から、[拡大の並び](#拡大の並び-r92r95) の規則で並びを作る。`Shrink` のセルは、`None` のセルと同じに扱う。`cell_width` は、[セルの位置](#セルの位置) のセルの幅のピクセル数である。AppKit、Metal、CoreText を使わないので、ゴールデンテストで確かめられる。
