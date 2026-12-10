@@ -24,11 +24,12 @@ golden/
 	layout.toml
 	scale.toml
 	image.toml
+	document.toml
 crates/core/tests/golden.rs
 tools/golden/golden.py
 ```
 
-`scenario.toml`、`keys.toml`、`input.toml`、`guifont.toml`、`layout.toml`、`scale.toml`、`image.toml` は手で書く。`NN.msgpack`、`NN.sent.msgpack`、`NN.screen`、`NVIM_VERSION` は `tools/golden/golden.py` が生成する。
+`scenario.toml`、`keys.toml`、`input.toml`、`guifont.toml`、`layout.toml`、`scale.toml`、`image.toml`、`document.toml` は手で書く。`NN.msgpack`、`NN.sent.msgpack`、`NN.screen`、`NVIM_VERSION` は `tools/golden/golden.py` が生成する。
 
 ## 実行する
 
@@ -90,7 +91,7 @@ bold = true
 ```
 
 - nvim は `nvim --embed --clean -n -i NONE --cmd "set shell=/bin/sh shortmess+=I"` と `args` で起動する。
-- 手順 0 は GUI の起動と同じ要求を送る。`nvim_set_client_info` でチャンネルの種類を `msgpack-rpc` にして `attributes` に 4 つのキーを入れ、`size` の大きさで `nvim_ui_attach` を `ext_hlstate` 付きで送り、`nvim_get_api_info` でチャンネル番号を得て、`crates/core/src/cmdtype_hook.lua` を `nvim_exec_lua` で入れる。フックの Lua はこのファイルだけに置き、Rust と `golden.py` の両方がこのファイルを読む。`crates/core/src/open.lua` も同じである。
+- 手順 0 は GUI の起動と同じ要求を送る。`nvim_set_client_info` でチャンネルの種類を `msgpack-rpc` にして `attributes` に 4 つのキーを入れ、`size` の大きさで `nvim_ui_attach` を `ext_hlstate` 付きで送り、`nvim_get_api_info` でチャンネル番号を得て、`crates/core/src/hook.lua` を `nvim_exec_lua` で入れる。フックの Lua はこのファイルだけに置き、Rust と `golden.py` の両方がこのファイルを読む。`crates/core/src/open.lua` も同じである。
 - 手順 0 の `attributes` は、`neovim_gui_scale = "1"`、`neovim_gui_image = "1"`、`neovim_gui_cell_width = "7"`、`neovim_gui_cell_height = "14"` である。7 × 14 ポイントは、既定のフォントの、表示倍率 2 のセルの大きさである ([D58](decisions.md#d58-画像は自然な大きさを超えずにmipmap-から描く))。
 - 手順 0 の `version` は `{commit = "golden"}` である。`.app` の GUI と同じく、`commit` を持つ形で送る ([GUI のビルド](spec.md#gui-のビルド-r110))。
 - 手順の種類は `input` (`nvim_input`)、`command` (`nvim_command`)、`lua` (`nvim_exec_lua`)、`resize` (`nvim_ui_try_resize`)、`open`、`image_loaded`、`image_failed` のどれか 1 つである。`open` にはパスの配列を書く。`golden.py` は、`crates/core/src/open.lua` とその配列を `nvim_exec_lua` で送る。手順の番号は、起動が 0、最初の `[[step]]` が 1 である。
@@ -106,6 +107,7 @@ bold = true
 	- `scale` は、`Ui::hl(row, col)` の [倍率の印](spec.md#倍率の印-r91) を書く。拡大と縮小なら倍率の 100 倍の整数、空きなら `"pad"`、印がなければ `"none"` である。
 	- `image` は真偽値を書き、`Ui::hl(row, col)` の [画像の印](spec.md#画像の印-r105-r106) と比べる。
 	- `piece` は、`Ui::cell(row, col)` の文字列を `image::piece` で読んだ結果を書く。読めれば `Piece` の `id`、`row`、`col`、`cols` の順の整数の配列、`None` なら `"none"` である。
+	- `text` は、`Ui::text` と比べる。カーソルの前と後の文字列の配列か、`None` を表す `"none"` を書く。
 	- `golden.py` は、記録したバイト列を再生した結果が probe と一致することも確かめる。再生器も、[spec.md の core の公開 API](spec.md#core-の公開-api) の規則で属性を読む。たとえば `underdouble` は `underline` として読む。`hl_attr_define` の `info` からは、倍率の印と画像の印を読む。セルの文字列は、[画像の印](spec.md#画像の印-r105-r106) の規則で読む。
 - `[[notification]]` は、その手順の `NN.msgpack` の各メッセージを `image::notification` で読んだ結果を、届いた順に書く。`None` になるメッセージは書かない。`expect` の要素は、`"load ID PATH"` か `"unload ID"` の文字列である。`[[notification]]` のない手順では、結果は空でなければならない。`golden.py` も、記録したバイト列を自分の読み手で読み、`expect` と一致することを確かめる。
 
@@ -115,7 +117,7 @@ step = 2
 expect = ["load 0 /a.png", "unload 12543"]
 ```
 
-- R2.1 で `ext_hlstate` を足すと、手順 0 の `nvim_ui_attach` の引数と、nvim が送る `hl_attr_define` の `info` が変わる。R9.10 で `attributes` を足すと、手順 0 の `nvim_set_client_info` の引数が変わる。そのため、すべてのシナリオを記録し直す。CLAUDE.md の「シナリオを変えたとき」に当たる。R10.1 の属性を足したときも、手順 0 の引数が変わったので、同じく記録し直した。R1.10 で `version` を埋めたときも、同じである。
+- R2.1 で `ext_hlstate` を足すと、手順 0 の `nvim_ui_attach` の引数と、nvim が送る `hl_attr_define` の `info` が変わる。R9.10 で `attributes` を足すと、手順 0 の `nvim_set_client_info` の引数が変わる。そのため、すべてのシナリオを記録し直す。CLAUDE.md の「シナリオを変えたとき」に当たる。R10.1 の属性を足したときも、手順 0 の引数が変わったので、同じく記録し直した。R1.10 で `version` を埋めたときも、同じである。R3.15 でフックに文書を送らせたときも、手順 0 の `nvim_exec_lua` の引数と、insert と cmdline の手順で nvim が送る通知が変わったので、すべてのシナリオを記録し直した。[D65](decisions.md#予約して計算する) でフックに文書の計算を予約させたときも、同じ理由ですべてのシナリオを記録し直した。
 - `terminal` のシナリオは `laststatus=0` にする。statusline にプロセスの番号が出て、記録のたびに変わるからである。
 - `:confirm` の問い合わせの間、nvim は要求を処理するたびに cmdline を描き直し、問い合わせの文を消す。期待値の問い合わせも要求なので、その描き直しは次の手順の `NN.msgpack` の先頭に入る。描き直しが返事と同じ読み取りで届くか、後の読み取りで届くかは、実行ごとに変わる。どちらでも同じ手順に入るので、記録は変わらない。nvim 0.12.6、40x8、`cmdheight=3` で測った。要求を送った 140 回 (期待値の問い合わせで 60 回、`return 1` だけの Lua で 80 回) のすべてで描き直しが届いた。要求を送らなかった 20 回では、0.5 秒待っても届かなかった。
 - `confirm` のシナリオは `cmdheight=3` にする。問い合わせが cmdline の行に収まらないと、メッセージの上に区切りの行が出る。`screenstring()` はその行を返さず、下のウィンドウの `~` を返す。nvim 0.12.6 で、`cmdheight=1` のときに 1 回確かめた。
@@ -149,7 +151,7 @@ linespace 0
 テストの `requests` は、GUI が同じ場面で作る要求が、このバイト列と一致することを確かめる (R2.1)。期待値は `golden.py` の packer が作り、nvim が受け付けたバイト列なので、テスト対象のコードからは作っていない。
 
 - テストは `NN.sent.msgpack` を `rpc::Decoder` で読み、各要求の msgid を取り出す。`golden.py` は期待値の問い合わせにも msgid を使うので、msgid は手順の番号からは決まらない。
-- 手順 0 では、`SetClientInfo`、`UiAttach`、`GetApiInfo`、`InstallCmdtypeHook` を `rpc::encode` で作り、つなげたものと比べる。`SetClientInfo` のセルの大きさは 7 × 14 で、`commit` は `"golden"` である。`UiAttach` の大きさは `scenario.toml` の `size` である。チャンネル番号は、`00.msgpack` の中の `GetApiInfo` への返事から取る。GUI の起動と同じ手順で取るので、返事の扱いも確かめられる。
+- 手順 0 では、`SetClientInfo`、`UiAttach`、`GetApiInfo`、`InstallHook` を `rpc::encode` で作り、つなげたものと比べる。`SetClientInfo` のセルの大きさは 7 × 14 で、`commit` は `"golden"` である。`UiAttach` の大きさは `scenario.toml` の `size` である。チャンネル番号は、`00.msgpack` の中の `GetApiInfo` への返事から取る。GUI の起動と同じ手順で取るので、返事の扱いも確かめられる。
 - `input`、`command`、`resize`、`open`、`image_loaded`、`image_failed` の手順では、`Input`、`Command`、`TryResize`、`Open`、`ImageLoaded`、`ImageFailed` を作って比べる。
 - `lua` の手順は比べない。GUI は任意の Lua を送らないからである。
 
@@ -165,6 +167,8 @@ linespace 0
 | `mode` | 記録したバイト列の最後の `mode_change`。`nvim_get_mode()` の 1 文字目と矛盾しないことを確かめる。`:confirm` の問い合わせの間は、`mode_change` が `cmdline_normal` で、`nvim_get_mode()` が `r?` になる。この組み合わせも矛盾しないとみなす |
 | `cmdtype` | `getcmdtype()`。cmdline の外では空文字列になる |
 | `guifont`、`linespace` | `&guifont` と `&linespace` |
+
+`golden.py` は、[IME に見せる文書](spec.md#ime-に見せる文書-r315) も nvim に問い合わせる。問い合わせはフックとは別に書き、`mode(1)`、`getline('.')`、`col('.')`、`getcmdtype()`、`getcmdline()`、`getcmdpos()` を使う。再生器が最後に読んだ `neovim_gui_text` は、すべてのシナリオのすべての手順で、問い合わせた文書と一致しなければならない。文書は `NN.screen` には書かない。
 
 `golden.py` は Python で書いた小さな再生器を持つ。記録したバイト列を再生した結果が、nvim に問い合わせた結果と一致しない場合、ファイルを書き出さずに失敗する。再生器はテスト対象のコードとは別に書く。
 
@@ -186,6 +190,7 @@ linespace 0
 | `cursor_blend` | `guicursor` の hl の `blend` を `cursor_blend` で確かめる。oil.nvim と同じ `blend` が 100 の hl、`blend` が 50 の hl、`blend` のない hl、既定の `guicursor` の 4 つである | R4.12 |
 | `guifont` | 起動中に設定した `guifont` と `linespace` | R5.1, R5.2 |
 | `terminal` | `:terminal cat` で terminal モードに入る | R2.4, R3.1 |
+| `ime_text` | insert で文字を打ち、カーソルを動かし、`<Esc>` で出る。`A`、`o`、補完のメニュー、`<C-o>`。日本語と絵文字の行。`/` と `input()` の cmdline と、`/` の中の `<C-r>=` から戻ったとき。`:` の cmdline、replace、terminal には文書がない。フックの後に登録した `TextChangedI` の autocmd が `ab` を `ABC` に書き換えると、文書は書き換えた後の行になる。`/` に 1 回の入力で打った 20 文字の知らせは、1 回である。各手順の `text` を `probe` で確かめる | R3.13, R3.15 |
 | `title` | `set title titlestring=…` で `set_title` を通す | R6.3 |
 | `confirm` | 変更のあるバッファで `:confirm qa` を実行すると、問い合わせの種類が `-` になる。`c` で取り消す | R3.1, R3.13, R6.4 |
 | `scale_marker` | `lua` の手順で、`{bold = true}` の `NeovimGuiScale175`、`NeovimGuiScale085`、`NeovimGuiScalePad` を定義し、extmark で印を付ける。`scale` は 175、85、`"pad"` になる。`NeovimGuiScale049`、`NeovimGuiScale100`、`NeovimGuiScale201`、`NeovimGuiScale85`、`NeovimGuiScale1750` は `"none"` になる。link の `NeovimGuiScale150` と、属性のない `NeovimGuiScale125` も `"none"` になる。Visual で選んでも、`scale` は 175 のままである | R2.1, R9.1, R9.11 |
@@ -418,6 +423,44 @@ expect = [1, 2, 3, 4]
 - U+02FF か U+0370 を含む文字列は `"none"` になる。どちらも、結合文字の範囲のすぐ外の文字である。
 - 空文字列と、空白 1 つの文字列は `"none"` になる。
 
+### document.toml
+
+`document::Document` の 3 つのメソッドの結果を比べる。期待値は、[spec.md の IME に見せる文書](spec.md#ime-に見せる文書-r315) と [NSTextInputClient](spec.md#nstextinputclient-r39-r316) の規則から手で書く。
+
+```toml
+[[case]]
+name = "日本語の行の preedit は、カーソルの位置に挟まる"
+req = ["R3.15", "R3.16"]
+before = "日本"
+after = "語"
+preedit = "かな"
+preedit_cursor = 1
+selected = [3, 0]
+marked = [2, 2]
+
+[[case.substring]]
+range = [0, 100]
+expect = ["日本かな語", 0, 5]
+```
+
+- `before` と `after` は、`Ui::text` が返すカーソルの前と後の文字列である。両方を省くと、文書がない。片方だけは書かない。
+- `preedit` を省くと、preedit がない。`preedit_cursor` は preedit の中のカーソルの UTF-16 の位置で、省くと preedit の長さになる。
+- `selected` と `marked` は、`[location, length]` か、`None` を表す `"none"` である。
+- `[[case.substring]]` の `range` は、`Document::substring` に渡す `[location, length]` である。`NSNotFound` は 9223372036854775807 と書く。
+- `expect` は、部分文字列と、返す範囲の `location` と `length` の配列か、`None` を表す `"none"` である。
+
+最低限、次の場合を含める。
+
+- ASCII の行、日本語の行、絵文字を含む行、空の行。
+- 行頭のカーソルと、行末のカーソル。
+- preedit があるときとないとき。preedit の中のカーソルが、先頭、途中、末尾にあるとき。
+- 文書がないとき。`selected` と `substring` は `"none"` になる。preedit があれば、`marked` は `[0, preedit の長さ]` になる。
+- 範囲が文書の後ろにはみ出すとき。範囲が文書の全体を覆うとき。
+- 長さが 0 の範囲と、文書の長さの位置から始まる範囲は `"none"` になる。
+- 位置が `NSNotFound` の範囲は `"none"` になる。位置に長さを足すと溢れる範囲は、文書の終わりまでになる。
+- 始まりがサロゲートペアの間にある範囲は、1 つ前から始まる。終わりがサロゲートペアの間にある範囲は、1 つ後ろで終わる。
+- preedit の中のカーソルが preedit の長さより大きいとき、`selected` は preedit の末尾を指す。
+
 ## crates/app の接続テスト
 
 `crates/app` のテストは、本物の nvim を GUI と同じ経路で起動し、`nvim::spawn` と `Session` だけで動かす。AppKit は使わない。次のコマンドで実行する。
@@ -483,6 +526,7 @@ cargo test -p neovim-gui --test appkit
 - テスト中にウィンドウをクリックすると前面に出るので、触らない。ほかのアプリでキーを打つのはかまわない。
 - キーは `NSEvent` の `keyEventWithType:…` で作る。前面にないアプリでは、AppKit は `performKeyEquivalent:` を呼ばない。そこでテストは、key window の AppKit と同じ順に、まずウィンドウの `performKeyEquivalent:` に渡し、NO なら `NSApp` の `sendEvent:` に渡す。
 - IME は、macSKK が呼ぶのと同じ `NSTextInputClient` のメソッドをビューに直接呼んで確かめる。
+- insert と、`/`、`?`、`@` の cmdline で打った文字の、フックの文書の知らせは、同じキーの `flush` の後に届く ([知らせが遅れる間](spec.md#知らせが遅れる間))。文書を確かめる手順では、grid かモードと一緒に `Ui::text` も待つ。
 - 画面に出たものは、`CGWindowListCreateImage` で取った GUI のウィンドウの画像で確かめる。画像はウィンドウサーバーが持つウィンドウの内容なので、ウィンドウがほかのウィンドウに隠れていても確かめられる。
 - テストは、最初に `caffeinate -d -u -w <テストの pid>` を起動する。ディスプレイが眠っている間は、ウィンドウサーバーが別の大きさの黒い画像を返すからである。`-u` は、消えている画面をつける。`-d` は、画面が眠るのを止める。`-w` があるので、テストのプロセスが終わると caffeinate も終わる。テストが途中で失敗しても、caffeinate は残らない。
 - 条件は次の順に確かめる。どの条件も、10 秒待って満たされなければ失敗とする。
@@ -490,14 +534,14 @@ cargo test -p neovim-gui --test appkit
 	2. Cmd+r を `performKeyEquivalent:` が受ける。`<D-r>` の対応付けは、`cursorline` を入れ、CursorLine を赤にして `redraw` し、青にする。nvim は `flush` を 2 つ送る。テストは、Cmd+r を送った main のブロックの中で 200 ms 待つ。そのため、main が次にバイト列を受け取るとき、両方の `flush` が手元にある。main は 2 つ目の `flush` だけを描く。`Ui` の行 0 が青になった後、テストはほかのイベントを送らずに待ち、ウィンドウの行 0 の中央が青になる ([D19](decisions.md#d19-present-のたびに-core-animation-の-transaction-を-commit-する))。
 	3. Ctrl+a で、行 0 が `11` になる。`performKeyEquivalent:` と `keyDown:` の両方に届くと 12 になる。
 	4. `j` で、カーソルが行 1 に動く。
-	5. `:` と `w` で、`Ui::cmdtype` が `:` になり、最後の行が `:w` になる。`<Esc>` でモードが `normal` に戻る。
+	5. `:` と `w` で、`Ui::cmdtype` が `:` になり、最後の行が `:w` になる。`<Esc>` でモードが `normal` に戻る。続けて `/` を送り、`insertText` に `ab` を渡す。最後の行が `/ab` になると、`selectedRange` は `(2, 0)` になる。`attributedSubstringForProposedRange` に `(0, 100)` を渡すと、`ab` が返り、`actualRange` は `(0, 2)` になる (R3.15, R3.16)。`<Esc>` でモードが `normal` に戻ると、`selectedRange` は `NSNotFound` になり、`attributedSubstringForProposedRange` は nil を返す。
 	6. Cmd+s を `performKeyEquivalent:` が受け、`<D-s>` の対応付けがタイトルを `cmd-s` にする。
 	7. Ctrl+Tab を `performKeyEquivalent:` が受け、`<C-Tab>` の対応付けがタイトルを `ctrl-tab` にする。
 	8. `NSWindowDidResignKeyNotification` を投げると、`FocusLost` の autocmd がタイトルを `lost` にする。`NSWindowDidBecomeKeyNotification` では `FocusGained` が `gained` にする。前面のアプリを切り替える代わりに、AppKit がウィンドウの delegate に送る通知を投げる。
 	9. `ApplePressAndHoldEnabled` が、登録した既定値の中で NO になっている。
-	10. `o` で、insert モードになる。`setMarkedText` に `▽か` を渡すと、`markedRange` が `(0, 2)` になる。`firstRectForCharacterRange` は、行 2、列 0 のセルの矩形をスクリーン座標で返す。
-	11. main スレッドを止めたまま `insertText` に `漢字` を渡し、200 ms 後にウィンドウを撮る。`か` の 2 セルには、preedit が見えたままである (R4.9)。止めている間、GUI は nvim の flush を処理しないので、確定の直後の画面が撮れる。列 0 には nvim のカーソルがあるので、`か` のセルだけを見る。その後、行 2 が `漢字` になり、preedit は消える。preedit の `▽か` は nvim に届かない。
-	12. `setMarkedText` に `▽あ` を渡す。ウィンドウでは、行 2 の列 4 から 7 に、行の背景色と違う画素が出る。`▽あ` は列 4 から 6 を使い、preedit のカーソルは列 7 にある。その後、Cmd+e の `<D-e>` を生で送る。`inoremap <D-e> <Esc>` でモードが `normal` になると、経路が生に変わるので、preedit は消える。ウィンドウの列 4 から 7 は、行の背景色だけになる (R3.8)。行 2 は `漢字` のままで、行 0 は `11` のままである。
+	10. `o` で、insert モードになる。`setMarkedText` に `▽か` を渡すと、`markedRange` が `(0, 2)` になり、`selectedRange` が `(2, 0)` になる。`firstRectForCharacterRange` は、行 2、列 0 のセルの矩形をスクリーン座標で返す。
+	11. main スレッドを止めたまま `insertText` に `漢字` を渡し、200 ms 後にウィンドウを撮る。`か` の 2 セルには、preedit が見えたままである (R4.9)。止めている間、GUI は nvim の flush を処理しないので、確定の直後の画面が撮れる。列 0 には nvim のカーソルがあるので、`か` のセルだけを見る。その後、行 2 が `漢字` になり、preedit は消える。preedit の `▽か` は nvim に届かない。`selectedRange` は `(2, 0)` になる。`attributedSubstringForProposedRange` に `(0, 100)` を渡すと `漢字` と `(0, 2)` が、`(1, 1)` を渡すと `字` と `(1, 1)` が返る。
+	12. `setMarkedText` に `▽あ` を渡す。ウィンドウでは、行 2 の列 4 から 7 に、行の背景色と違う画素が出る。`▽あ` は列 4 から 6 を使い、preedit のカーソルは列 7 にある。`markedRange` は `(2, 2)`、`selectedRange` は `(4, 0)` になる。`attributedSubstringForProposedRange` に `(0, 100)` を渡すと、`漢字▽あ` と `(0, 4)` が返る。その後、Cmd+e の `<D-e>` を生で送る。`inoremap <D-e> <Esc>` でモードが `normal` になると、経路が生に変わるので、preedit は消える。ウィンドウの列 4 から 7 は、行の背景色だけになる (R3.8)。行 2 は `漢字` のままで、行 0 は `11` のままである。`selectedRange` と `markedRange` は `NSNotFound` になり、`attributedSubstringForProposedRange` は nil を返す (R3.15)。
 	13. `A` で insert モードに入り、`a` を `sendEvent:` で送る。前面にないアプリでは、入力ソースが macSKK でも、`a` は macSKK に届かない ([D20](decisions.md#前面にないアプリではキーは-macskk-に届かない))。その後、`insertText` に ESC を渡すと、モードが `normal` に戻る。`insertText` の制御文字を取り除かないこと (R3.5) を確かめる。macSKK も `cancel` に割り当てていない `<Esc>` をこう送るが、実機ではこの ESC はビューに届かない ([D22](decisions.md#d22-preedit-のない-esc-は-ime-に通さない))。テストは、`a` の結果を表示するだけで、確かめない。表示するのは、`a` の直後に marked text があったかどうかと、モードが `normal` に戻った後の行 2 である。nvim は入力を届いた順に扱うので、`normal` に戻ったときには、`a` が行 2 に入ったかどうかが決まっている。そのため、テストは決まった時間を待たない。
 	14. `o` で行 3 に insert モードで入り、`insertText` で、右から 5 列目まで空白を入れる。preedit がないので、`firstRectForCharacterRange` はカーソルのセルを返す。さらに空白を 4 つ入れて、カーソルを最後の列に置く。`setMarkedText` に `かな` を渡すと、preedit は 4 列左にずれ、右隣のカーソルが最後の列に来る (R4.3)。ウィンドウでは、右から 5 列目から 2 列目に、行の背景色と違う画素が出る。空白を使うのは、preedit を描く前に、その列が行の背景色だけになるようにするためである。`firstRectForCharacterRange` は、右から 5 列目のセルを返す。その後、Cmd+e の `<D-e>` を生で送り、モードが `normal` に戻る。
 	15. `██` の 2 つの `█` は、どちらも前景色が `#fe0000`、背景色が `#0000fe` で、左だけが dim である。ウィンドウで、右のセルの中央は `#fe0000` になり、左のセルの中央は `#7f007f` になる ([D25](decisions.md#d25-dim-は前景色と背景色を半分ずつ混ぜて描く))。右のセルでは、`█` がセルの中央を覆い、前景色がそのまま見えることを確かめる。右のセルの上端から 1 ポイント下も `#fe0000` になる。`█` はセルを埋める矩形で描くからである ([ブロック要素](spec.md#ブロック要素-r410))。起動時のフォントの Menlo では、`█` の字形はセルの上端に届かないので、字形で描くとこの位置に背景色が見える ([D35](decisions.md#d35-ブロック要素はフォントの字形でなく矩形で描く))。セルの位置は、10 で `firstRectForCharacterRange` が返した矩形の大きさから求める。
@@ -544,6 +588,9 @@ cargo test -p neovim-gui --test appkit
 | かなモードのまま `/` で日本語を入力して検索 | 一致した位置に移動する | R3.1 |
 | insert のかなモードで `<Esc>`、`i`、`a` | 「あ」が入力される | R3.11 |
 | `:terminal` の terminal モードで日本語を入力 | shell に日本語が入る | R3.1 |
+| insert で、Apple の日本語入力のライブ変換を入れたまま、`abc` の行の `b` の前で `nihongo` を打って確定する | 行が `a日本語bc` になる。前後の文字は消えず、重ならない | R3.16 |
+| insert で、Apple の日本語入力で `kanji` を打ち、Space で変換して確定する | 候補ウィンドウが preedit の下に出て、選んだ漢字が入る | R3.9, R3.16 |
+| `/` で、Apple の日本語入力で日本語を入力して検索 | 一致した位置に移動する | R3.16 |
 | Dock から起動して `:!which macism node clangd` | 3 つのパスが表示される | R1.1 |
 | Dock から起動して `:pwd` | `HOME` のディレクトリが表示される | R1.8 |
 | Dock から起動し、`:lua =vim.api.nvim_get_chan_info(vim.api.nvim_list_uis()[1].chan).client.version` | `commit` に `.app` を作ったコミットが表示される | R1.10 |

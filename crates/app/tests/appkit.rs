@@ -223,6 +223,25 @@ fn checks(image_dir: &Path) {
     });
     press(ESC);
     wait("Esc leaves the cmdline", |ui| ui.mode() == "normal");
+    press(char_key('/'));
+    insert_text("ab");
+    wait(
+        "insertText puts ab in the / cmdline and its document",
+        |ui| row(ui, ui.size().1 - 1).trim_end() == "/ab" && ui.text() == Some(("ab", "")),
+    );
+    assert_eq!(selected_range(), NSRange::new(2, 0), "the caret ends /ab");
+    assert_eq!(
+        substring(NSRange::new(0, 100)),
+        Some(("ab".to_owned(), NSRange::new(0, 2))),
+        "the / cmdline clamps the range to ab"
+    );
+    press(ESC);
+    wait("Esc leaves the / cmdline and its document", |ui| {
+        ui.mode() == "normal" && ui.text().is_none()
+    });
+    assert_eq!(selected_range(), NOT_FOUND, "normal mode has no document");
+    assert_eq!(substring(NSRange::new(0, 100)), None);
+    println!("ok: the / cmdline is the document, and normal mode has none");
 
     assert!(press(cmd('s')), "performKeyEquivalent: takes Cmd+s");
     wait("<D-s> reaches nvim", |ui| ui.title() == "cmd-s");
@@ -251,14 +270,20 @@ fn checks(image_dir: &Path) {
 
     // The callbacks that macSKK makes, called directly.
     press(char_key('o'));
-    wait("o opens a line in insert mode", |ui| {
-        ui.mode() == "insert" && ui.cursor() == (2, 0)
-    });
+    wait(
+        "o opens a line in insert mode, and the empty line is the document",
+        |ui| ui.mode() == "insert" && ui.cursor() == (2, 0) && ui.text() == Some(("", "")),
+    );
     set_marked_text("▽か", 2);
     assert_eq!(
         marked_range(),
         NSRange::new(0, 2),
         "setMarkedText makes a preedit"
+    );
+    assert_eq!(
+        selected_range(),
+        NSRange::new(2, 0),
+        "the caret ends the preedit"
     );
     // The content view fills the window, so the cell at row 2, column 0 starts 6 points of
     // padding and two cell heights below the window's top edge on screen.
@@ -283,12 +308,32 @@ fn checks(image_dir: &Path) {
     println!("ok: the committed preedit stays on screen until nvim's flush ({changed} pixels)");
     wait(
         "insertText sends the text, and the preedit never reached nvim",
-        |ui| row(ui, 2).trim_end() == "漢字",
+        |ui| row(ui, 2).trim_end() == "漢字" && ui.text() == Some(("漢字", "")),
     );
     assert!(!has_marked_text(), "insertText clears the preedit");
+    assert_eq!(selected_range(), NSRange::new(2, 0), "the caret ends 漢字");
+    assert_eq!(
+        substring(NSRange::new(0, 100)),
+        Some(("漢字".to_owned(), NSRange::new(0, 2)))
+    );
+    assert_eq!(
+        substring(NSRange::new(1, 1)),
+        Some(("字".to_owned(), NSRange::new(1, 1)))
+    );
+    println!("ok: the line that nvim holds is the document");
     // ▽あ covers columns 4 to 6 of row 2, after 漢字, and its cursor stands in column 7.
     set_marked_text("▽あ", 2);
     assert!(has_marked_text());
+    assert_eq!(
+        marked_range(),
+        NSRange::new(2, 2),
+        "the preedit follows 漢字"
+    );
+    assert_eq!(selected_range(), NSRange::new(4, 0));
+    assert_eq!(
+        substring(NSRange::new(0, 100)),
+        Some(("漢字▽あ".to_owned(), NSRange::new(0, 4)))
+    );
     let after = main_thread(preedit_cell);
     wait_for_image("the preedit ▽あ shows after 漢字", |image| {
         after.off_background(image, 0.0..4.0, 10.5) > 0
@@ -304,8 +349,14 @@ fn checks(image_dir: &Path) {
     });
     wait(
         "the discarded preedit never reached nvim, and 11 stayed 11",
-        |ui| row(ui, 2).trim_end() == "漢字" && row(ui, 0).trim_end() == "11",
+        |ui| {
+            row(ui, 2).trim_end() == "漢字" && row(ui, 0).trim_end() == "11" && ui.text().is_none()
+        },
     );
+    assert_eq!(selected_range(), NOT_FOUND, "normal mode has no document");
+    assert_eq!(marked_range(), NOT_FOUND);
+    assert_eq!(substring(NSRange::new(0, 100)), None);
+    println!("ok: leaving insert mode takes the document away (R3.15)");
 
     // An app that is not active does not pass keys to the input source, even macSKK (D20), so
     // this only reports.
@@ -995,6 +1046,7 @@ fn char_key(c: char) -> Key {
         ':' => (0x29, ":", SHIFT),
         '$' => (0x15, "$", SHIFT),
         '0' => (0x1D, "0", NONE),
+        '/' => (0x2C, "/", NONE),
         _ => panic!("no key for {c:?}"),
     };
     Key {
@@ -1082,4 +1134,20 @@ fn has_marked_text() -> bool {
 fn marked_range() -> NSRange {
     // SAFETY: markedRange takes no arguments and returns NSRange.
     main_thread(|mtm| unsafe { msg_send![&grid_view(mtm), markedRange] })
+}
+
+fn selected_range() -> NSRange {
+    // SAFETY: selectedRange takes no arguments and returns NSRange.
+    main_thread(|mtm| unsafe { msg_send![&grid_view(mtm), selectedRange] })
+}
+
+fn substring(range: NSRange) -> Option<(String, NSRange)> {
+    main_thread(|mtm| {
+        let mut actual = NOT_FOUND;
+        // SAFETY: the arguments match attributedSubstringForProposedRange:actualRange:.
+        let string: Option<Retained<NSAttributedString>> = unsafe {
+            msg_send![&grid_view(mtm), attributedSubstringForProposedRange: range, actualRange: &raw mut actual]
+        };
+        string.map(|s| (s.string().to_string(), actual))
+    })
 }

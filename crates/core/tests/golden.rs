@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Once;
 
+use neovim_gui_core::document::{Document, Range};
 use neovim_gui_core::font::{self, FontSpec};
 use neovim_gui_core::image::{self, Notification, Piece};
 use neovim_gui_core::input::{self, Effect, Input, KeyDown, Route};
@@ -236,6 +237,7 @@ struct Probe {
     scale: Option<ScaleProbe>,
     image: Option<bool>,
     piece: Option<OrNone<[u16; 4]>>,
+    text: Option<OrNone<[String; 2]>>,
 }
 
 /// The scale times 100 for an enlarge or shrink marker, "pad", or "none" (testing.md
@@ -267,8 +269,6 @@ fn scale_text(scale: Scale) -> String {
     }
 }
 
-/// A value, or "none": for a color the hl_attr_define did not set, for a cursor_blend when
-/// Ui::cursor_hl is None, and for a cell text that image::piece does not read.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum OrNone<T> {
@@ -276,10 +276,10 @@ enum OrNone<T> {
     Name(String),
 }
 
-impl<T: Copy> OrNone<T> {
+impl<T: Clone> OrNone<T> {
     fn value(&self) -> Option<T> {
         match self {
-            OrNone::Some(n) => Some(*n),
+            OrNone::Some(n) => Some(n.clone()),
             OrNone::Name(name) if name == "none" => None,
             OrNone::Name(name) => panic!("expected a value or \"none\", got {name:?}"),
         }
@@ -295,6 +295,7 @@ enum Value {
     Blend(Option<u8>),
     Scale(String),
     Piece(Option<[u16; 4]>),
+    Document(Option<[String; 2]>),
 }
 
 impl fmt::Display for Value {
@@ -308,6 +309,10 @@ impl fmt::Display for Value {
             Value::Blend(b) => write!(f, "{}", b.map_or("none".to_string(), |b| b.to_string())),
             Value::Scale(s) => write!(f, "{s}"),
             Value::Piece(p) => write!(f, "{}", p.map_or("none".to_string(), |p| format!("{p:?}"))),
+            Value::Document(d) => match d {
+                Some(text) => write!(f, "{text:?}"),
+                None => write!(f, "none"),
+            },
         }
     }
 }
@@ -368,6 +373,11 @@ impl Probe {
                 .as_ref()
                 .map(|p| ("piece", Value::Piece(p.value()))),
         );
+        out.extend(
+            self.text
+                .as_ref()
+                .map(|t| ("text", Value::Document(t.value()))),
+        );
         out
     }
 
@@ -409,6 +419,10 @@ impl Probe {
                 let (row, col) = at();
                 Value::Piece(numbers(image::piece(ui.cell(row, col))))
             }
+            "text" => Value::Document(
+                ui.text()
+                    .map(|(before, after)| [before.to_string(), after.to_string()]),
+            ),
             _ => {
                 let (fg, bg, sp) = ui.default_colors();
                 Value::Colors(fg, bg, sp)
@@ -662,7 +676,7 @@ fn requests() {
                     ),
                     rpc::encode(attach, &Request::UiAttach { cols, rows }),
                     rpc::encode(api_info, &Request::GetApiInfo),
-                    rpc::encode(hook, &Request::InstallCmdtypeHook { channel }),
+                    rpc::encode(hook, &Request::InstallHook { channel }),
                 ]
                 .concat(),
             )
@@ -1322,4 +1336,99 @@ fn image() {
         })
         .collect();
     run("image", cases);
+}
+
+// ---------------------------------------------------------------- document
+
+#[derive(Deserialize)]
+struct DocumentFile {
+    case: Vec<DocumentCase>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DocumentCase {
+    name: String,
+    #[serde(rename = "req")]
+    _req: IgnoredAny,
+    before: Option<String>,
+    after: Option<String>,
+    preedit: Option<String>,
+    preedit_cursor: Option<usize>,
+    selected: OrNone<[usize; 2]>,
+    marked: OrNone<[usize; 2]>,
+    #[serde(default)]
+    substring: Vec<SubstringSpec>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SubstringSpec {
+    range: [usize; 2],
+    expect: OrNone<(String, usize, usize)>,
+}
+
+fn range_text(range: Option<[usize; 2]>) -> String {
+    range.map_or("none".to_string(), |[location, length]| {
+        format!("{location} {length}")
+    })
+}
+
+fn substring_line(proposed: [usize; 2], result: Option<(String, [usize; 2])>) -> String {
+    let result = result.map_or("none".to_string(), |(text, range)| {
+        format!("{text:?} {}", range_text(Some(range)))
+    });
+    format!("substring {} -> {result}", range_text(Some(proposed)))
+}
+
+impl DocumentCase {
+    fn expected(&self) -> String {
+        let mut lines = vec![
+            format!("selected {}", range_text(self.selected.value())),
+            format!("marked {}", range_text(self.marked.value())),
+        ];
+        lines.extend(self.substring.iter().map(|s| {
+            let result = s.expect.value().map(|(text, l, n)| (text, [l, n]));
+            substring_line(s.range, result)
+        }));
+        lines.join("\n")
+    }
+
+    fn actual(&self) -> String {
+        let text = match (&self.before, &self.after) {
+            (Some(before), Some(after)) => Some((before.as_str(), after.as_str())),
+            (None, None) => None,
+            _ => panic!("write both before and after, or neither"),
+        };
+        let preedit = self.preedit.as_deref().map(|p| {
+            let cursor = self.preedit_cursor.unwrap_or(p.encode_utf16().count());
+            (p, cursor)
+        });
+        let document = Document::new(text, preedit);
+        let pair = |r: Range| [r.location, r.length];
+        let mut lines = vec![
+            format!(
+                "selected {}",
+                range_text(document.selected_range().map(pair))
+            ),
+            format!("marked {}", range_text(document.marked_range().map(pair))),
+        ];
+        lines.extend(self.substring.iter().map(|s| {
+            let [location, length] = s.range;
+            let result = document.substring(Range { location, length });
+            substring_line(s.range, result.map(|(text, r)| (text, pair(r))))
+        }));
+        lines.join("\n")
+    }
+}
+
+#[test]
+fn document() {
+    let file: DocumentFile = load(&golden().join("document.toml"));
+    let cases = file
+        .case
+        .into_iter()
+        .map(|c| case(c.name.clone(), c.expected(), move || c.actual()))
+        .collect();
+    run("document", cases);
 }

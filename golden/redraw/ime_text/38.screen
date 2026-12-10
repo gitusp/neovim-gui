@@ -1,0 +1,15 @@
+size 40x8
+cursor 0 0
+mode terminal
+cmdtype 
+guifont SF Mono,Menlo,Monaco,Courier New,monospace
+linespace 0
+--
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|                                        |
+|-- TERMINAL --        1,0-1         All |

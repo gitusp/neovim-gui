@@ -6,7 +6,7 @@
 
 GUI は 2 つの crate からなる。
 
-- `crates/core` は AppKit と Metal に依存しない純粋なロジックを持つ。nvim との msgpack-rpc の変換、redraw の適用、キーの変換、IME の扱い、`guifont` の解釈、レイアウトの計算、拡大の並びの計算、画像の通知とセルの文字列の読み取りがここにある。ゴールデンテストはこの crate の公開 API だけを使う。
+- `crates/core` は AppKit と Metal に依存しない純粋なロジックを持つ。nvim との msgpack-rpc の変換、redraw の適用、キーの変換、IME の扱い、IME に見せる文書の計算、`guifont` の解釈、レイアウトの計算、拡大の並びの計算、画像の通知とセルの文字列の読み取りがここにある。ゴールデンテストはこの crate の公開 API だけを使う。
 - `crates/app` は AppKit、Metal、CoreText、プロセス起動を持つ。core の結果を画面とキーボードにつなぐ。今あるのは、nvim の起動と接続、ウィンドウ、フォントの読み込み、描画、キー入力と IME、ファイルを開く Apple Event である。
 
 release ビルドは、ルートの `Cargo.toml` の `lto = true` で作る。`crates/app` は、フレームを作るときに、セルごとに `crates/core` の関数を呼ぶ。LTO がなければ、その呼び出しは展開されない ([D48](decisions.md#d48-release-ビルドは-lto-で作る))。
@@ -25,7 +25,7 @@ reader は読んだバイト列を加工せずに main へ渡す。main がま�
 
 main は受け取ったバイト列を `rpc::Decoder` に渡す。`Decoder::messages` が返すメッセージを、1 つずつ次の順に扱う。扱ったメッセージは、`Decoder::release` で手放す。
 
-1. `GetApiInfo` への返事なら、`InstallCmdtypeHook` を送る。
+1. `GetApiInfo` への返事なら、`InstallHook` を送る。
 2. 最後に送った `UiAttach` か `TryResize` への返事なら、返事が届いたことを覚える ([描く flush](#描く-flush-r47))。
 3. nvim からの要求なら、エラーで返事をする ([メッセージの形](#メッセージの形-r23))。`image::notification` が値を返す通知なら、[読み込み](#読み込み-r103-r104-r109-r1011) の規則で扱う。それ以外のメッセージは `Ui::handle` に渡す。
 4. `Ui::mode` と `Ui::cmdtype` を `Input::set_mode` と `Input::set_cmdtype` に渡し、返った効果を溜める。値が前と同じなら、どちらも効果を返さない。
@@ -55,7 +55,7 @@ reader は kqueue で、stdout に読めるバイト列があることと、nvim
 ### 起動の順序 (R1.1, R1.2, R1.8, R1.9, R4.7)
 
 1. `$SHELL -lc 'exec nvim --embed <&3 >&4 3<&- 4>&-'` で nvim を起動する。GUI の起動引数は、このスクリプトに入れない (R1.3、[D40](decisions.md#d40-gui-の起動引数を-nvim-に渡さない))。テストが `run_inactive` に渡す引数だけは、`--embed` の後ろに入れる。各引数は `'` で囲み、引数の中の `'` は `'\''` と、`\` は `'\\'` と書く。単一引用符の中に `'` と `\` を残さないので、POSIX shell と fish は、引数を同じバイト列として読む。fish は、単一引用符の中でも `\\` と `\'` をエスケープとして読むからである ([D39](decisions.md#d39-fish-でも引数を変えずに渡す))。引数は UTF-8 でなくてもよい。GUI は引数のバイト列を変えずに渡す。`SHELL` が設定されていなければ、GUI は shell を推測せず、[起動できないとき](#起動できないとき-r19) の扱いで終わる。`SHELL` のパスの最後の要素が `csh` か `tcsh` なら、GUI は nvim を起動せず、同じ扱いで終わる。csh と tcsh は `-l` を `-c` と一緒に受け付けず、単一引用符の中の `!` と改行の扱いも POSIX shell と違うからである ([D29](decisions.md#d29-csh-と-tcsh-には対応しない))。GUI は、nvim の stdin と stdout にする pipe を 1 つずつ作る。shell は、stdin にする pipe を fd 3 で、stdout にする pipe を fd 4 で受け取る。`exec` の後ろのリダイレクトが、fd 3 と fd 4 を nvim の stdin と stdout に移し、nvim には fd 3 と fd 4 を残さない。shell 自身の stdin は `/dev/null` で、stdout は GUI の標準エラーである。そのため、login shell の設定が stdout に書いたバイト列は、GUI の標準エラーに出る。stdin を読む設定は、GUI の要求ではなく、stdin の終わりを読む ([D34](decisions.md#d34-nvim-との-pipe-は-shell-の-fd-3-と-fd-4-で渡す))。nvim と shell の標準エラーは、GUI の標準エラーをそのまま使う。nvim は GUI と同じ作業ディレクトリで起動する。ただし、GUI の作業ディレクトリが `/` なら、nvim は `HOME` のディレクトリで起動する (R1.8)。Dock、Finder、`open` は、アプリを `/` で起動するからである。`HOME` が設定されていなければ、`/` のままにする。GUI の作業ディレクトリが消えていて読めないときは、`/` と同じに扱う。
-2. NSWindow を作り、保存されたフレームを読み込む。ウィンドウはまだ表示しない。[起動時のフォント](#guifont-の書式-r51)、ウィンドウの内側の大きさ、表示倍率から `cols` と `rows` を計算し、`SetClientInfo`、`UiAttach`、`GetApiInfo` を続けて送る。`SetClientInfo` には、このときのセルの大きさを入れる ([セルの大きさ](#セルの大きさ-r101-r102))。`SetClientInfo` を最初に送るのは、nvim が `nvim_ui_attach` を受け取るまでユーザーの設定を読まないからである。そのため、プラグインが GUI に要求を送る前に、チャンネルの種類が決まる ([メッセージの形](#メッセージの形-r23)、[D33](decisions.md#d33-gui-のチャンネルの種類は-msgpack-rpc-にする))。`GetApiInfo` の返事が届いたら、`result` の先頭の要素を自分のチャンネル番号とする。その番号で `InstallCmdtypeHook` を送り、[cmdline の種類のフック](#cmdline-の種類) を入れる。要求の中身は [nvim に送る要求](#nvim-に送る要求-r21) にある。
+2. NSWindow を作り、保存されたフレームを読み込む。ウィンドウはまだ表示しない。[起動時のフォント](#guifont-の書式-r51)、ウィンドウの内側の大きさ、表示倍率から `cols` と `rows` を計算し、`SetClientInfo`、`UiAttach`、`GetApiInfo` を続けて送る。`SetClientInfo` には、このときのセルの大きさを入れる ([セルの大きさ](#セルの大きさ-r101-r102))。`SetClientInfo` を最初に送るのは、nvim が `nvim_ui_attach` を受け取るまでユーザーの設定を読まないからである。そのため、プラグインが GUI に要求を送る前に、チャンネルの種類が決まる ([メッセージの形](#メッセージの形-r23)、[D33](decisions.md#d33-gui-のチャンネルの種類は-msgpack-rpc-にする))。`GetApiInfo` の返事が届いたら、`result` の先頭の要素を自分のチャンネル番号とする。その番号で `InstallHook` を送り、[フック](#フック-r313) を入れる。要求の中身は [nvim に送る要求](#nvim-に送る要求-r21) にある。
 3. nvim の起動を待つ間に、GPU スレッドが Metal の device、command queue、pipeline を作る。shader は起動のたびにソースからコンパイルする。main は手順 1 の直後に GPU スレッドを起動し、最初のフレームを描くときに結果を受け取る。main は手順 2 の AppKit の準備で止まっているので、GPU の準備を main に足さない (R1.2, R7.1)。CAMetalLayer は、手順 2 でウィンドウの内容のビューと一緒に main で作る。
 4. `Ui::handle` が true を返したとき、`Ui::guifont` か `Ui::linespace` が今のフォントを作った値と違えば、フォントを読み直し、grid の大きさを計算し直す。大きさが変われば `TryResize` を送る。セルの大きさのポイント数が変われば、その後に `SetClientInfo` を送り直す ([セルの大きさ](#セルの大きさ-r101-r102))。nvim は attach の後の最初の redraw の通知で `guifont` と `linespace` を送るので、最初の `flush` の時点では両方の値が分かっている ([D8](decisions.md#d8-見た目は-initlua-の-guifont-と-linespace-で決める))。起動の後に値が変わったときも、同じ手順で扱う (R5.3)。
 5. 最初に [描く flush](#描く-flush-r47) で、最初のフレームを描き、ウィンドウを表示する。
@@ -88,7 +88,7 @@ nvim と GUI は msgpack-rpc でやりとりする。メッセージは次の 3 
 |---|---|---|
 | `[0, msgid, method, params]` | `Request`、`Message::Request` | GUI が nvim に送る要求は `rpc::encode` で作る。nvim から届いた要求には、どれにもエラーで返事をする。 |
 | `[1, msgid, error, result]` | `Message::Response` | 返事。`GetApiInfo`、`UiAttach`、`TryResize` の返事だけを使う。 |
-| `[2, method, params]` | `Message::Notification` | 通知。redraw と `neovim_gui_cmdtype` を `Ui::handle` が扱う。`neovim_gui_image_load` と `neovim_gui_image_unload` は `image::notification` が読む。 |
+| `[2, method, params]` | `Message::Notification` | 通知。redraw と、[フック](#フック-r313) が送る `neovim_gui_cmdtype` と `neovim_gui_text` を `Ui::handle` が扱う。`neovim_gui_image_load` と `neovim_gui_image_unload` は `image::notification` が読む。 |
 
 - `rpc::Decoder` は、バイト列がどこで切れていても、メッセージを 1 つずつ返す。
 - 上の 3 つの形にならない値は、`rpc::Decoder` が読み捨てる。
@@ -108,7 +108,7 @@ GUI が送る要求は、次の 11 個だけである。`rpc::Request` の値ご
 | `SetClientInfo { cell_width, cell_height, commit }` | `nvim_set_client_info("neovim-gui", version, "msgpack-rpc", {}, {neovim_gui_scale = "1", neovim_gui_image = "1", neovim_gui_cell_width = w, neovim_gui_cell_height = h})`。`version` は、`commit` が `Some(c)` なら `{commit = c}`、`None` なら `{}`。`w` と `h` は、`cell_width` と `cell_height` を書いた文字列 | 起動。最初の要求。セルの大きさのポイント数が変わったとき ([セルの大きさ](#セルの大きさ-r101-r102)) |
 | `UiAttach { cols, rows }` | `nvim_ui_attach(cols, rows, {ext_linegrid = true, ext_hlstate = true, rgb = true})` | 起動 |
 | `GetApiInfo` | `nvim_get_api_info()` | 起動 |
-| `InstallCmdtypeHook { channel }` | `nvim_exec_lua(code, [channel])`。`code` は `crates/core/src/cmdtype_hook.lua` の中身 | 起動。`GetApiInfo` の返事の後 |
+| `InstallHook { channel }` | `nvim_exec_lua(code, [channel])`。`code` は `crates/core/src/hook.lua` の中身 | 起動。`GetApiInfo` の返事の後 |
 | `TryResize { cols, rows }` | `nvim_ui_try_resize(cols, rows)` | ウィンドウとフォントから計算した大きさが変わったとき。nvim が grid の大きさを自分で変えたとき ([nvim が変えた大きさを戻す](#nvim-が変えた大きさを戻す-r65)) |
 | `Input(keys)` | `nvim_input(keys)` | `Input` が `Effect::Send` を返したとき |
 | `Command(command)` | `nvim_command(command)` | 閉じる操作か終了の要求で `confirm qa` を実行するとき |
@@ -119,7 +119,7 @@ GUI が送る要求は、次の 11 個だけである。`rpc::Request` の値ご
 
 GUI が起こす User autocmd には、`modeline = false` を渡す。渡さないと、nvim は合う autocmd の後に、現在のバッファの modeline を適用し直す。人や init.lua が変えたオプションが、modeline の値に戻る ([D61](decisions.md#d61-gui-が起こす-user-autocmd-はmodeline-を適用し直さない))。
 
-GUI は、返事を待って止まることはない。`GetApiInfo` の返事が届いたら、`InstallCmdtypeHook` を送る。`UiAttach` と `TryResize` の返事は、[描く flush](#描く-flush-r47) を決めるのに使う。
+GUI は、返事を待って止まることはない。`GetApiInfo` の返事が届いたら、`InstallHook` を送る。`UiAttach` と `TryResize` の返事は、[描く flush](#描く-flush-r47) を決めるのに使う。
 
 ### GUI のビルド (R1.10)
 
@@ -160,7 +160,7 @@ grid の番号は `ext_multigrid` を使わないので常に 1 である。ほ�
 
 全角文字の幅は、nvim が `grid_line` で右半分のセルを空文字列にして伝える。GUI はその幅で描くので (R4.2)、`ambiwidth` と `emoji` は覚えない。
 
-redraw のほかに、GUI はフックが送る通知 `[2, "neovim_gui_cmdtype", [cmdtype]]` を扱う。`cmdtype` を覚える。プラグインが送る通知 `neovim_gui_image_load` と `neovim_gui_image_unload` も扱う ([読み込み](#読み込み-r103-r104-r109-r1011))。ほかの通知は無視する。
+redraw のほかに、GUI は [フック](#フック-r313) が送る通知 `[2, "neovim_gui_cmdtype", [cmdtype]]` と `[2, "neovim_gui_text", [before, after]]` を扱う。`cmdtype` と、カーソルの前後の文字列を覚える。プラグインが送る通知 `neovim_gui_image_load` と `neovim_gui_image_unload` も扱う ([読み込み](#読み込み-r103-r104-r109-r1011))。ほかの通知は無視する。
 
 ### UI の状態
 
@@ -174,6 +174,7 @@ struct Ui {
 	mode: String,
 	mode_idx: usize,
 	cmdtype: String,
+	text: Option<(String, String)>,
 	cursor_style_enabled: bool,
 	mode_info: Vec<ModeInfo>,
 	guifont: String,
@@ -235,34 +236,86 @@ enum CursorShape {
 - cmdline を出てから `mode_change` が届くまでの間は、モード名が cmdline のままで、種類が空文字列になる。その間のキーは生で送るので、`:` のコマンドを実行している間に打ったキーは IME に渡らない ([D7](decisions.md#cmdline-を出てから-mode_change-が届くまで))。
 - 表で IME になるキーでも、preedit がないときの `<Esc>` (keyCode 0x35) は生で送る。修飾キーは問わない。macSKK が `insertText` で確定する ESC は、ビューに届かないからである ([D22](decisions.md#d22-preedit-のない-esc-は-ime-に通さない))。preedit があるときの `<Esc>` は IME に通し、未確定の文字列の扱いを IME に任せる。
 
-### cmdline の種類
+### フック (R3.13)
 
-`mode_change` は `:` でも `/` でも `cmdline_normal` になるので、モード名だけでは cmdline の種類が分からない。GUI は attach の後に、`crates/core/src/cmdtype_hook.lua` を `nvim_exec_lua` で nvim に入れる。引数は GUI のチャンネル番号である。
+GUI は attach の後に、`crates/core/src/hook.lua` を `nvim_exec_lua` で nvim に入れる。引数は GUI のチャンネル番号である。フックは、nvim の中で autocmd から、GUI が redraw からは知れないことを通知で送る。
+
+- `neovim_gui_cmdtype` は、[cmdline の種類](#cmdline-の種類) を送る。
+- `neovim_gui_text` は、[IME に見せる文書](#ime-に見せる文書-r315) の行を、カーソルの前と後の 2 つの文字列にして送る。
 
 ```lua
 local chan = ...
 local group = vim.api.nvim_create_augroup("neovim_gui", {})
+local function on(events, callback, pattern)
+	vim.api.nvim_create_autocmd(events, { group = group, pattern = pattern, callback = callback })
+end
+
+local before, after
+local function send_text(b, a)
+	if b == before and a == after then
+		return
+	end
+	before, after = b, a
+	vim.rpcnotify(chan, "neovim_gui_text", b, a)
+end
+
+local function update()
+	local mode = vim.api.nvim_get_mode().mode:sub(1, 1)
+	local line, col
+	if mode == "i" then
+		line, col = vim.api.nvim_get_current_line(), vim.api.nvim_win_get_cursor(0)[2]
+	elseif mode == "c" and vim.fn.getcmdtype():find("^[/?@]$") then
+		line, col = vim.fn.getcmdline(), vim.fn.getcmdpos() - 1
+	else
+		return send_text(nil, nil)
+	end
+	send_text(line:sub(1, col), line:sub(col + 1))
+end
+
+local scheduled = false
+local function later()
+	if scheduled then
+		return
+	end
+	scheduled = true
+	vim.schedule(function()
+		scheduled = false
+		update()
+	end)
+end
+
 local stack = {}
-vim.api.nvim_create_autocmd("CmdlineEnter", {
-	group = group,
-	callback = function()
-		stack[#stack + 1] = vim.v.event.cmdtype
-		vim.rpcnotify(chan, "neovim_gui_cmdtype", stack[#stack])
-	end,
-})
-vim.api.nvim_create_autocmd("CmdlineLeave", {
-	group = group,
-	callback = function()
-		stack[#stack] = nil
-		vim.rpcnotify(chan, "neovim_gui_cmdtype", stack[#stack] or "")
-	end,
-})
+on("CmdlineEnter", function()
+	stack[#stack + 1] = { cmdtype = vim.v.event.cmdtype, before = before, after = after }
+	vim.rpcnotify(chan, "neovim_gui_cmdtype", vim.v.event.cmdtype)
+	update()
+end)
+on("CmdlineLeave", function()
+	local left = table.remove(stack)
+	local outer = stack[#stack]
+	vim.rpcnotify(chan, "neovim_gui_cmdtype", outer and outer.cmdtype or "")
+	if left then
+		send_text(left.before, left.after)
+	end
+end)
+on("ModeChanged", update)
+on({ "CursorMovedI", "TextChangedI", "TextChangedP" }, later)
+on({ "CmdlineChanged", "CursorMovedC" }, later, { "/", "\\?", "@" })
+update()
 ```
+
+- autocmd は、augroup `neovim_gui` に入れる。
+- フックが入る前に起きたことは、通知されない。フックは、入ったときに 1 回、文書を計算する。文書があれば、それを送る。
+
+### cmdline の種類
+
+`mode_change` は `:` でも `/` でも `cmdline_normal` になるので、モード名だけでは cmdline の種類が分からない。[フック](#フック-r313) は、`CmdlineEnter` と `CmdlineLeave` で、種類を `neovim_gui_cmdtype` で送る。
 
 - 通知は、同じ操作の `mode_change` より前に届く。`:`、`/`、`?`、`<C-o>:`、`input()` で確認した。
 - `<C-r>=` のように cmdline の中で別の cmdline に入ると、通知は内側の種類を送り、出ると外側の種類に戻す。
 - nvim は、コマンドを実行する前に `CmdlineLeave` を起こす。フックはそこで種類を空文字列にして知らせる。`mode_change` は、nvim が次に `flush` するまで届かない。その間、モード名は cmdline のままで、種類は空文字列である ([D7](decisions.md#cmdline-を出てから-mode_change-が届くまで))。
 - フックが入る前に cmdline に入った場合も、種類は空文字列である。どちらの場合も、生のキーで送る。
+- `nested` のない autocmd の中で開いた cmdline では、フックの autocmd が 1 つも起きない。Vim の autocmd は、`nested` がなければ、中のコマンドが起こすイベントを起こさない。`nested` は外の autocmd の設定なので、フックの側では変えられない。その cmdline の間、GUI は入る前の種類と [IME に見せる文書](#ime-に見せる文書-r315) を持ち続ける。ただし、`/`、`?`、`@` で打った文字と、その cmdline を開くキーが同じ先打ちの中にあると、`CmdlineChanged` で予約した計算が、その cmdline の中で動く。そのとき GUI の文書は、その cmdline に入ったときの文書になり、その後は変わらない。たとえば `:w` の `BufWritePre` の autocmd が `input()` を開くと、種類は空文字列のままで、キーは生で届く。この制限は直していない (issue #147)。
 
 | 種類 | 意味 | 経路 |
 |---|---|---|
@@ -324,17 +377,109 @@ enum Disposition {
 - `doCommandBySelector:` は AppKit の既定の動作を呼ばない。既定の動作は、知らない selector でビープを鳴らす。
 - `keyUp:` と `flagsChanged:` では何もしない。
 
-### NSTextInputClient (R3.9)
+### IME に見せる文書 (R3.15)
+
+NSTextInputClient の IME は、文書の中の位置で問い合わせる。sokki のような IME は、カーソルの前後の文字列を読んで変換する。GUI が IME に見せる文書は、nvim が IME を通して編集している 1 行である ([D65](decisions.md#d65-ime-に見せる文書はnvim-が知らせる-1-行にする))。
+
+| `nvim_get_mode()` の `mode` | cmdline の種類 | 文書の行 | カーソル |
+|---|---|---|---|
+| `i` で始まる | 問わない | カーソルの行。`nvim_get_current_line()` | `nvim_win_get_cursor(0)` の列 |
+| `c` で始まる | `/`、`?`、`@` | `getcmdline()` | `getcmdpos() - 1` |
+| 上記以外 | 問わない | なし | なし |
+
+- カーソルは、行の先頭から数えたバイト位置である。行末では、行の長さと同じになる。
+- `i` で始まるのは、insert と、insert の補完の間である。補完の間は `ic` か `ix` である。
+- 上記以外には、normal、visual、replace、terminal と、insert の `<C-o>` の間を含む。`<C-o>` の間の `mode` は `niI` である。
+- terminal は IME を通すが、端末の画面は編集できる文書ではないので、文書はない。
+- 表は、フックが nvim の中で `nvim_get_mode()` で引く。GUI は [ルート表](#ルート表-r31-r32-r310-r314) のモード名では引かない。フックは、redraw の `mode_change` を待たずにモードを知るからである。
+
+文書は、行の文字列のカーソルの位置に preedit を挟んだものである。nvim のバッファには preedit が入らないので、この組み立ては GUI が行う。
+
+```
+文書 = 行[..カーソル] + preedit + 行[カーソル..]
+```
+
+- 文書の中の位置と長さは、UTF-16 単位で数える。
+- 行の前の部分の UTF-16 長を、文書の中のカーソルの位置とする。
+- preedit がなければ、文書は行と同じである。
+
+[フック](#フック-r313) は、行をカーソルの位置で前と後に分け、`neovim_gui_text` で送る。文書がないときは、`nil` を 2 つ送る。
+
+- 前と後に分けて送るので、GUI はバイト位置を数えない。行が UTF-8 として読めないバイトを含むと、GUI は前と後をそれぞれ読み、読めないバイトを U+FFFD に置き換える。置き換えても、カーソルは前と後の間に残る。
+- フックは、前に送った値と同じなら送らない。
+- `Ui::handle` は、`neovim_gui_text` の 1 つ目と 2 つ目の引数がどちらも文字列なら、その 2 つを覚える。そうでなければ、文書はないと覚える。
+- 届いた順に覚えるので、GUI が持つのは、最後に届いた値である。
+
+フックは、次のときに文書を計算し直す。
+
+- `ModeChanged`。insert と cmdline の出入りと、insert の `<C-o>` の出入りが分かる。
+- `CursorMovedI`、`TextChangedI`、`TextChangedP`。insert の中で、カーソルか行が変わったとき。補完のメニューが出ている間は、`TextChangedP` だけが起きる。
+- `CmdlineChanged`、`CursorMovedC`。`/`、`?`、`@` の cmdline の中で、文字列かカーソルが変わったとき。ほかの種類の cmdline には文書がないので、フックはこの 2 つを `/`、`\?`、`@` のパターンで登録する。autocmd のパターンでは、`?` は角括弧の中でも任意の 1 文字になる。そのため、`\?` と書く。
+- `CmdlineEnter`。cmdline の中で別の cmdline に入っても、`ModeChanged` は起きないからである。
+
+`ModeChanged` と `CmdlineEnter` では、その場で計算して送る。`CursorMovedI`、`TextChangedI`、`TextChangedP`、`CmdlineChanged`、`CursorMovedC` では、計算を `vim.schedule` で予約する ([D65](decisions.md#予約して計算する))。
+
+- 予約が残っている間は、新しく予約しない。
+- 予約した計算は、nvim が次に入力を待つときに動く。そのイベントのすべての handler の後である。フックの後に登録された `TextChangedI` の autocmd が行を書き換えても、フックは書き換えた後の行を送る。
+- nvim は、先打ちの文字が残っている間は入力を待たない。`CmdlineChanged` は、先打ちの文字 1 つごとに起きる。それでも、1 回の `nvim_input` で `/` に送った文字列の知らせは 1 回である。
+
+モードの変化と cmdline の出入りでは、予約しない。`:confirm` の問い合わせの文を消さないためである。
+
+- `:confirm` の問い合わせの間に nvim がイベントを処理すると、nvim は cmdline を描き直し、問い合わせの文を消す。要求も、予約した計算も、イベントである ([testing.md の scenario.toml](testing.md#scenariotoml))。
+- すべての autocmd で予約すると、問い合わせが入力を待つときに、いつも計算が残る。問い合わせの `CmdlineEnter` か、`:` の `CmdlineLeave` か、`ModeChanged` が、問い合わせの前に予約するからである。
+- `:` などの文書のない cmdline で打った文字では、予約しない。`CmdlineChanged` と `CursorMovedC` は、`/`、`\?`、`@` のパターンでだけ登録しているからである。
+
+`/`、`?`、`@` で打った文字と、問い合わせを開くキーが同じ先打ちの中にあると、問い合わせの文は消える。`CmdlineChanged` が予約した計算は先打ちが尽きるまで残り、問い合わせが入力を待つときに動くからである。nvim 0.12.7、40x8、`cmdheight=3` で、`nvim_input` で `/cha<CR>:confirm qa<CR>` を送ると、10 回中 10 回で文が消えた ([D65](decisions.md#予約して計算する))。問い合わせの間に nvim が要求を処理したときも、同じく文は消える。この制限は直していない。
+
+`CmdlineLeave` では、計算し直さない。その cmdline に入る前に送った値を、もう一度送る。
+
+- nvim は `CmdlineLeave` の間も、出ていく cmdline の文字列とモードを返す。そのため、計算し直すと、出ていく cmdline の文書になる。
+- `/` の中で `<C-r>=` に入って `<Esc>` で出ると、`/` の文字列は変わらず、`CmdlineChanged` も起きない。送り直すので、文書は `/` の文書に戻る。式の結果が `/` に入るときは、その後に `CmdlineChanged` が起きる。
+- いちばん外の cmdline を出るときは、その後に `ModeChanged` が起きる。フックは、そこで出た後のモードの文書を送る。
+
+GUI が最後に受け取った値は、nvim に問い合わせた文書と一致しなければならない。`golden.py` が、すべてのシナリオのすべての手順でこれを確かめる ([期待値の出どころ](testing.md#期待値の出どころ))。計算を予約する前のフックでは、nvim 0.12.7 で、insert、`/`、`input()`、`<C-o>/`、insert の `<C-r>=` の中の `input()`、補完、`:`、terminal、replace の 54 の入力でも確かめた (D65)。
+
+#### 知らせが遅れる間
+
+GUI は、`nvim_input` で送った文字列を、自分で文書に足さない。`insertText` で確定した文字列は、nvim が行に入れ、フックの知らせが届いてから文書に入る。
+
+- その間、GUI が持つ行は古い。`insertText` の後は preedit も消えているので、`selectedRange` は確定の前のカーソルを指す。
+- insert と、`/`、`?`、`@` の cmdline で打った文字の知らせは、同じキーの `flush` の後に届く。予約した計算は、nvim が画面を描いた後、入力を待つときに動くからである。
+- nvim 0.12.7 の insert で、`あ` を 1 つずつ 200 回送り、それを 2 回測った。2 回とも、200 回のすべてで、知らせは最初の `flush` の後に届いた。キーを送ってから知らせが届くまでは、中央値 0.70 ms と 0.77 ms、最大 2.8 ms と 3.4 ms だった (D65)。
+- モードの変化と、cmdline に入ったときと出たときの知らせは、同じキーの `flush` より先に届く。
+- sokki が前後の文字列を読むのは、変換を始めるときである。確定から次の変換までには、少なくとも次の読みの打鍵が挟まる。
+- nvim の対応付けや abbreviation が、確定した文字列を書き換えることもある。GUI が自分で足すと、その書き換えと食い違う。
+
+#### 長い行
+
+フックは、行の全体を送る。GUI は、行を切り詰めない。
+
+- nvim 0.12.7 で、100000 バイトの行の末尾に、insert で `あ` を 1 つずつ 100 回送り、それを 2 回測った。キーから最初の `flush` までの中央値は、フックがあるとき 4.5 ms と 4.8 ms、ないとき 5.2 ms と 3.7 ms だった (D65)。フックがあるときの中央値は、ないときの 2 回の間にあり、フックの分は測れる差にならなかった。
+- IME が文書より大きな範囲を求めても、GUI は文書の範囲に切り詰めて返す。
+
+### NSTextInputClient (R3.9, R3.16)
+
+位置と長さは、[IME に見せる文書](#ime-に見せる文書-r315) の UTF-16 単位で数える。下の表の c は、文書の中のカーソルの位置である。p は preedit の UTF-16 長、k は preedit の中のカーソル (R4.8) である。
 
 | メソッド | 返す値 |
 |---|---|
 | `hasMarkedText` | preedit があれば true。 |
-| `markedRange` | preedit があれば `(0, preedit の UTF-16 長)`、なければ `NSNotFound`。 |
-| `selectedRange` | `NSNotFound`。 |
+| `markedRange` | preedit があれば `(c, p)`、なければ `NSNotFound`。文書がなければ、c を 0 とする。 |
+| `selectedRange` | 文書がなければ `NSNotFound`。preedit がなければ `(c, 0)`、あれば `(c + k, 0)`。 |
 | `firstRectForCharacterRange` | 範囲を無視し、preedit の開始位置のセルの矩形をスクリーン座標で返す。幅と高さは 1 セル分にする。カーソルが拡大の並びの上にあるときは、[並びの上の preedit](#並びの上の-preedit-r98-r99) の矩形を返す。 |
-| `attributedSubstringForProposedRange` | nil。 |
+| `attributedSubstringForProposedRange` | 渡された範囲を文書の範囲に切り詰めた部分文字列。属性は付けない。切り詰めた範囲を `actualRange` に書く。文書がないか、切り詰めて空になれば nil。 |
 | `characterIndexForPoint` | `NSNotFound`。 |
 | `validAttributesForMarkedText` | 空の配列。 |
+
+`attributedSubstringForProposedRange` は、範囲を次の順に切り詰める。
+
+1. 範囲の始まりを、渡された位置と文書の長さの小さいほうにする。終わりを、渡された位置に長さを足した値と文書の長さの小さいほうにする。足して溢れるときは、文書の長さにする。
+2. 始まりと終わりが同じなら、nil を返す。`actualRange` には書かない。`NSNotFound` の位置は文書の長さより大きいので、nil になる。
+3. 始まりがサロゲートペアの 2 つの単位の間にあれば、1 つ前にずらす。終わりがその間にあれば、1 つ後ろにずらす。範囲は、文字を半分だけ含まない。
+4. `actualRange` が NULL でなければ、その範囲を書く。
+
+- 3 で広げるので、返す範囲は、渡された範囲より最大で 2 単位長い。sokki のように前後の 30 単位を読む IME は、絵文字の途中で切れた文字を受け取らない。
+- `insertText` と `setMarkedText` の `replacementRange` は使わない。文書を書き換えるのは nvim だけだからである。IME が文書の範囲を置き換えようとしても、GUI は届いた文字列を、nvim のカーソルの位置に入れる。
 
 macSKK は候補ウィンドウの位置を `attributes(forCharacterIndex: 0, lineHeightRectangle:)` で問い合わせる。範囲を無視して preedit の開始位置を返せば、候補は preedit の下に出る。
 
@@ -1353,7 +1498,7 @@ pub mod rpc {
 		SetClientInfo { cell_width: f64, cell_height: f64, commit: Option<&'static str> },
 		UiAttach { cols: u16, rows: u16 },
 		GetApiInfo,
-		InstallCmdtypeHook { channel: i64 },
+		InstallHook { channel: i64 },
 		TryResize { cols: u16, rows: u16 },
 		Input(String),
 		Command(String),
@@ -1407,6 +1552,7 @@ pub mod ui {
 		pub fn cursor(&self) -> (u16, u16);
 		pub fn mode(&self) -> &str;
 		pub fn cmdtype(&self) -> &str;
+		pub fn text(&self) -> Option<(&str, &str)>;
 		pub fn guifont(&self) -> &str;
 		pub fn linespace(&self) -> i64;
 		pub fn title(&self) -> &str;
@@ -1450,6 +1596,20 @@ pub mod input {
 		pub fn unmark_text(&mut self) -> Vec<Effect>;
 		pub fn do_command(&mut self);
 		pub fn finish_ime(&mut self, ev: &KeyEvent) -> Vec<Effect>;
+	}
+}
+
+pub mod document {
+	pub struct Range {
+		pub location: usize,
+		pub length: usize,
+	}
+	pub struct Document<'a>;
+	impl<'a> Document<'a> {
+		pub fn new(text: Option<(&'a str, &'a str)>, preedit: Option<(&'a str, usize)>) -> Document<'a>;
+		pub fn selected_range(&self) -> Option<Range>;
+		pub fn marked_range(&self) -> Option<Range>;
+		pub fn substring(&self, proposed: Range) -> Option<(String, Range)>;
 	}
 }
 
@@ -1519,7 +1679,7 @@ pub mod image {
 - `Request::SetClientInfo` の `cell_width` と `cell_height` は、[セルの大きさ](#セルの大きさ-r101-r102) のポイント数である。`rpc::encode` は、各値を Rust の `f64` の `Display` で文字列にする。`7.0` は `"7"`、`7.5` は `"7.5"` になる。
 - `Request::SetClientInfo` の `commit` は、GUI を作ったコミットである ([GUI のビルド](#gui-のビルド-r110))。`rpc::encode` は、`Some(c)` なら `version` を `{commit = c}` に、`None` なら `{}` にする。
 - `Request::ImageLoaded` の `width` と `height` は、画像の自然な大きさのポイント数である ([読み込み](#読み込み-r103-r104-r109-r1011))。
-- `Ui::handle` は、redraw と `neovim_gui_cmdtype` の通知だけを扱い、ほかのメッセージは無視する。
+- `Ui::handle` は、redraw と、`neovim_gui_cmdtype` と `neovim_gui_text` の通知だけを扱い、ほかのメッセージは無視する。
 - `Ui::handle` は、`flush` を含む redraw の通知を適用したときに true を返し、それ以外では false を返す。nvim は `flush` を通知の最後に置くので、true が返ったときの状態は `flush` の時点の状態である ([D13](decisions.md#d13-flush-は-redraw-の通知の最後に来る))。
 - `ui::flushes` は、`Ui::handle` が同じメッセージに返す値を、状態を変えずに返す。main は、これで手元の最後の `flush` を探す ([スレッド](#スレッド-r25-r26))。
 - `Ui::size` は `(cols, rows)` を返す。
@@ -1533,6 +1693,7 @@ pub mod image {
 - `Ui::cursor` と `Ui::cell` の行と列は 0 から数える。
 - `Input::new` のモードは `normal`、cmdline の種類は空文字列である。
 - `Ui::cmdtype` は、最後に届いた `neovim_gui_cmdtype` の値を返す。まだ届いていなければ空文字列を返す。
+- `Ui::text` は、最後に届いた `neovim_gui_text` の、カーソルの前と後の文字列を返す。文書がないと知らされたときと、まだ届いていないときは `None` を返す ([IME に見せる文書](#ime-に見せる文書-r315))。
 - `Ui::cursor_shape` は、`mode_idx` で `mode_info` を引いた要素の形を返す。`mode_info_set` がまだ届いていないとき、`cursor_style_enabled` が false のとき、`mode_idx` が表の外のときは `Block` を返す。
 - `Ui::cursor_hl` は、カーソルの `attr_id` の hl の内容を返す。`attr_id` が 0 のときと、`Ui::cursor_shape` が上の理由で `Block` を返すときは `None` を返す。
 - `Ui::busy` は、`busy_start` の後は true、`busy_stop` の後は false を返す。初めは false である。
@@ -1540,6 +1701,11 @@ pub mod image {
 - `Input::do_command` は selector を受け取らない。どの selector でも、`finish_ime` が元のキーを生のキーとして送る (R3.7)。
 - `Effect` の並びは、起きた順にする。preedit を消してから文字列を送る場合は、`ClearPreeditAtFlush` が `Send` より前に来る。`set_mode` と `set_cmdtype` で preedit を破棄する場合は、`DiscardMarkedText` が `ClearPreeditAtFlush` より前に来る。経路が IME のまま変わる場合は、preedit を残す。
 - `set_mode` と `set_cmdtype` が返す効果は、`DiscardMarkedText` と `ClearPreeditAtFlush` だけである。どちらも描き直さないので、main がブロックの中で描くのは、手元の最後の `flush` のときだけになる ([D36](decisions.md#d36-経路の変化で破棄した-preedit-は次の-flush-まで描く))。
+- `document::Document::new` は、[IME に見せる文書](#ime-に見せる文書-r315) を組み立てる。`text` は `Ui::text` の値である。`preedit` は、preedit の文字列と、その中のカーソルの UTF-16 の位置である。カーソルが preedit の長さより大きければ、preedit の長さとして扱う。
+- `Document::selected_range`、`Document::marked_range`、`Document::substring` は、[NSTextInputClient](#nstextinputclient-r39-r316) の表の `selectedRange`、`markedRange`、`attributedSubstringForProposedRange` の値を返す。`None` は、`NSNotFound` か nil にあたる。
+- `Range` は、`NSRange` と同じく、UTF-16 単位の位置と長さである。`NSNotFound` は `isize::MAX` である。
+- `Document::substring` は、部分文字列と、`actualRange` に書く範囲を返す。
+- `document` は、AppKit を使わないので、ゴールデンテストで確かめられる。
 - `scale::layout` は、`ui` の grid 全体から、[拡大の並び](#拡大の並び-r92r95) の規則で並びを作る。`Shrink` のセルは、`None` のセルと同じに扱う。`cell_width` は、[セルの位置](#セルの位置) のセルの幅のピクセル数である。AppKit、Metal、CoreText を使わないので、ゴールデンテストで確かめられる。
 - `Layout::runs` は、行の順、行の中では左からの順に並ぶ。
 - `Run::row` は文字の行である。`Run::col` は並びの最初の列で、`Run::end` は並びの最後の列の次の列である。

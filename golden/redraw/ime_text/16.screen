@@ -1,0 +1,15 @@
+size 40x8
+cursor 2 5
+mode normal
+cmdtype 
+guifont SF Mono,Menlo,Monaco,Courier New,monospace
+linespace 0
+--
+|xyabc                                   |
+|日本あ😀語                              |
+|foobar                                  |
+|foo foobar                              |
+|~                                       |
+|~                                       |
+|~                                       |
+|-- (insert) --        3,6           All |

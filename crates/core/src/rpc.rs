@@ -5,7 +5,7 @@ use std::slice;
 
 pub use msgpack::{Entries, Items, Value, ValueRef};
 
-const CMDTYPE_HOOK_LUA: &str = include_str!("cmdtype_hook.lua");
+const HOOK_LUA: &str = include_str!("hook.lua");
 const OPEN_LUA: &str = include_str!("open.lua");
 const SCALE_CONTRACT_VERSION: &str = "1";
 const IMAGE_CONTRACT_VERSION: &str = "1";
@@ -166,7 +166,7 @@ pub enum Request {
         rows: u16,
     },
     GetApiInfo,
-    InstallCmdtypeHook {
+    InstallHook {
         channel: i64,
     },
     TryResize {
@@ -238,12 +238,9 @@ pub fn encode(id: u32, request: &Request) -> Vec<u8> {
             ],
         ),
         Request::GetApiInfo => ("nvim_get_api_info", vec![]),
-        Request::InstallCmdtypeHook { channel } => (
+        Request::InstallHook { channel } => (
             "nvim_exec_lua",
-            vec![
-                str(CMDTYPE_HOOK_LUA),
-                Value::Array(vec![Value::Int(*channel)]),
-            ],
+            vec![str(HOOK_LUA), Value::Array(vec![Value::Int(*channel)])],
         ),
         Request::TryResize { cols, rows } => ("nvim_ui_try_resize", vec![size(*cols), size(*rows)]),
         Request::Input(keys) => ("nvim_input", vec![str(keys)]),
