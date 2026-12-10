@@ -263,6 +263,7 @@ vim.api.nvim_create_autocmd("CmdlineLeave", {
 - `<C-r>=` のように cmdline の中で別の cmdline に入ると、通知は内側の種類を送り、出ると外側の種類に戻す。
 - nvim は、コマンドを実行する前に `CmdlineLeave` を起こす。フックはそこで種類を空文字列にして知らせる。`mode_change` は、nvim が次に `flush` するまで届かない。その間、モード名は cmdline のままで、種類は空文字列である ([D7](decisions.md#cmdline-を出てから-mode_change-が届くまで))。
 - フックが入る前に cmdline に入った場合も、種類は空文字列である。どちらの場合も、生のキーで送る。
+- `nested` のない autocmd の中で開いた cmdline では、フックの autocmd が 1 つも起きない。Vim の autocmd は、`nested` がなければ、中のコマンドが起こすイベントを起こさない。`nested` は外の autocmd の設定なので、フックの側では変えられない。その cmdline の間、GUI は入る前の種類を持ち続ける。たとえば `:w` の `BufWritePre` の autocmd が `input()` を開くと、種類は空文字列のままで、キーは生で届く。そのプロンプトでは、日本語を打てない。nvim 0.12.7 で 3 回確かめた。この制限は直していない (issue #147)。
 
 | 種類 | 意味 | 経路 |
 |---|---|---|
