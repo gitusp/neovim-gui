@@ -22,7 +22,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 GOLDEN = ROOT / "golden"
 REDRAW = GOLDEN / "redraw"
-CMDTYPE_HOOK = ROOT / "crates" / "core" / "src" / "cmdtype_hook.lua"
+HOOK = ROOT / "crates" / "core" / "src" / "hook.lua"
 OPEN = ROOT / "crates" / "core" / "src" / "open.lua"
 NVIM = "nvim"
 CLEAN = ["--clean", "-n", "-i", "NONE"]
@@ -576,7 +576,7 @@ def startup(nv, cols, rows):
     nv.wait_quiet(nv.request("nvim_ui_attach", cols, rows, options))
     index = nv.wait_response(nv.request("nvim_get_api_info"))
     channel = nv.msgs[index][3][0]
-    nv.wait_quiet(nv.request("nvim_exec_lua", CMDTYPE_HOOK.read_text(), [channel]))
+    nv.wait_quiet(nv.request("nvim_exec_lua", HOOK.read_text(), [channel]))
 
 
 def image_notification(msg):

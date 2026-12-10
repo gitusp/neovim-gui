@@ -662,7 +662,7 @@ fn requests() {
                     ),
                     rpc::encode(attach, &Request::UiAttach { cols, rows }),
                     rpc::encode(api_info, &Request::GetApiInfo),
-                    rpc::encode(hook, &Request::InstallCmdtypeHook { channel }),
+                    rpc::encode(hook, &Request::InstallHook { channel }),
                 ]
                 .concat(),
             )
