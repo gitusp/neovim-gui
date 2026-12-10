@@ -51,8 +51,10 @@
 | R3.10 | Cmd 付きのキーも `<D-…>` として nvim に送る。 | G |
 | R3.11 | GUI は入力ソースを切り替えない。IME がかなモードのままでも、生の経路のキーは正しく届く。 | M |
 | R3.12 | macSKK で [testing.md の手動確認](testing.md#手動で確認すること) の操作がすべて期待どおりに動く。 | M |
-| R3.13 | GUI は attach の後に、cmdline の種類を知らせるフックを nvim に入れる。フックの内容は [spec.md の cmdline の種類](spec.md#cmdline-の種類) にある。 | G |
+| R3.13 | GUI は attach の後に、cmdline の種類と、カーソルの前後の文字列を知らせるフックを nvim に入れる。フックの内容は [spec.md のフック](spec.md#フック-r313) にある。 | G |
 | R3.14 | ルート表で IME を通すキーでも、preedit がないときの `<Esc>` は IME に通さず、生のキーとして送る。preedit があるときは IME に通す。 | G |
+| R3.15 | GUI が IME に見せる文書は、nvim が IME を通して編集している 1 行である。insert モードではカーソルの行、`/`、`?`、`@` の cmdline では cmdline の文字列である。preedit は、カーソルの位置に挟まっているものとして数える。ほかのモードでは、文書はない。規則は [spec.md の IME に見せる文書](spec.md#ime-に見せる文書-r315) にある。 | G |
+| R3.16 | `selectedRange`、`markedRange`、`attributedSubstringForProposedRange` は、IME に見せる文書の中の位置で答える。値は [spec.md の NSTextInputClient](spec.md#nstextinputclient-r39-r316) にある。 | G, M |
 
 ## R4 描画
 

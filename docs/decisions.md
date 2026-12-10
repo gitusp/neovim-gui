@@ -3072,6 +3072,119 @@ nvim が `version` をどう持つかを、プローブで確かめた。
 - 環境変数で nvim に渡す。環境変数は、nvim のすべての子プロセスに渡る。`:terminal` の shell、LSP のサーバー、ビルドのツールも受け取る。使う人は、nvim の中からだけ見たい。
 - GUI が RPC で `g:` の変数を設定する。要求が 1 つ増える。`g:` の名前は、使う人の設定が上書きできる。
 
+## D65 IME に見せる文書は、nvim が知らせる 1 行にする
+
+GitHub issue #144 で、IME にカーソルの前後の文字列を返してほしいと依頼があった。依頼したのは、開発中の日本語 IME の sokki である。sokki は、変換のときにカーソルの前後の文字列を見て候補を選ぶ。前後の文字列は、InputMethodKit を通して、GUI の `selectedRange`、`markedRange`、`attributedSubstringForProposedRange` から読む。それまでの GUI は、`selectedRange` に `NSNotFound` を、`attributedSubstringForProposedRange` に nil を返していた。
+
+IME の側では補えない。
+
+- GUI は、normal モードのキーと `:` のコマンドラインのキーを、IME に通さずに nvim に送る (R3.1、R3.2)。IME は、`hjkl` による移動も `dd` による削除も知らない。
+- IME が自分で確定した文字列を覚えても、insert モードに戻った時点で古くなる。
+- 文書の中身を知っているのは、GUI と nvim だけである。
+
+GUI は、nvim が IME を通して編集している 1 行を、文書として IME に見せる ([IME に見せる文書](spec.md#ime-に見せる文書-r315))。行とカーソルは、フックが変わるたびに通知で送る。
+
+### 通知で送る
+
+NSTextInputClient のメソッドは同期で呼ばれ、AppKit の呼び出しの中で答える。
+
+- GUI が nvim に要求を送って返事を待つと、main スレッドが止まる。GUI は返事を待って止まらない ([nvim に送る要求](spec.md#nvim-に送る要求-r21))。
+- フックが行とカーソルを変わるたびに送れば、GUI は手元の値ですぐに答えられる。cmdline の種類と同じ仕組みである。
+
+### grid から読まない
+
+GUI の grid には、文書の行がそのままの形では入っていない。
+
+- GUI は `ext_multigrid` を使わないので、grid は 1 つである。縦に分割した隣の窓、行番号、サインの列が、同じ行に混ざる。
+- 全角の文字、conceal、inline の virt_text、折り返しで、grid のセルとバッファの文字がずれる。
+- cmdline は、ui2 が grid の中に描く。プロンプトと文字列の境目は、grid からは分からない。
+
+### 前と後に分けて送る
+
+フックは、行をカーソルの位置で前と後の 2 つの文字列に分けて送る。
+
+- GUI は、バイト位置から UTF-16 の位置を数えなくてよい。前の部分の UTF-16 長が、文書の中のカーソルの位置になる。
+- 行は、UTF-8 として読めないバイトを含むことがある。`ValueRef::as_str` は、読めないバイトを U+FFFD に置き換え、バイト数を変える ([メッセージの形](spec.md#メッセージの形-r23))。バイト位置を送ると、置き換えた後の行で位置がずれる。前と後に分ければ、置き換えてもカーソルは 2 つの間に残る。
+
+### モードはフックが nvim の中で引く
+
+文書があるかどうかは、フックが `nvim_get_mode()` で決める。GUI のルート表では決めない。
+
+- フックは nvim の中で動くので、redraw の `mode_change` を待たずにモードが分かる。`<Esc>` で insert を出ると、文書がないことは、同じキーの `flush` より先に届く。
+- 表は 1 か所にあればよい。GUI は、届いた値を持つだけである。
+- terminal は、ルート表では IME を通すが、文書はない。表を GUI に置くと、ルート表と違う行を持つことになる。
+
+### autocmd の順番
+
+2026-12-10 に、Apple M2 Pro (Mac14,12)、macOS 27.0.1、nvim 0.12.7 で確かめた。nvim は `--embed --clean -n -i NONE` で起動し、`tools/golden/golden.py` の `Nvim` で 40x8 に attach した。入力は `nvim_input` で 1 つずつ送り、nvim が静かになるまで待った。
+
+- `i`、`a`、`A`、`o` では、`InsertEnter` の時点で、カーソルはもう入る位置にある。`InsertEnter` の間の `nvim_get_mode()` は `n` を返し、続く `ModeChanged` の `n:i` の間は `i` を返す。
+- `0i` のように、カーソルが動かずに insert に入ると、`CursorMovedI` は起きない。`ModeChanged` は起きる。
+- insert で `<C-o>` を押すと、`InsertLeave` と `ModeChanged` の `i:niI` が起きる。コマンドの後で insert に戻ると、`InsertEnter` と `ModeChanged` の `niI:i` が起きる。`<C-o>/nomatch<Esc>` のように、カーソルが動かずに戻るときは、`CursorMovedI` は起きない。
+- `/` の中で `<C-r>=` に入り、`<Esc>` で出ると、`CmdlineLeave` だけが起きる。`ModeChanged` と、外の `/` の `CmdlineChanged` は起きない。`CmdlineLeave` の間の `getcmdline()` と `getcmdtype()` は、出ていく `=` のものを返す。
+- cmdline の中で `<Left>` を押すと、`CursorMovedC` だけが起きる。`CmdlineChanged` は起きない。
+
+[spec.md のフック](spec.md#フック-r313) を入れた nvim で、各入力の後に、GUI が最後に受け取る値と、nvim に問い合わせた文書を比べた。問い合わせは、`mode()`、`getline('.')`、`col('.')`、`getcmdtype()`、`getcmdline()`、`getcmdpos()` で書いた。
+
+- 入力は、insert、`/`、`input()`、`<C-o>/`、insert の `<C-r>=` の中の `input()`、補完、`:`、terminal、replace の 9 つの場面の、合わせて 54 個である。
+- 54 個のすべてで一致した。2 回動かし、2 回とも同じだった。
+- 比べるスクリプトは一時的なもので、コミットしていない。同じ比較は、`golden.py` がすべてのシナリオのすべての手順で行う ([期待値の出どころ](testing.md#期待値の出どころ))。
+
+### 知らせの遅れ
+
+GUI は、`insertText` で確定した文字列を、自分で文書に足さない。nvim が行に入れ、フックの知らせが届いてから、文書に入る。その遅れを測った。
+
+2026-12-10 に、上と同じ機械と nvim で測った。nvim は 80x24 で attach し、フックを入れた。Python 3.15.2 から pipe で動かした。GUI は使っていない。insert モードの行の末尾で、`あ` を `nvim_input` で 1 つずつ 200 回送った。送るたびに、nvim が静かになるまで待った。
+
+| 測ったもの | 中央値 | p95 | 最大 | 最小 |
+|---|---|---|---|---|
+| 送ってから `neovim_gui_text` が届くまで | 0.756 ms | 1.288 ms | 1.800 ms | 0.305 ms |
+| 送ってから最初の `flush` が届くまで | 1.314 ms | 2.527 ms | 5.236 ms | 0.485 ms |
+| フックがないとき、最初の `flush` が届くまで | 1.160 ms | 2.239 ms | 10.064 ms | 0.505 ms |
+
+- 別の 200 回で順番を数えると、200 回とも、`neovim_gui_text` が最初の `flush` より先に届いた。nvim は、insert でキーを処理した後、画面を描く前に `TextChangedI` と `CursorMovedI` を起こす。
+- 遅れは、GUI がその `flush` を描くより短い。
+- sokki が前後の文字列を読むのは、読みを打ってから変換のキーを押したときである。確定から次の変換までには、少なくとも次の読みの打鍵が挟まる。人が打つ間隔は、遅れより何桁も長い。
+- GUI が確定した文字列を文書に足すと、nvim の対応付けや abbreviation が文字列を書き換えたときに、nvim の行と食い違う。
+
+### 長い行
+
+フックは、行の全体を送る。100000 バイトの行の末尾で、同じ測り方で `あ` を 100 回送った。フックがあるときとないときを、2 回ずつ交互に測った。
+
+| フック | 最初の `flush` までの中央値 | p95 | 最大 |
+|---|---|---|---|
+| あり (1 回目) | 5.471 ms | 7.177 ms | 9.111 ms |
+| なし (1 回目) | 5.273 ms | 10.130 ms | 13.874 ms |
+| あり (2 回目) | 5.749 ms | 10.907 ms | 11.581 ms |
+| なし (2 回目) | 6.446 ms | 10.753 ms | 11.263 ms |
+
+- あるときとないときの差は、同じ条件の 2 回の差より小さい。時間の大半は、nvim が長い行を描き直す時間である。
+- `neovim_gui_text` は、中央値 4.579 ms と 4.644 ms で届いた。
+- 測れる差がないので、GUI は行を切り詰めない。[philosophy.md の原則](philosophy.md#原則) の 5 に合わせる。
+
+### 範囲の端
+
+`attributedSubstringForProposedRange` に渡る範囲の端が、サロゲートペアの 2 つの単位の間に来ることがある。sokki は、`markedRange` の位置から前の 30 単位を読む。その 30 単位目が絵文字の途中に来る。
+
+- GUI は、端を文字の外側に広げる。Rust の `String` は、サロゲートの片方だけを持てない。
+- 内側に縮めると、長さ 1 で絵文字を指した範囲は空になり、nil が返る。その位置に文字がないように見える。
+- 広げた範囲は `actualRange` で返すので、IME は返った文字列の位置が分かる。
+
+### replacementRange
+
+`insertText:replacementRange:` と `setMarkedText:selectedRange:replacementRange:` の `replacementRange` は、前から使っていない。文書を見せると、IME が文書の中の範囲を置き換えようとするかもしれない。Apple の日本語入力の再変換がこれに当たる。
+
+- GUI は、置き換えを nvim に伝えない。文書を書き換えるのは nvim だけである。IME が置き換えを求めても、GUI は届いた文字列をカーソルの位置に入れる。
+- `selectedRange` の長さはいつも 0 なので、文書の中の選択を再変換する経路はない。
+- Apple の日本語入力で普通に打てることは、[testing.md の手動確認](testing.md#手動で確認すること) で確かめる。
+
+次の案は採らなかった。
+
+- IME が自分で確定した文字列を覚える。normal モードと `:` の操作を、IME は見ない。
+- GUI が、要求で nvim に行を問い合わせる。main スレッドが返事を待って止まる。
+- GUI が、grid から行を読む。上に書いたとおり、grid の行は文書の行と食い違う。
+- フックが、バイト位置と行を送る。読めないバイトがあると、カーソルがずれる。
+
 ## 出典
 
 - [winit PR #4374](https://github.com/rust-windowing/winit/pull/4374)
@@ -3115,3 +3228,5 @@ nvim が `version` をどう持つかを、プローブで確かめた。
 - [Neovim issue #32539](https://github.com/neovim/neovim/issues/32539)
 - [Neovim PR #40197](https://github.com/neovim/neovim/pull/40197)
 - [github-markdown-css](https://github.com/sindresorhus/github-markdown-css)
+- [NSTextInputClient (Apple)](https://developer.apple.com/documentation/appkit/nstextinputclient)
+- [neovim-gui issue #144](https://github.com/gitusp/neovim-gui/issues/144)
