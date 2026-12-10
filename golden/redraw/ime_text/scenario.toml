@@ -136,6 +136,32 @@ input = "abc"
 [[step]]
 input = "<C-\\><C-n>"
 
+# 後から登録した TextChangedI の autocmd が書き換えた行が、文書になる
+[[step]]
+command = "enew"
+
+[[step]]
+lua = "vim.api.nvim_create_autocmd('TextChangedI', { callback = function() if vim.api.nvim_get_current_line() == 'ab' then vim.api.nvim_set_current_line('ABC') end end })"
+
+[[step]]
+input = "i"
+
+[[step]]
+input = "ab"
+
+[[step]]
+input = "<Esc>"
+
+# / に 1 回の入力で打った 20 文字の知らせは、1 回である
+[[step]]
+input = "/"
+
+[[step]]
+input = "qwertyuiopqwertyuiop"
+
+[[step]]
+input = "<Esc>"
+
 [[probe]]
 step = 0
 text = "none"
@@ -298,4 +324,36 @@ text = "none"
 
 [[probe]]
 step = 40
+text = "none"
+
+[[probe]]
+step = 41
+text = "none"
+
+[[probe]]
+step = 42
+text = "none"
+
+[[probe]]
+step = 43
+text = ["", ""]
+
+[[probe]]
+step = 44
+text = ["AB", "C"]
+
+[[probe]]
+step = 45
+text = "none"
+
+[[probe]]
+step = 46
+text = ["", ""]
+
+[[probe]]
+step = 47
+text = ["qwertyuiopqwertyuiop", ""]
+
+[[probe]]
+step = 48
 text = "none"

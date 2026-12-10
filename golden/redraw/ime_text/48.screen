@@ -1,0 +1,15 @@
+size 40x8
+cursor 0 1
+mode normal
+cmdtype 
+guifont SF Mono,Menlo,Monaco,Courier New,monospace
+linespace 0
+--
+|ABC                                     |
+|~                                       |
+|~                                       |
+|~                                       |
+|~                                       |
+|~                                       |
+|~                                       |
+|                      1,2           All |

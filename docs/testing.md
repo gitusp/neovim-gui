@@ -190,7 +190,7 @@ linespace 0
 | `cursor_blend` | `guicursor` の hl の `blend` を `cursor_blend` で確かめる。oil.nvim と同じ `blend` が 100 の hl、`blend` が 50 の hl、`blend` のない hl、既定の `guicursor` の 4 つである | R4.12 |
 | `guifont` | 起動中に設定した `guifont` と `linespace` | R5.1, R5.2 |
 | `terminal` | `:terminal cat` で terminal モードに入る | R2.4, R3.1 |
-| `ime_text` | insert で文字を打ち、カーソルを動かし、`<Esc>` で出る。`A`、`o`、補完のメニュー、`<C-o>`。日本語と絵文字の行。`/` と `input()` の cmdline と、`/` の中の `<C-r>=` から戻ったとき。`:` の cmdline、replace、terminal には文書がない。各手順の `text` を `probe` で確かめる | R3.13, R3.15 |
+| `ime_text` | insert で文字を打ち、カーソルを動かし、`<Esc>` で出る。`A`、`o`、補完のメニュー、`<C-o>`。日本語と絵文字の行。`/` と `input()` の cmdline と、`/` の中の `<C-r>=` から戻ったとき。`:` の cmdline、replace、terminal には文書がない。フックの後に登録した `TextChangedI` の autocmd が `ab` を `ABC` に書き換えると、文書は書き換えた後の行になる。`/` に 1 回の入力で打った 20 文字の知らせは、1 回である。各手順の `text` を `probe` で確かめる | R3.13, R3.15 |
 | `title` | `set title titlestring=…` で `set_title` を通す | R6.3 |
 | `confirm` | 変更のあるバッファで `:confirm qa` を実行すると、問い合わせの種類が `-` になる。`c` で取り消す | R3.1, R3.13, R6.4 |
 | `scale_marker` | `lua` の手順で、`{bold = true}` の `NeovimGuiScale175`、`NeovimGuiScale085`、`NeovimGuiScalePad` を定義し、extmark で印を付ける。`scale` は 175、85、`"pad"` になる。`NeovimGuiScale049`、`NeovimGuiScale100`、`NeovimGuiScale201`、`NeovimGuiScale85`、`NeovimGuiScale1750` は `"none"` になる。link の `NeovimGuiScale150` と、属性のない `NeovimGuiScale125` も `"none"` になる。Visual で選んでも、`scale` は 175 のままである | R2.1, R9.1, R9.11 |
