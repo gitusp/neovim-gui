@@ -362,6 +362,7 @@ class Replay:
         self.cursor_style_enabled = False
         self.mode_info = []
         self.cmdtype = ""
+        self.text = None
         self.options = {}
         self.title = ""
 
@@ -369,6 +370,10 @@ class Replay:
         for msg in unpack_all(data):
             if msg[0] == 2 and msg[1] == "neovim_gui_cmdtype":
                 self.cmdtype = msg[2][0]
+            if msg[0] == 2 and msg[1] == "neovim_gui_text":
+                params = msg[2]
+                both = len(params) >= 2 and all(isinstance(part, str) for part in params[:2])
+                self.text = list(params[:2]) if both else None
             if msg[0] != 2 or msg[1] != "redraw":
                 continue
             for name, *calls in msg[2]:
@@ -493,6 +498,16 @@ class Replay:
 
 
 ORACLE = """
+-- The document of spec.md (IME に見せる文書), asked apart from the hook.
+local function split(line, col)
+  return { vim.fn.strpart(line, 0, col), vim.fn.strpart(line, col) }
+end
+local mode, text = vim.fn.mode(1):sub(1, 1), vim.NIL
+if mode == 'i' then
+  text = split(vim.fn.getline('.'), vim.fn.col('.') - 1)
+elseif mode == 'c' and vim.tbl_contains({ '/', '?', '@' }, vim.fn.getcmdtype()) then
+  text = split(vim.fn.getcmdline(), vim.fn.getcmdpos() - 1)
+end
 local rows, cols = vim.o.lines, vim.o.columns
 local grid = {}
 for r = 1, rows do
@@ -511,7 +526,7 @@ end
 return {
   lines = rows, columns = cols, grid = grid, row = row, col = col,
   mode = vim.api.nvim_get_mode().mode, cmdtype = vim.fn.getcmdtype(),
-  guifont = vim.o.guifont, linespace = vim.o.linespace,
+  guifont = vim.o.guifont, linespace = vim.o.linespace, text = text,
 }
 """
 
@@ -595,7 +610,8 @@ def image_notification(msg):
 def check_probe(probe, replay):
     """Hand-written probes must match what nvim sent. Returns a list of mismatches."""
     errors = []
-    whole = {"title": replay.title, "cursor_shape": replay.cursor_shape(), "cursor_blend": replay.cursor_blend()}
+    whole = {"title": replay.title, "cursor_shape": replay.cursor_shape(), "cursor_blend": replay.cursor_blend(),
+             "text": replay.text or "none"}
     for field, got in whole.items():
         if field in probe and got != probe[field]:
             errors.append(f"{field}: probe {probe[field]!r}, nvim {got!r}")
@@ -685,6 +701,8 @@ def compare(replay, oracle):
         errors.append(f"cursor: replay {replay.cursor}, nvim {(oracle['row'], oracle['col'])}")
     if replay.cmdtype != oracle["cmdtype"]:
         errors.append(f"cmdtype: replay {replay.cmdtype!r}, getcmdtype() {oracle['cmdtype']!r}")
+    if replay.text != oracle["text"]:
+        errors.append(f"text: replay {replay.text!r}, nvim {oracle['text']!r}")
     for option in ("guifont", "linespace"):
         if replay.options.get(option) != oracle[option]:
             errors.append(f"{option}: replay {replay.options.get(option)!r}, nvim {oracle[option]!r}")

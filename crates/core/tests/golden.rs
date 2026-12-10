@@ -237,6 +237,7 @@ struct Probe {
     scale: Option<ScaleProbe>,
     image: Option<bool>,
     piece: Option<OrNone<[u16; 4]>>,
+    text: Option<OrNone<[String; 2]>>,
 }
 
 /// The scale times 100 for an enlarge or shrink marker, "pad", or "none" (testing.md
@@ -269,8 +270,8 @@ fn scale_text(scale: Scale) -> String {
 }
 
 /// A value, or "none": for a color the hl_attr_define did not set, for a cursor_blend when
-/// Ui::cursor_hl is None, for a cell text that image::piece does not read, and for a range or
-/// substring that a Document answers None to.
+/// Ui::cursor_hl is None, for a cell text that image::piece does not read, for a Ui::text of no
+/// document, and for a range or substring that a Document answers None to.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum OrNone<T> {
@@ -297,6 +298,7 @@ enum Value {
     Blend(Option<u8>),
     Scale(String),
     Piece(Option<[u16; 4]>),
+    Document(Option<[String; 2]>),
 }
 
 impl fmt::Display for Value {
@@ -310,6 +312,10 @@ impl fmt::Display for Value {
             Value::Blend(b) => write!(f, "{}", b.map_or("none".to_string(), |b| b.to_string())),
             Value::Scale(s) => write!(f, "{s}"),
             Value::Piece(p) => write!(f, "{}", p.map_or("none".to_string(), |p| format!("{p:?}"))),
+            Value::Document(d) => match d {
+                Some(text) => write!(f, "{text:?}"),
+                None => write!(f, "none"),
+            },
         }
     }
 }
@@ -370,6 +376,11 @@ impl Probe {
                 .as_ref()
                 .map(|p| ("piece", Value::Piece(p.value()))),
         );
+        out.extend(
+            self.text
+                .as_ref()
+                .map(|t| ("text", Value::Document(t.value()))),
+        );
         out
     }
 
@@ -411,6 +422,10 @@ impl Probe {
                 let (row, col) = at();
                 Value::Piece(numbers(image::piece(ui.cell(row, col))))
             }
+            "text" => Value::Document(
+                ui.text()
+                    .map(|(before, after)| [before.to_string(), after.to_string()]),
+            ),
             _ => {
                 let (fg, bg, sp) = ui.default_colors();
                 Value::Colors(fg, bg, sp)
