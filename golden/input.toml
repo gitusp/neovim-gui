@@ -97,7 +97,7 @@ expect = []
 key = { keycode = 0x28, chars = "k", chars_ignoring_mods = "k" }
 route = "ime"
 ime = [{ set_marked_text = "k", selected = 9223372036854775807 }]
-expect = [{ preedit = "k", cursor = 1 }]
+expect = [{ preedit = "k", selected = 1 }]
 
 [[case.step]]
 key = { keycode = 0x00, chars = "a", chars_ignoring_mods = "a" }
@@ -106,7 +106,7 @@ ime = [{ insert_text = "か" }]
 expect = [{ clear_preedit_at_flush = true }, { send_text = "か" }]
 
 [[case]]
-name = "変換で語全体が選ばれると、preedit のカーソルは語の終わりに来る"
+name = "変換で語全体が選ばれると、選んだ範囲は語の全体になる"
 req = ["R3.6", "R4.8"]
 source = "issue #7、decisions.md D23。macSKK 2.18.3 が実機で呼んだ callback"
 
@@ -118,13 +118,13 @@ expect = []
 key = { keycode = 0x1F, chars = "o", chars_ignoring_mods = "o" }
 route = "ime"
 ime = [{ set_marked_text = "にほんご", selected = 4 }]
-expect = [{ preedit = "にほんご", cursor = 4 }]
+expect = [{ preedit = "にほんご", selected = 4 }]
 
 [[case.step]]
 key = { keycode = 0x31, chars = " ", chars_ignoring_mods = " " }
 route = "ime"
 ime = [{ set_marked_text = "日本語", selected = 0, selected_length = 3 }]
-expect = [{ preedit = "日本語", cursor = 3 }]
+expect = [{ preedit = "日本語", selected = 0, selected_length = 3 }]
 
 [[case]]
 name = "ascii モードで < を打つと <lt> が送られる"
@@ -168,7 +168,7 @@ expect = []
 key = { keycode = 0x28, chars = "k", chars_ignoring_mods = "k" }
 route = "ime"
 ime = [{ set_marked_text = "k", selected = 9223372036854775807 }]
-expect = [{ preedit = "k", cursor = 1 }]
+expect = [{ preedit = "k", selected = 1 }]
 
 [[case.step]]
 key = { keycode = 0x00, chars = "a", chars_ignoring_mods = "a" }
@@ -260,7 +260,7 @@ expect = []
 key = { keycode = 0x28, chars = "k", chars_ignoring_mods = "k" }
 route = "ime"
 ime = [{ set_marked_text = "k", selected = 9223372036854775807 }]
-expect = [{ preedit = "k", cursor = 1 }]
+expect = [{ preedit = "k", selected = 1 }]
 
 [[case.step]]
 key = { keycode = 0x25, chars = "l", chars_ignoring_mods = "l" }
@@ -289,7 +289,7 @@ ime = [
   { set_marked_text = "▽", selected = 9223372036854775807 },
   { set_marked_text = "▽あ", selected = 9223372036854775807 },
 ]
-expect = [{ preedit = "▽", cursor = 1 }, { preedit = "▽あ", cursor = 2 }]
+expect = [{ preedit = "▽", selected = 1 }, { preedit = "▽あ", selected = 2 }]
 
 [[case.step]]
 key = { keycode = 0x26, chars = "\n", chars_ignoring_mods = "j", mods = ["ctrl"] }
@@ -312,7 +312,7 @@ ime = [
   { set_marked_text = "▽", selected = 9223372036854775807 },
   { set_marked_text = "▽あ", selected = 9223372036854775807 },
 ]
-expect = [{ preedit = "▽", cursor = 1 }, { preedit = "▽あ", cursor = 2 }]
+expect = [{ preedit = "▽", selected = 1 }, { preedit = "▽あ", selected = 2 }]
 
 [[case.step]]
 key = { keycode = 0x24, chars = "\r", chars_ignoring_mods = "\r" }
@@ -348,7 +348,7 @@ expect = []
 key = { keycode = 0x28, chars = "K", chars_ignoring_mods = "K", mods = ["shift"] }
 route = "ime"
 ime = [{ set_marked_text = "▽k", selected = 9223372036854775807 }]
-expect = [{ preedit = "▽k", cursor = 2 }]
+expect = [{ preedit = "▽k", selected = 2 }]
 
 [[case.step]]
 key = { keycode = 0x35, chars = "\u001b", chars_ignoring_mods = "\u001b" }
@@ -369,7 +369,7 @@ expect = []
 key = { keycode = 0x28, chars = "k", chars_ignoring_mods = "k" }
 route = "ime"
 ime = [{ set_marked_text = "k", selected = 9223372036854775807 }]
-expect = [{ preedit = "k", cursor = 1 }]
+expect = [{ preedit = "k", selected = 1 }]
 
 [[case.step]]
 key = { keycode = 0x35, chars = "\u001b", chars_ignoring_mods = "\u001b" }
@@ -377,7 +377,7 @@ route = "ime"
 ime = [{ unmark_text = true }]
 expect = [{ clear_preedit = true }]
 
-# ---------------------------------------------------------------- preedit のカーソル
+# ---------------------------------------------------------------- preedit の選んだ範囲
 
 [[case]]
 name = "preedit のカーソルは UTF-16 で数え、長さを超えないように切り詰める"
@@ -391,25 +391,25 @@ expect = []
 key = { keycode = 0x00, chars = "A", chars_ignoring_mods = "A", mods = ["shift"] }
 route = "ime"
 ime = [{ set_marked_text = "▽😀", selected = 1 }]
-expect = [{ preedit = "▽😀", cursor = 1 }]
+expect = [{ preedit = "▽😀", selected = 1 }]
 
 [[case.step]]
 key = { keycode = 0x7C, chars = "", chars_ignoring_mods = "" }
 route = "ime"
 ime = [{ set_marked_text = "▽😀", selected = 3 }]
-expect = [{ preedit = "▽😀", cursor = 3 }]
+expect = [{ preedit = "▽😀", selected = 3 }]
 
 [[case.step]]
 key = { keycode = 0x7C, chars = "", chars_ignoring_mods = "" }
 route = "ime"
 ime = [{ set_marked_text = "▽😀", selected = 4 }]
-expect = [{ preedit = "▽😀", cursor = 3 }]
+expect = [{ preedit = "▽😀", selected = 3 }]
 
 [[case.step]]
 key = { keycode = 0x7B, chars = "", chars_ignoring_mods = "" }
 route = "ime"
 ime = [{ set_marked_text = "▽😀", selected = 0 }]
-expect = [{ preedit = "▽😀", cursor = 0 }]
+expect = [{ preedit = "▽😀", selected = 0 }]
 
 [[case]]
 name = "setMarkedText の制御文字は取り除く"
@@ -423,10 +423,10 @@ expect = []
 key = { keycode = 0x28, chars = "k", chars_ignoring_mods = "k" }
 route = "ime"
 ime = [{ set_marked_text = "\u000ck", selected = 9223372036854775807 }]
-expect = [{ preedit = "k", cursor = 1 }]
+expect = [{ preedit = "k", selected = 1 }]
 
 [[case]]
-name = "setMarkedText の制御文字を除いても、preedit のカーソルは選んだ範囲の終わりに来る"
+name = "setMarkedText の制御文字を除いても、選んだ範囲は同じ文字を指す"
 req = ["R3.6", "R4.8"]
 source = "issue #64"
 
@@ -438,13 +438,55 @@ expect = []
 key = { keycode = 0x0B, chars = "b", chars_ignoring_mods = "b" }
 route = "ime"
 ime = [{ set_marked_text = "a\nbc", selected = 3 }]
-expect = [{ preedit = "abc", cursor = 2 }]
+expect = [{ preedit = "abc", selected = 2 }]
 
 [[case.step]]
 key = { keycode = 0x31, chars = " ", chars_ignoring_mods = " " }
 route = "ime"
 ime = [{ set_marked_text = "\u000c日本語を", selected = 1, selected_length = 3 }]
-expect = [{ preedit = "日本語を", cursor = 3 }]
+expect = [{ preedit = "日本語を", selected = 0, selected_length = 3 }]
+
+[[case]]
+name = "選んだ範囲の終わりが文字列の末尾を超えると、範囲の終わりは preedit の長さになる"
+req = ["R4.8"]
+source = "spec.md の Disposition の表"
+
+[[case.step]]
+mode = "insert"
+expect = []
+
+[[case.step]]
+key = { keycode = 0x31, chars = " ", chars_ignoring_mods = " " }
+route = "ime"
+ime = [{ set_marked_text = "日本語", selected = 1, selected_length = 5 }]
+expect = [{ preedit = "日本語", selected = 1, selected_length = 2 }]
+
+[[case]]
+name = "連文節変換では、変換中の文節が選んだ範囲になり、文節を移ると範囲も移る"
+req = ["R4.8"]
+source = "decisions.md D65。sokki d6a7e16 で、かなモードの Watashinonamae を変換し、→ で次の文節に移った記録"
+
+[[case.step]]
+mode = "insert"
+expect = []
+
+[[case.step]]
+key = { keycode = 0x0E, chars = "e", chars_ignoring_mods = "e" }
+route = "ime"
+ime = [{ set_marked_text = "▽わたすういのなまえ", selected = 10 }]
+expect = [{ preedit = "▽わたすういのなまえ", selected = 10 }]
+
+[[case.step]]
+key = { keycode = 0x31, chars = " ", chars_ignoring_mods = " " }
+route = "ime"
+ime = [{ set_marked_text = "▼ワタ数位の名前", selected = 1, selected_length = 2 }]
+expect = [{ preedit = "▼ワタ数位の名前", selected = 1, selected_length = 2 }]
+
+[[case.step]]
+key = { keycode = 0x7C, chars = "", chars_ignoring_mods = "" }
+route = "ime"
+ime = [{ set_marked_text = "▼ワタ数位の名前", selected = 3, selected_length = 3 }]
+expect = [{ preedit = "▼ワタ数位の名前", selected = 3, selected_length = 3 }]
 
 # ---------------------------------------------------------------- composition のないキー
 
@@ -490,7 +532,7 @@ expect = []
 key = { keycode = 0x28, chars = "k", chars_ignoring_mods = "k" }
 route = "ime"
 ime = [{ set_marked_text = "k", selected = 9223372036854775807 }]
-expect = [{ preedit = "k", cursor = 1 }]
+expect = [{ preedit = "k", selected = 1 }]
 
 [[case.step]]
 mode = "normal"
@@ -532,7 +574,7 @@ expect = []
 key = { keycode = 0x28, chars = "k", chars_ignoring_mods = "k" }
 route = "ime"
 ime = [{ set_marked_text = "k", selected = 9223372036854775807 }]
-expect = [{ preedit = "k", cursor = 1 }]
+expect = [{ preedit = "k", selected = 1 }]
 
 [[case.step]]
 mode = "showmatch"
@@ -723,7 +765,7 @@ expect = [{ send_text = "あ" }]
 key = { keycode = 0x28, chars = "k", chars_ignoring_mods = "k" }
 route = "ime"
 ime = [{ set_marked_text = "k", selected = 9223372036854775807 }]
-expect = [{ preedit = "k", cursor = 1 }]
+expect = [{ preedit = "k", selected = 1 }]
 
 [[case.step]]
 key = { keycode = 0x00, chars = "a", chars_ignoring_mods = "a" }
@@ -842,7 +884,7 @@ expect = []
 key = { keycode = 0x28, chars = "k", chars_ignoring_mods = "k" }
 route = "ime"
 ime = [{ set_marked_text = "k", selected = 9223372036854775807 }]
-expect = [{ preedit = "k", cursor = 1 }]
+expect = [{ preedit = "k", selected = 1 }]
 
 [[case.step]]
 cmdtype = ""
@@ -868,7 +910,7 @@ expect = []
 key = { keycode = 0x28, chars = "k", chars_ignoring_mods = "k" }
 route = "ime"
 ime = [{ set_marked_text = "k", selected = 9223372036854775807 }]
-expect = [{ preedit = "k", cursor = 1 }]
+expect = [{ preedit = "k", selected = 1 }]
 
 [[case.step]]
 cmdtype = "="

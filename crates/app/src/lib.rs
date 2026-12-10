@@ -257,8 +257,16 @@ fn run_effects(effects: Vec<Effect>) {
     for effect in effects {
         match effect {
             Effect::Send(keys) => with_app(|app| app.session.send_keys(keys)),
-            Effect::Preedit { text, cursor_utf16 } => {
-                with_app(|app| app.set_preedit(Some(Preedit { text, cursor_utf16 })));
+            Effect::Preedit {
+                text,
+                selected_utf16,
+            } => {
+                with_app(|app| {
+                    app.set_preedit(Some(Preedit {
+                        text,
+                        selected_utf16,
+                    }));
+                });
             }
             Effect::ClearPreedit => with_app(|app| app.set_preedit(None)),
             // The frame at nvim's next flush drops it from the screen (spec.md 「preedit」).

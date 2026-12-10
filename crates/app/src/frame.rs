@@ -2940,7 +2940,7 @@ mod tests {
         let overlay = preedit.map(|(text, cursor_utf16)| {
             let preedit = Preedit {
                 text: text.to_owned(),
-                cursor_utf16,
+                selected_utf16: cursor_utf16..cursor_utf16,
             };
             preedit::overlay(&preedit, &Anchor::of(ui, &layout), &METRICS, &mut glyphs)
         });

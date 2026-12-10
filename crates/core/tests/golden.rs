@@ -798,7 +798,8 @@ struct EffectSpec {
     send_key: Option<String>,
     send_text: Option<String>,
     preedit: Option<String>,
-    cursor: Option<usize>,
+    selected: Option<usize>,
+    selected_length: Option<usize>,
     clear_preedit: Option<bool>,
     clear_preedit_at_flush: Option<bool>,
     discard_marked_text: Option<bool>,
@@ -828,11 +829,12 @@ impl EffectSpec {
             } => Effect::Send(s.clone()),
             EffectSpec {
                 preedit: Some(text),
-                cursor: Some(cursor),
+                selected: Some(start),
+                selected_length,
                 ..
             } => Effect::Preedit {
                 text: text.clone(),
-                cursor_utf16: *cursor,
+                selected_utf16: *start..start + selected_length.unwrap_or(0),
             },
             EffectSpec {
                 clear_preedit: Some(true),
@@ -846,7 +848,7 @@ impl EffectSpec {
                 discard_marked_text: Some(true),
                 ..
             } => Effect::DiscardMarkedText,
-            _ => panic!("preedit needs cursor, and the other effects must be true"),
+            _ => panic!("preedit needs selected, and the other effects must be true"),
         }
     }
 }

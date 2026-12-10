@@ -1,6 +1,8 @@
 //! The IME preedit, drawn over the last frame (spec.md 「preedit」). nvim never sees the preedit, so
 //! unicode-width decides how many cells each character takes, not the grid's wide cells.
 
+use std::ops::Range;
+
 use neovim_gui_core::scale;
 use neovim_gui_core::ui::{CursorShape, Ui};
 use unicode_width::UnicodeWidthChar;
@@ -11,8 +13,7 @@ use crate::frame::{Cell, Glyphs, Instance, Metrics, RunRows, Style, cursor_rect,
 #[derive(Clone, Debug, PartialEq)]
 pub struct Preedit {
     pub text: String,
-    /// The input method's cursor in `text`, in UTF-16 units.
-    pub cursor_utf16: usize,
+    pub selected_utf16: Range<usize>,
 }
 
 /// What the preedit takes from the last frame built from a flush.
@@ -92,7 +93,7 @@ struct Scaled {
 
 impl Scaled {
     fn new(preedit: &Preedit, anchor: &Anchor, run: &RunCursor, metrics: &Metrics) -> Scaled {
-        let layout = layout(&preedit.text, preedit.cursor_utf16, 0, u16::MAX);
+        let layout = layout(&preedit.text, preedit.selected_utf16.clone(), 0, u16::MAX);
         let n = layout
             .pieces
             .last()
@@ -139,38 +140,44 @@ struct Piece {
     /// 1 or 2 cells.
     width: u16,
     text: String,
+    selected: bool,
+}
+
+impl Piece {
+    fn colors(&self, (fg, bg): (u32, u32)) -> (u32, u32) {
+        if self.selected { (bg, fg) } else { (fg, bg) }
+    }
 }
 
 #[derive(Debug, PartialEq)]
 struct Layout {
     /// The pieces left of the grid's right edge.
     pieces: Vec<Piece>,
-    /// The cursor's column, or None past the right edge.
     cursor: Option<u16>,
 }
 
 /// Places `text` rightward from column `start` of a grid `cols` wide. If the preedit and the cell
 /// right of it, where the end cursor goes, pass the right edge, the preedit moves left until that
 /// cell is the last column, but not past column 0.
-fn layout(text: &str, cursor_utf16: usize, start: u16, cols: u16) -> Layout {
+fn layout(text: &str, selected_utf16: Range<usize>, start: u16, cols: u16) -> Layout {
     let mut pieces: Vec<Piece> = Vec::new();
     let mut col = start;
-    let mut cursor = None;
+    let mut end = None;
     let mut utf16 = 0;
     for c in text.chars() {
         let width = c.width().unwrap_or(0) as u16;
         match pieces.last_mut() {
             Some(last) if width == 0 => last.text.push(c),
             _ => {
-                // A cursor inside a piece moves to the next one.
-                if cursor.is_none() && utf16 >= cursor_utf16 {
-                    cursor = Some(col);
+                if end.is_none() && utf16 >= selected_utf16.end {
+                    end = Some(col);
                 }
                 let width = width.max(1);
                 pieces.push(Piece {
                     col,
                     width,
                     text: c.to_string(),
+                    selected: selected_utf16.contains(&utf16),
                 });
                 col = col.saturating_add(width);
             }
@@ -181,11 +188,12 @@ fn layout(text: &str, cursor_utf16: usize, start: u16, cols: u16) -> Layout {
     for piece in &mut pieces {
         piece.col -= shift;
     }
-    let cursor = cursor.unwrap_or(col) - shift;
+    let cursor = end.unwrap_or(col) - shift;
+    let selected = pieces.iter().any(|piece| piece.selected);
     pieces.retain(|piece| u32::from(piece.col) + u32::from(piece.width) <= u32::from(cols));
     Layout {
         pieces,
-        cursor: (cursor < cols).then_some(cursor),
+        cursor: (!selected && cursor < cols).then_some(cursor),
     }
 }
 
@@ -194,7 +202,8 @@ fn layout(text: &str, cursor_utf16: usize, start: u16, cols: u16) -> Layout {
 fn place(preedit: &Preedit, anchor: &Anchor) -> Option<Layout> {
     let (row, col) = anchor.cursor;
     let (cols, rows) = anchor.size;
-    (row < rows && col < cols).then(|| layout(&preedit.text, preedit.cursor_utf16, col, cols))
+    (row < rows && col < cols)
+        .then(|| layout(&preedit.text, preedit.selected_utf16.clone(), col, cols))
 }
 
 /// The rect, in pixels, that firstRectForCharacterRange reports over the frame that `anchor` came
@@ -243,15 +252,16 @@ pub fn overlay(
     for piece in &layout.pieces {
         let span = Cell::at(metrics, row, piece.col).rect(piece.width == 2);
         let [x, y, width, _] = span;
-        instances.push(Instance::solid(span, bg));
-        text(metrics, glyphs, &piece.text, regular, span, fg, &mut texts);
+        let (ink, paper) = piece.colors(anchor.colors);
+        instances.push(Instance::solid(span, paper));
+        text(metrics, glyphs, &piece.text, regular, span, ink, &mut texts);
         let underline = [
             x,
             y + metrics.underline as f32,
             width,
             metrics.thickness as f32,
         ];
-        lines.push(Instance::solid(underline, fg));
+        lines.push(Instance::solid(underline, ink));
     }
     instances.extend(texts);
     instances.extend(lines);
@@ -307,10 +317,11 @@ fn overlay_scaled(
             continue;
         }
         let [x, y, width, _] = span;
-        instances.push(Instance::solid(span, bg));
-        texts.extend(glyph(glyphs, &piece.text, style, span, fg));
+        let (ink, paper) = piece.colors(anchor.colors);
+        instances.push(Instance::solid(span, paper));
+        texts.extend(glyph(glyphs, &piece.text, style, span, ink));
         let underline = [x, y + at.underline as f32, width, at.thickness as f32];
-        lines.push(Instance::solid(underline, fg));
+        lines.push(Instance::solid(underline, ink));
     }
     instances.extend(texts);
     instances.extend(lines);
@@ -342,13 +353,14 @@ mod tests {
             col,
             width,
             text: text.to_owned(),
+            selected: false,
         }
     }
 
     #[test]
     fn wide_characters_take_two_cells() {
         assert_eq!(
-            layout("▽かa", 3, 2, 80),
+            layout("▽かa", 3..3, 2, 80),
             Layout {
                 pieces: vec![piece(2, 1, "▽"), piece(3, 2, "か"), piece(5, 1, "a")],
                 cursor: Some(6),
@@ -360,19 +372,19 @@ mod tests {
     fn zero_width_characters_join_the_cell_before_them() {
         // か + combining dakuten, then a variation selector after a.
         assert_eq!(
-            layout("か\u{3099}a\u{fe0f}", 0, 0, 80).pieces,
+            layout("か\u{3099}a\u{fe0f}", 0..0, 0, 80).pieces,
             vec![piece(0, 2, "か\u{3099}"), piece(2, 1, "a\u{fe0f}")]
         );
         // With nothing before it, a zero-width character takes one cell.
         assert_eq!(
-            layout("\u{3099}か", 0, 0, 80).pieces,
+            layout("\u{3099}か", 0..0, 0, 80).pieces,
             vec![piece(0, 1, "\u{3099}"), piece(1, 2, "か")]
         );
     }
 
     #[test]
-    fn the_cursor_sits_on_the_cell_that_starts_at_cursor_utf16() {
-        let cursor = |text, at| layout(text, at, 10, 80).cursor;
+    fn an_empty_range_puts_the_cursor_on_the_cell_that_starts_at_it() {
+        let cursor = |text, at| layout(text, at..at, 10, 80).cursor;
         assert_eq!(cursor("▽かな", 0), Some(10));
         assert_eq!(cursor("▽かな", 1), Some(11));
         assert_eq!(cursor("▽かな", 2), Some(13));
@@ -387,20 +399,20 @@ mod tests {
     fn a_preedit_that_passes_the_right_edge_moves_left_until_its_end_cursor_is_in_the_last_column()
     {
         // From the last column of a 10-column grid, as in issue #65.
-        let from_the_edge = layout("かな", 2, 9, 10);
+        let from_the_edge = layout("かな", 2..2, 9, 10);
         assert_eq!(
             from_the_edge.pieces,
             vec![piece(5, 2, "か"), piece(7, 2, "な")]
         );
         assert_eq!(from_the_edge.cursor, Some(9));
-        assert_eq!(layout("かな", 1, 9, 10).cursor, Some(7));
+        assert_eq!(layout("かな", 1..1, 9, 10).cursor, Some(7));
         // The preedit fits, and only its end cursor would pass the edge.
         assert_eq!(
-            layout("かな", 2, 6, 10).pieces,
+            layout("かな", 2..2, 6, 10).pieces,
             vec![piece(5, 2, "か"), piece(7, 2, "な")]
         );
         // With room for the end cursor, the preedit stays at the cursor's cell.
-        let fits = layout("かな", 2, 5, 10);
+        let fits = layout("かな", 2..2, 5, 10);
         assert_eq!(fits.pieces, vec![piece(5, 2, "か"), piece(7, 2, "な")]);
         assert_eq!(fits.cursor, Some(9));
     }
@@ -412,12 +424,12 @@ mod tests {
             .map(|(c, col)| piece(col, 1, &c.to_string()))
             .collect();
         // か would span columns 9 and 10 of a 10-column grid.
-        let wide = layout("abcdefghiかd", 11, 7, 10);
+        let wide = layout("abcdefghiかd", 11..11, 7, 10);
         assert_eq!(wide.pieces, letters);
         assert_eq!(wide.cursor, None);
-        assert_eq!(layout("abcdefghiかd", 1, 7, 10).cursor, Some(1));
+        assert_eq!(layout("abcdefghiかd", 1..1, 7, 10).cursor, Some(1));
         // One cell narrower than the grid, the preedit leaves the last column to its end cursor.
-        let narrower = layout("abcdefghi", 9, 7, 10);
+        let narrower = layout("abcdefghi", 9..9, 7, 10);
         assert_eq!(narrower.pieces, letters);
         assert_eq!(narrower.cursor, Some(9));
     }
@@ -467,10 +479,14 @@ mod tests {
         }
     }
 
-    fn draw(text: &str, cursor_utf16: usize, anchor: &Anchor) -> Vec<(Kind, [f32; 4], [f32; 4])> {
+    fn draw(
+        text: &str,
+        selected_utf16: Range<usize>,
+        anchor: &Anchor,
+    ) -> Vec<(Kind, [f32; 4], [f32; 4])> {
         let preedit = Preedit {
             text: text.to_owned(),
-            cursor_utf16,
+            selected_utf16,
         };
         overlay(&preedit, anchor, &METRICS, &mut FakeGlyphs)
             .iter()
@@ -482,7 +498,7 @@ mod tests {
     fn the_preedit_is_underlined_in_the_default_colors_with_the_cursor_inside() {
         let at = anchor((1, 2), CursorShape::Vertical(25));
         assert_eq!(
-            draw("▽か", 1, &at),
+            draw("▽か", 1..1, &at),
             [
                 (Kind::Solid, [20.0, 20.0, 10.0, 20.0], rgba(BG)),
                 (Kind::Solid, [30.0, 20.0, 20.0, 20.0], rgba(BG)),
@@ -500,7 +516,7 @@ mod tests {
     #[test]
     fn a_block_cursor_covers_its_wide_cell_and_redraws_the_glyph() {
         let at = anchor((0, 0), CursorShape::Block);
-        let cursor = &draw("▽か", 1, &at)[6..];
+        let cursor = &draw("▽か", 1..1, &at)[6..];
         assert_eq!(
             cursor,
             [
@@ -509,7 +525,7 @@ mod tests {
             ]
         );
         // Right of the preedit, the block covers one grid cell and draws no glyph.
-        let cursor = &draw("▽か", 2, &at)[6..];
+        let cursor = &draw("▽か", 2..2, &at)[6..];
         assert_eq!(cursor, [(Kind::Solid, [30.0, 0.0, 10.0, 20.0], rgba(FG))]);
     }
 
@@ -519,7 +535,7 @@ mod tests {
         // か covers columns 3 and 4.
         let at = anchor((0, 7), CursorShape::Block);
         assert_eq!(
-            draw("かな", 0, &at),
+            draw("かな", 0..0, &at),
             [
                 (Kind::Solid, [30.0, 0.0, 20.0, 20.0], rgba(BG)),
                 (Kind::Solid, [50.0, 0.0, 20.0, 20.0], rgba(BG)),
@@ -534,21 +550,94 @@ mod tests {
     }
 
     #[test]
+    fn a_selected_range_swaps_the_preedit_colors_and_draws_no_cursor() {
+        let block = draw("▼ワa", 1..2, &anchor((0, 0), CursorShape::Block));
+        assert_eq!(
+            block,
+            [
+                (Kind::Solid, [0.0, 0.0, 10.0, 20.0], rgba(BG)),
+                (Kind::Solid, [10.0, 0.0, 20.0, 20.0], rgba(FG)),
+                (Kind::Solid, [30.0, 0.0, 10.0, 20.0], rgba(BG)),
+                (Kind::Mask, [2.0, 3.0, 6.0, 14.0], rgba(FG)),
+                (Kind::Mask, [12.0, 3.0, 6.0, 14.0], rgba(BG)),
+                (Kind::Mask, [32.0, 3.0, 6.0, 14.0], rgba(FG)),
+                (Kind::Solid, [0.0, 17.0, 10.0, 1.0], rgba(FG)),
+                (Kind::Solid, [10.0, 17.0, 20.0, 1.0], rgba(BG)),
+                (Kind::Solid, [30.0, 17.0, 10.0, 1.0], rgba(FG)),
+            ]
+        );
+        let bar = draw("▼ワa", 1..2, &anchor((0, 0), CursorShape::Vertical(25)));
+        assert_eq!(bar, block);
+    }
+
+    #[test]
+    fn a_selected_range_moves_the_preedit_left_as_far_as_the_end_cursor_would() {
+        let at = anchor((0, 7), CursorShape::Block);
+        assert_eq!(
+            draw("かな", 0..2, &at),
+            [
+                (Kind::Solid, [30.0, 0.0, 20.0, 20.0], rgba(FG)),
+                (Kind::Solid, [50.0, 0.0, 20.0, 20.0], rgba(FG)),
+                (Kind::Mask, [32.0, 3.0, 6.0, 14.0], rgba(BG)),
+                (Kind::Mask, [52.0, 3.0, 6.0, 14.0], rgba(BG)),
+                (Kind::Solid, [30.0, 17.0, 20.0, 1.0], rgba(BG)),
+                (Kind::Solid, [50.0, 17.0, 20.0, 1.0], rgba(BG)),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_range_edge_inside_a_character_points_to_the_next_cell() {
+        let at = anchor((0, 0), CursorShape::Block);
+        assert_eq!(
+            draw("😀a", 0..1, &at),
+            [
+                (Kind::Solid, [0.0, 0.0, 20.0, 20.0], rgba(FG)),
+                (Kind::Solid, [20.0, 0.0, 10.0, 20.0], rgba(BG)),
+                (Kind::Mask, [2.0, 3.0, 6.0, 14.0], rgba(BG)),
+                (Kind::Mask, [22.0, 3.0, 6.0, 14.0], rgba(FG)),
+                (Kind::Solid, [0.0, 17.0, 20.0, 1.0], rgba(BG)),
+                (Kind::Solid, [20.0, 17.0, 10.0, 1.0], rgba(FG)),
+            ]
+        );
+        assert_eq!(
+            draw("😀a", 1..3, &at),
+            [
+                (Kind::Solid, [0.0, 0.0, 20.0, 20.0], rgba(BG)),
+                (Kind::Solid, [20.0, 0.0, 10.0, 20.0], rgba(FG)),
+                (Kind::Mask, [2.0, 3.0, 6.0, 14.0], rgba(FG)),
+                (Kind::Mask, [22.0, 3.0, 6.0, 14.0], rgba(BG)),
+                (Kind::Solid, [0.0, 17.0, 20.0, 1.0], rgba(FG)),
+                (Kind::Solid, [20.0, 17.0, 10.0, 1.0], rgba(BG)),
+            ]
+        );
+        let none = draw("😀a", 1..2, &at);
+        assert_eq!(
+            none[6..],
+            [
+                (Kind::Solid, [20.0, 0.0, 10.0, 20.0], rgba(FG)),
+                (Kind::Mask, [22.0, 3.0, 6.0, 14.0], rgba(BG)),
+            ]
+        );
+        assert_eq!(none, draw("😀a", 2..2, &at));
+    }
+
+    #[test]
     fn busy_or_an_outside_cursor_hides_what_it_should() {
         let busy = Anchor {
             busy: true,
             ..anchor((0, 0), CursorShape::Block)
         };
-        assert_eq!(draw("a", 0, &busy).len(), 3, "no cursor while busy");
-        assert!(draw("a", 0, &anchor((2, 0), CursorShape::Block)).is_empty());
-        assert!(draw("a", 0, &anchor((0, 8), CursorShape::Block)).is_empty());
+        assert_eq!(draw("a", 0..0, &busy).len(), 3, "no cursor while busy");
+        assert!(draw("a", 0..0, &anchor((2, 0), CursorShape::Block)).is_empty());
+        assert!(draw("a", 0..0, &anchor((0, 8), CursorShape::Block)).is_empty());
     }
 
     #[test]
     fn a_block_element_draws_as_rects_under_the_block_cursor_too() {
         let at = anchor((0, 0), CursorShape::Block);
         assert_eq!(
-            draw("▐", 0, &at),
+            draw("▐", 0..0, &at),
             [
                 (Kind::Solid, [0.0, 0.0, 10.0, 20.0], rgba(BG)),
                 (Kind::Solid, [5.0, 0.0, 5.0, 20.0], rgba(FG)),
@@ -563,7 +652,7 @@ mod tests {
     fn a_box_drawing_character_draws_as_lines_under_the_block_cursor_too() {
         let at = anchor((0, 0), CursorShape::Block);
         assert_eq!(
-            draw("╶", 0, &at),
+            draw("╶", 0..0, &at),
             [
                 (Kind::Solid, [0.0, 0.0, 10.0, 20.0], rgba(BG)),
                 (Kind::Solid, [5.0, 10.0, 5.0, 1.0], rgba(FG)),
@@ -598,7 +687,7 @@ mod tests {
         // its underline is at round(2 × 17) = 34, 2 pixels thick.
         let at = on_run(CursorShape::Block, true);
         assert_eq!(
-            draw("かa", 2, &at),
+            draw("かa", 2..2, &at),
             [
                 (Kind::Solid, [0.0, 0.0, 40.0, 40.0], rgba(BG)),
                 (Kind::Solid, [40.0, 0.0, 20.0, 40.0], rgba(BG)),
@@ -612,7 +701,7 @@ mod tests {
         );
         // The block on a redraws it at 2x in the preedit's background.
         assert_eq!(
-            draw("かa", 1, &at)[6..],
+            draw("かa", 1..1, &at)[6..],
             [
                 (Kind::Solid, [40.0, 0.0, 20.0, 40.0], rgba(FG)),
                 (Kind::Mask, [42.0, 18.0, 6.0, 14.0], rgba(BG)),
@@ -620,7 +709,7 @@ mod tests {
         );
         let preedit = Preedit {
             text: "かa".to_owned(),
-            cursor_utf16: 2,
+            selected_utf16: 2..2,
         };
         let atlas: Vec<_> = overlay(&preedit, &at, &METRICS, &mut FakeGlyphs)
             .iter()
@@ -635,7 +724,7 @@ mod tests {
         // a ends at 40 + 20 and its end cursor at 80, the grid's right edge, so s = 0.
         let at = on_run(CursorShape::Vertical(25), true);
         assert_eq!(
-            draw("a", 1, &at),
+            draw("a", 1..1, &at),
             [
                 (Kind::Solid, [40.0, 0.0, 20.0, 40.0], rgba(BG)),
                 (Kind::Mask, [42.0, 18.0, 6.0, 14.0], rgba(FG)),
@@ -650,7 +739,7 @@ mod tests {
         // abcde and its end cursor at 2x take 120 pixels, more than the 80-pixel grid. s stops at
         // x0 − L = 40, so a starts at 0, a to d end inside the grid, and e and the cursor do not.
         let at = on_run(CursorShape::Block, true);
-        let drawn = draw("abcde", 5, &at);
+        let drawn = draw("abcde", 5..5, &at);
         let glyphs: Vec<_> = drawn
             .iter()
             .filter(|(kind, ..)| *kind == Kind::Mask)
@@ -664,14 +753,32 @@ mod tests {
             "no glyph, underline, or cursor in the preedit's foreground ends past the grid"
         );
         let busy = Anchor { busy: true, ..at };
-        assert_eq!(draw("ab", 0, &busy).len(), 6, "no cursor while busy");
+        assert_eq!(draw("ab", 0..0, &busy).len(), 6, "no cursor while busy");
+    }
+
+    #[test]
+    fn on_a_run_a_selected_range_swaps_the_colors_at_the_runs_scale_and_draws_no_cursor() {
+        let block = draw("かa", 0..1, &on_run(CursorShape::Block, true));
+        assert_eq!(
+            block,
+            [
+                (Kind::Solid, [0.0, 0.0, 40.0, 40.0], rgba(FG)),
+                (Kind::Solid, [40.0, 0.0, 20.0, 40.0], rgba(BG)),
+                (Kind::Mask, [2.0, 18.0, 6.0, 14.0], rgba(BG)),
+                (Kind::Mask, [42.0, 18.0, 6.0, 14.0], rgba(FG)),
+                (Kind::Solid, [0.0, 34.0, 40.0, 2.0], rgba(BG)),
+                (Kind::Solid, [40.0, 34.0, 20.0, 2.0], rgba(FG)),
+            ]
+        );
+        let bar = draw("かa", 0..1, &on_run(CursorShape::Vertical(25), true));
+        assert_eq!(bar, block);
     }
 
     #[test]
     fn on_a_run_without_a_reserved_row_the_preedit_stays_at_its_own_size() {
         let at = on_run(CursorShape::Block, false);
-        let own_size = draw("a", 1, &anchor((1, 4), CursorShape::Block));
-        assert_eq!(draw("a", 1, &at), own_size);
+        let own_size = draw("a", 1..1, &anchor((1, 4), CursorShape::Block));
+        assert_eq!(draw("a", 1..1, &at), own_size);
     }
 
     #[test]
@@ -679,7 +786,7 @@ mod tests {
         let rect = |text: Option<&str>, anchor: &Anchor| {
             let preedit = text.map(|text| Preedit {
                 text: text.to_owned(),
-                cursor_utf16: 0,
+                selected_utf16: 0..0,
             });
             super::rect(preedit.as_ref(), anchor, &METRICS)
         };
