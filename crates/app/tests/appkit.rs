@@ -225,9 +225,10 @@ fn checks(image_dir: &Path) {
     wait("Esc leaves the cmdline", |ui| ui.mode() == "normal");
     press(char_key('/'));
     insert_text("ab");
-    wait("insertText puts ab in the / cmdline", |ui| {
-        row(ui, ui.size().1 - 1).trim_end() == "/ab"
-    });
+    wait(
+        "insertText puts ab in the / cmdline and its document",
+        |ui| row(ui, ui.size().1 - 1).trim_end() == "/ab" && ui.text() == Some(("ab", "")),
+    );
     assert_eq!(selected_range(), NSRange::new(2, 0), "the caret ends /ab");
     assert_eq!(
         substring(NSRange::new(0, 100)),
@@ -235,7 +236,9 @@ fn checks(image_dir: &Path) {
         "the / cmdline clamps the range to ab"
     );
     press(ESC);
-    wait("Esc leaves the / cmdline", |ui| ui.mode() == "normal");
+    wait("Esc leaves the / cmdline and its document", |ui| {
+        ui.mode() == "normal" && ui.text().is_none()
+    });
     assert_eq!(selected_range(), NOT_FOUND, "normal mode has no document");
     assert_eq!(substring(NSRange::new(0, 100)), None);
     println!("ok: the / cmdline is the document, and normal mode has none");
@@ -267,9 +270,10 @@ fn checks(image_dir: &Path) {
 
     // The callbacks that macSKK makes, called directly.
     press(char_key('o'));
-    wait("o opens a line in insert mode", |ui| {
-        ui.mode() == "insert" && ui.cursor() == (2, 0)
-    });
+    wait(
+        "o opens a line in insert mode, and the empty line is the document",
+        |ui| ui.mode() == "insert" && ui.cursor() == (2, 0) && ui.text() == Some(("", "")),
+    );
     set_marked_text("▽か", 2);
     assert_eq!(
         marked_range(),
@@ -304,7 +308,7 @@ fn checks(image_dir: &Path) {
     println!("ok: the committed preedit stays on screen until nvim's flush ({changed} pixels)");
     wait(
         "insertText sends the text, and the preedit never reached nvim",
-        |ui| row(ui, 2).trim_end() == "漢字",
+        |ui| row(ui, 2).trim_end() == "漢字" && ui.text() == Some(("漢字", "")),
     );
     assert!(!has_marked_text(), "insertText clears the preedit");
     assert_eq!(selected_range(), NSRange::new(2, 0), "the caret ends 漢字");
@@ -345,7 +349,9 @@ fn checks(image_dir: &Path) {
     });
     wait(
         "the discarded preedit never reached nvim, and 11 stayed 11",
-        |ui| row(ui, 2).trim_end() == "漢字" && row(ui, 0).trim_end() == "11",
+        |ui| {
+            row(ui, 2).trim_end() == "漢字" && row(ui, 0).trim_end() == "11" && ui.text().is_none()
+        },
     );
     assert_eq!(selected_range(), NOT_FOUND, "normal mode has no document");
     assert_eq!(marked_range(), NOT_FOUND);

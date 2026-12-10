@@ -117,7 +117,7 @@ step = 2
 expect = ["load 0 /a.png", "unload 12543"]
 ```
 
-- R2.1 で `ext_hlstate` を足すと、手順 0 の `nvim_ui_attach` の引数と、nvim が送る `hl_attr_define` の `info` が変わる。R9.10 で `attributes` を足すと、手順 0 の `nvim_set_client_info` の引数が変わる。そのため、すべてのシナリオを記録し直す。CLAUDE.md の「シナリオを変えたとき」に当たる。R10.1 の属性を足したときも、手順 0 の引数が変わったので、同じく記録し直した。R1.10 で `version` を埋めたときも、同じである。R3.15 でフックに文書を送らせたときも、手順 0 の `nvim_exec_lua` の引数と、insert と cmdline の手順で nvim が送る通知が変わったので、すべてのシナリオを記録し直した。
+- R2.1 で `ext_hlstate` を足すと、手順 0 の `nvim_ui_attach` の引数と、nvim が送る `hl_attr_define` の `info` が変わる。R9.10 で `attributes` を足すと、手順 0 の `nvim_set_client_info` の引数が変わる。そのため、すべてのシナリオを記録し直す。CLAUDE.md の「シナリオを変えたとき」に当たる。R10.1 の属性を足したときも、手順 0 の引数が変わったので、同じく記録し直した。R1.10 で `version` を埋めたときも、同じである。R3.15 でフックに文書を送らせたときも、手順 0 の `nvim_exec_lua` の引数と、insert と cmdline の手順で nvim が送る通知が変わったので、すべてのシナリオを記録し直した。[D65](decisions.md#予約して計算する) でフックに文書の計算を予約させたときも、同じ理由ですべてのシナリオを記録し直した。
 - `terminal` のシナリオは `laststatus=0` にする。statusline にプロセスの番号が出て、記録のたびに変わるからである。
 - `:confirm` の問い合わせの間、nvim は要求を処理するたびに cmdline を描き直し、問い合わせの文を消す。期待値の問い合わせも要求なので、その描き直しは次の手順の `NN.msgpack` の先頭に入る。描き直しが返事と同じ読み取りで届くか、後の読み取りで届くかは、実行ごとに変わる。どちらでも同じ手順に入るので、記録は変わらない。nvim 0.12.6、40x8、`cmdheight=3` で測った。要求を送った 140 回 (期待値の問い合わせで 60 回、`return 1` だけの Lua で 80 回) のすべてで描き直しが届いた。要求を送らなかった 20 回では、0.5 秒待っても届かなかった。
 - `confirm` のシナリオは `cmdheight=3` にする。問い合わせが cmdline の行に収まらないと、メッセージの上に区切りの行が出る。`screenstring()` はその行を返さず、下のウィンドウの `~` を返す。nvim 0.12.6 で、`cmdheight=1` のときに 1 回確かめた。
@@ -526,6 +526,7 @@ cargo test -p neovim-gui --test appkit
 - テスト中にウィンドウをクリックすると前面に出るので、触らない。ほかのアプリでキーを打つのはかまわない。
 - キーは `NSEvent` の `keyEventWithType:…` で作る。前面にないアプリでは、AppKit は `performKeyEquivalent:` を呼ばない。そこでテストは、key window の AppKit と同じ順に、まずウィンドウの `performKeyEquivalent:` に渡し、NO なら `NSApp` の `sendEvent:` に渡す。
 - IME は、macSKK が呼ぶのと同じ `NSTextInputClient` のメソッドをビューに直接呼んで確かめる。
+- insert と、`/`、`?`、`@` の cmdline で打った文字の、フックの文書の知らせは、同じキーの `flush` の後に届く ([知らせが遅れる間](spec.md#知らせが遅れる間))。文書を確かめる手順では、grid かモードと一緒に `Ui::text` も待つ。
 - 画面に出たものは、`CGWindowListCreateImage` で取った GUI のウィンドウの画像で確かめる。画像はウィンドウサーバーが持つウィンドウの内容なので、ウィンドウがほかのウィンドウに隠れていても確かめられる。
 - テストは、最初に `caffeinate -d -u -w <テストの pid>` を起動する。ディスプレイが眠っている間は、ウィンドウサーバーが別の大きさの黒い画像を返すからである。`-u` は、消えている画面をつける。`-d` は、画面が眠るのを止める。`-w` があるので、テストのプロセスが終わると caffeinate も終わる。テストが途中で失敗しても、caffeinate は残らない。
 - 条件は次の順に確かめる。どの条件も、10 秒待って満たされなければ失敗とする。

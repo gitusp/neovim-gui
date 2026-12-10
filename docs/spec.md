@@ -246,8 +246,8 @@ GUI は attach の後に、`crates/core/src/hook.lua` を `nvim_exec_lua` で nv
 ```lua
 local chan = ...
 local group = vim.api.nvim_create_augroup("neovim_gui", {})
-local function on(events, callback)
-	vim.api.nvim_create_autocmd(events, { group = group, callback = callback })
+local function on(events, callback, pattern)
+	vim.api.nvim_create_autocmd(events, { group = group, pattern = pattern, callback = callback })
 end
 
 local before, after
@@ -272,6 +272,18 @@ local function update()
 	send_text(line:sub(1, col), line:sub(col + 1))
 end
 
+local scheduled = false
+local function later()
+	if scheduled then
+		return
+	end
+	scheduled = true
+	vim.schedule(function()
+		scheduled = false
+		update()
+	end)
+end
+
 local stack = {}
 on("CmdlineEnter", function()
 	stack[#stack + 1] = { cmdtype = vim.v.event.cmdtype, before = before, after = after }
@@ -286,7 +298,9 @@ on("CmdlineLeave", function()
 		send_text(left.before, left.after)
 	end
 end)
-on({ "ModeChanged", "CursorMovedI", "TextChangedI", "TextChangedP", "CmdlineChanged", "CursorMovedC" }, update)
+on("ModeChanged", update)
+on({ "CursorMovedI", "TextChangedI", "TextChangedP" }, later)
+on({ "CmdlineChanged", "CursorMovedC" }, later, { "/", "\\?", "@" })
 update()
 ```
 
@@ -400,8 +414,22 @@ NSTextInputClient の IME は、文書の中の位置で問い合わせる。sok
 
 - `ModeChanged`。insert と cmdline の出入りと、insert の `<C-o>` の出入りが分かる。
 - `CursorMovedI`、`TextChangedI`、`TextChangedP`。insert の中で、カーソルか行が変わったとき。補完のメニューが出ている間は、`TextChangedP` だけが起きる。
-- `CmdlineChanged`、`CursorMovedC`。cmdline の中で、文字列かカーソルが変わったとき。
+- `CmdlineChanged`、`CursorMovedC`。`/`、`?`、`@` の cmdline の中で、文字列かカーソルが変わったとき。ほかの種類の cmdline には文書がないので、フックはこの 2 つを `/`、`\?`、`@` のパターンで登録する。autocmd のパターンでは、`?` は角括弧の中でも任意の 1 文字になる。そのため、`\?` と書く。
 - `CmdlineEnter`。cmdline の中で別の cmdline に入っても、`ModeChanged` は起きないからである。
+
+`ModeChanged` と `CmdlineEnter` では、その場で計算して送る。`CursorMovedI`、`TextChangedI`、`TextChangedP`、`CmdlineChanged`、`CursorMovedC` では、計算を `vim.schedule` で予約する ([D65](decisions.md#予約して計算する))。
+
+- 予約が残っている間は、新しく予約しない。
+- 予約した計算は、nvim が次に入力を待つときに動く。そのイベントのすべての handler の後である。フックの後に登録された `TextChangedI` の autocmd が行を書き換えても、フックは書き換えた後の行を送る。
+- nvim は、先打ちの文字が残っている間は入力を待たない。`CmdlineChanged` は、先打ちの文字 1 つごとに起きる。それでも、1 回の `nvim_input` で `/` に送った文字列の知らせは 1 回である。
+
+モードの変化と cmdline の出入りでは、予約しない。`:confirm` の問い合わせの文を消さないためである。
+
+- `:confirm` の問い合わせの間に nvim がイベントを処理すると、nvim は cmdline を描き直し、問い合わせの文を消す。要求も、予約した計算も、イベントである ([testing.md の scenario.toml](testing.md#scenariotoml))。
+- すべての autocmd で予約すると、問い合わせが入力を待つときに、いつも計算が残る。問い合わせの `CmdlineEnter` か、`:` の `CmdlineLeave` か、`ModeChanged` が、問い合わせの前に予約するからである。
+- `:` などの文書のない cmdline で打った文字では、予約しない。`CmdlineChanged` と `CursorMovedC` は、`/`、`\?`、`@` のパターンでだけ登録しているからである。
+
+`/`、`?`、`@` で打った文字と、問い合わせを開くキーが同じ先打ちの中にあると、問い合わせの文は消える。`CmdlineChanged` が予約した計算は先打ちが尽きるまで残り、問い合わせが入力を待つときに動くからである。nvim 0.12.7、40x8、`cmdheight=3` で、`nvim_input` で `/cha<CR>:confirm qa<CR>` を送ると、10 回中 10 回で文が消えた ([D65](decisions.md#予約して計算する))。問い合わせの間に nvim が要求を処理したときも、同じく文は消える。この制限は直していない。
 
 `CmdlineLeave` では、計算し直さない。その cmdline に入る前に送った値を、もう一度送る。
 
@@ -409,14 +437,16 @@ NSTextInputClient の IME は、文書の中の位置で問い合わせる。sok
 - `/` の中で `<C-r>=` に入って `<Esc>` で出ると、`/` の文字列は変わらず、`CmdlineChanged` も起きない。送り直すので、文書は `/` の文書に戻る。式の結果が `/` に入るときは、その後に `CmdlineChanged` が起きる。
 - いちばん外の cmdline を出るときは、その後に `ModeChanged` が起きる。フックは、そこで出た後のモードの文書を送る。
 
-nvim 0.12.7 で、insert、`/`、`input()`、`<C-o>/`、insert の `<C-r>=` の中の `input()`、補完、`:`、terminal、replace の 54 の入力を確かめた。どの入力の後も、GUI が最後に受け取った値は、nvim に問い合わせた文書と一致した (D65)。
+GUI が最後に受け取った値は、nvim に問い合わせた文書と一致しなければならない。`golden.py` が、すべてのシナリオのすべての手順でこれを確かめる ([期待値の出どころ](testing.md#期待値の出どころ))。計算を予約する前のフックでは、nvim 0.12.7 で、insert、`/`、`input()`、`<C-o>/`、insert の `<C-r>=` の中の `input()`、補完、`:`、terminal、replace の 54 の入力でも確かめた (D65)。
 
 #### 知らせが遅れる間
 
 GUI は、`nvim_input` で送った文字列を、自分で文書に足さない。`insertText` で確定した文字列は、nvim が行に入れ、フックの知らせが届いてから文書に入る。
 
 - その間、GUI が持つ行は古い。`insertText` の後は preedit も消えているので、`selectedRange` は確定の前のカーソルを指す。
-- 知らせは、同じキーの `flush` より先に届く。キーを送ってから知らせが届くまでは、中央値 0.76 ms、最大 1.8 ms だった (D65)。
+- insert と、`/`、`?`、`@` の cmdline で打った文字の知らせは、同じキーの `flush` の後に届く。予約した計算は、nvim が画面を描いた後、入力を待つときに動くからである。
+- nvim 0.12.7 の insert で、`あ` を 1 つずつ 200 回送り、それを 2 回測った。2 回とも、200 回のすべてで、知らせは最初の `flush` の後に届いた。キーを送ってから知らせが届くまでは、中央値 0.70 ms と 0.77 ms、最大 2.8 ms と 3.4 ms だった (D65)。
+- モードの変化と、cmdline に入ったときと出たときの知らせは、同じキーの `flush` より先に届く。
 - sokki が前後の文字列を読むのは、変換を始めるときである。確定から次の変換までには、少なくとも次の読みの打鍵が挟まる。
 - nvim の対応付けや abbreviation が、確定した文字列を書き換えることもある。GUI が自分で足すと、その書き換えと食い違う。
 
@@ -424,7 +454,7 @@ GUI は、`nvim_input` で送った文字列を、自分で文書に足さない
 
 フックは、行の全体を送る。GUI は、行を切り詰めない。
 
-- 100000 バイトの行の末尾で、insert で `あ` を送った。キーから `flush` までは、フックがあってもなくても、中央値 5 から 6 ms だった (D65)。行を描き直す時間が大半で、フックの分は測れる差にならなかった。
+- nvim 0.12.7 で、100000 バイトの行の末尾に、insert で `あ` を 1 つずつ 100 回送り、それを 2 回測った。キーから最初の `flush` までの中央値は、フックがあるとき 4.5 ms と 4.8 ms、ないとき 5.2 ms と 3.7 ms だった (D65)。フックがあるときの中央値は、ないときの 2 回の間にあり、フックの分は測れる差にならなかった。
 - IME が文書より大きな範囲を求めても、GUI は文書の範囲に切り詰めて返す。
 
 ### NSTextInputClient (R3.9, R3.16)

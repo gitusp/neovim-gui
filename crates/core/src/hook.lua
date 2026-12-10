@@ -1,7 +1,7 @@
 local chan = ...
 local group = vim.api.nvim_create_augroup("neovim_gui", {})
-local function on(events, callback)
-	vim.api.nvim_create_autocmd(events, { group = group, callback = callback })
+local function on(events, callback, pattern)
+	vim.api.nvim_create_autocmd(events, { group = group, pattern = pattern, callback = callback })
 end
 
 local before, after
@@ -26,6 +26,18 @@ local function update()
 	send_text(line:sub(1, col), line:sub(col + 1))
 end
 
+local scheduled = false
+local function later()
+	if scheduled then
+		return
+	end
+	scheduled = true
+	vim.schedule(function()
+		scheduled = false
+		update()
+	end)
+end
+
 local stack = {}
 on("CmdlineEnter", function()
 	stack[#stack + 1] = { cmdtype = vim.v.event.cmdtype, before = before, after = after }
@@ -40,5 +52,7 @@ on("CmdlineLeave", function()
 		send_text(left.before, left.after)
 	end
 end)
-on({ "ModeChanged", "CursorMovedI", "TextChangedI", "TextChangedP", "CmdlineChanged", "CursorMovedC" }, update)
+on("ModeChanged", update)
+on({ "CursorMovedI", "TextChangedI", "TextChangedP" }, later)
+on({ "CmdlineChanged", "CursorMovedC" }, later, { "/", "\\?", "@" })
 update()
