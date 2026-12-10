@@ -9,7 +9,10 @@ pub enum Route {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Effect {
     Send(String),
-    Preedit { text: String, cursor_utf16: usize },
+    Preedit {
+        text: String,
+        selected_utf16: std::ops::Range<usize>,
+    },
     ClearPreedit,
     ClearPreeditAtFlush,
     DiscardMarkedText,
@@ -130,13 +133,12 @@ impl Input {
             return self.clear_preedit();
         }
         self.preedit = true;
-        // The cursor ends the selection, so it follows a converted word instead of starting it (D23).
         let end = selected_location_utf16.saturating_add(selected_length_utf16);
-        let head: Vec<u16> = s.encode_utf16().take(end).collect();
-        let cursor_utf16 = strip_control(&String::from_utf16_lossy(&head))
-            .encode_utf16()
-            .count();
-        vec![Effect::Preedit { text, cursor_utf16 }]
+        let selected_utf16 = kept_utf16(s, selected_location_utf16)..kept_utf16(s, end);
+        vec![Effect::Preedit {
+            text,
+            selected_utf16,
+        }]
     }
 
     pub fn unmark_text(&mut self) -> Vec<Effect> {
@@ -169,4 +171,11 @@ fn send_key(ev: &KeyEvent) -> Vec<Effect> {
 
 fn strip_control(s: &str) -> String {
     s.chars().filter(|c| !c.is_control()).collect()
+}
+
+fn kept_utf16(s: &str, at: usize) -> usize {
+    let head: Vec<u16> = s.encode_utf16().take(at).collect();
+    strip_control(&String::from_utf16_lossy(&head))
+        .encode_utf16()
+        .count()
 }
