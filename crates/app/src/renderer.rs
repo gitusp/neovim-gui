@@ -423,7 +423,7 @@ mod tests {
         for text in kanji.chunks(40) {
             let preedit = Preedit {
                 text: text.concat(),
-                cursor_utf16: 0,
+                selected_utf16: 0..0,
             };
             renderer.show(Some(&preedit), Some((&ui, &no_images())));
         }
@@ -605,7 +605,7 @@ mod tests {
         assert!(images.get(1).is_none());
         let preedit = Preedit {
             text: "a".to_owned(),
-            cursor_utf16: 0,
+            selected_utf16: 0..0,
         };
         renderer.show(Some(&preedit), None);
         assert_eq!(pieces(&renderer), 2, "the last frame still draws the image");
