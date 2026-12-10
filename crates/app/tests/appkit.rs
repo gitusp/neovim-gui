@@ -223,7 +223,6 @@ fn checks(image_dir: &Path) {
     });
     press(ESC);
     wait("Esc leaves the cmdline", |ui| ui.mode() == "normal");
-    // The / cmdline is the document the input method reads (R3.15, R3.16).
     press(char_key('/'));
     insert_text("ab");
     wait("insertText puts ab in the / cmdline", |ui| {
@@ -1136,8 +1135,6 @@ fn selected_range() -> NSRange {
     main_thread(|mtm| unsafe { msg_send![&grid_view(mtm), selectedRange] })
 }
 
-/// The string that attributedSubstringForProposedRange:actualRange: returns for `range`, with
-/// the range it writes to actualRange, or None for nil.
 fn substring(range: NSRange) -> Option<(String, NSRange)> {
     main_thread(|mtm| {
         let mut actual = NOT_FOUND;

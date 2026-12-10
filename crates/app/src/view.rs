@@ -187,7 +187,6 @@ define_class!(
 /// `{NSNotFound, 0}`, which the protocol returns for a range that does not exist.
 const NOT_FOUND: NSRange = NSRange::new(NSNotFound as NSUInteger, 0);
 
-/// The document the input method reads (spec.md 「IME に見せる文書」).
 fn document(app: &App) -> Document<'_> {
     let preedit = app
         .preedit

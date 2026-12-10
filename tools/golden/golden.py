@@ -498,7 +498,6 @@ class Replay:
 
 
 ORACLE = """
--- The document of spec.md (IME に見せる文書), asked apart from the hook.
 local function split(line, col)
   return { vim.fn.strpart(line, 0, col), vim.fn.strpart(line, col) }
 end

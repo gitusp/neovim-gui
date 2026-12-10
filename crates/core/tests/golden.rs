@@ -269,9 +269,6 @@ fn scale_text(scale: Scale) -> String {
     }
 }
 
-/// A value, or "none": for a color the hl_attr_define did not set, for a cursor_blend when
-/// Ui::cursor_hl is None, for a cell text that image::piece does not read, for a Ui::text of no
-/// document, and for a range or substring that a Document answers None to.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum OrNone<T> {
