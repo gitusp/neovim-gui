@@ -1,3 +1,4 @@
+use neovim_gui_core::document::{Document, Range};
 use neovim_gui_core::input::KeyDown;
 use neovim_gui_core::keys::{KeyEvent, Mods};
 use objc2::rc::Retained;
@@ -15,7 +16,7 @@ use objc2_foundation::{
 use objc2_metal::MTLPixelFormat;
 use objc2_quartz_core::{CALayer, CAMetalLayer};
 
-use crate::{run_effects, with_app};
+use crate::{App, run_effects, with_app};
 
 define_class!(
     /// The window's content view. It is backed by the CAMetalLayer that the renderer draws into,
@@ -124,16 +125,12 @@ define_class!(
 
         #[unsafe(method(selectedRange))]
         fn selected_range(&self) -> NSRange {
-            NOT_FOUND
+            with_app(|app| document(app).selected_range()).map_or(NOT_FOUND, ns_range)
         }
 
         #[unsafe(method(markedRange))]
         fn marked_range(&self) -> NSRange {
-            with_app(|app| {
-                let preedit = app.preedit.as_ref()?;
-                Some(NSRange::new(0, preedit.text.encode_utf16().count()))
-            })
-            .unwrap_or(NOT_FOUND)
+            with_app(|app| document(app).marked_range()).map_or(NOT_FOUND, ns_range)
         }
 
         #[unsafe(method(hasMarkedText))]
@@ -144,10 +141,21 @@ define_class!(
         #[unsafe(method_id(attributedSubstringForProposedRange:actualRange:))]
         fn attributed_substring_for_proposed_range(
             &self,
-            _range: NSRange,
-            _actual_range: NSRangePointer,
+            range: NSRange,
+            actual_range: NSRangePointer,
         ) -> Option<Retained<NSAttributedString>> {
-            None
+            let proposed = Range {
+                location: range.location,
+                length: range.length,
+            };
+            let substring = with_app(|app| document(app).substring(proposed));
+            substring.map(|(text, actual)| {
+                if !actual_range.is_null() {
+                    // SAFETY: AppKit passes NULL or a pointer to an NSRange it owns for this call.
+                    unsafe { actual_range.write(ns_range(actual)) };
+                }
+                NSAttributedString::from_nsstring(&NSString::from_str(&text))
+            })
         }
 
         #[unsafe(method_id(validAttributesForMarkedText))]
@@ -178,6 +186,19 @@ define_class!(
 
 /// `{NSNotFound, 0}`, which the protocol returns for a range that does not exist.
 const NOT_FOUND: NSRange = NSRange::new(NSNotFound as NSUInteger, 0);
+
+/// The document the input method reads (spec.md 「IME に見せる文書」).
+fn document(app: &App) -> Document<'_> {
+    let preedit = app
+        .preedit
+        .as_ref()
+        .map(|p| (p.text.as_str(), p.cursor_utf16));
+    Document::new(app.session.ui.text(), preedit)
+}
+
+fn ns_range(range: Range) -> NSRange {
+    NSRange::new(range.location, range.length)
+}
 
 impl GridView {
     pub fn new(mtm: MainThreadMarker) -> Retained<GridView> {

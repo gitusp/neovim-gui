@@ -223,6 +223,23 @@ fn checks(image_dir: &Path) {
     });
     press(ESC);
     wait("Esc leaves the cmdline", |ui| ui.mode() == "normal");
+    // The / cmdline is the document the input method reads (R3.15, R3.16).
+    press(char_key('/'));
+    insert_text("ab");
+    wait("insertText puts ab in the / cmdline", |ui| {
+        row(ui, ui.size().1 - 1).trim_end() == "/ab"
+    });
+    assert_eq!(selected_range(), NSRange::new(2, 0), "the caret ends /ab");
+    assert_eq!(
+        substring(NSRange::new(0, 100)),
+        Some(("ab".to_owned(), NSRange::new(0, 2))),
+        "the / cmdline clamps the range to ab"
+    );
+    press(ESC);
+    wait("Esc leaves the / cmdline", |ui| ui.mode() == "normal");
+    assert_eq!(selected_range(), NOT_FOUND, "normal mode has no document");
+    assert_eq!(substring(NSRange::new(0, 100)), None);
+    println!("ok: the / cmdline is the document, and normal mode has none");
 
     assert!(press(cmd('s')), "performKeyEquivalent: takes Cmd+s");
     wait("<D-s> reaches nvim", |ui| ui.title() == "cmd-s");
@@ -260,6 +277,11 @@ fn checks(image_dir: &Path) {
         NSRange::new(0, 2),
         "setMarkedText makes a preedit"
     );
+    assert_eq!(
+        selected_range(),
+        NSRange::new(2, 0),
+        "the caret ends the preedit"
+    );
     // The content view fills the window, so the cell at row 2, column 0 starts 6 points of
     // padding and two cell heights below the window's top edge on screen.
     let start = main_thread(preedit_cell);
@@ -286,9 +308,29 @@ fn checks(image_dir: &Path) {
         |ui| row(ui, 2).trim_end() == "漢字",
     );
     assert!(!has_marked_text(), "insertText clears the preedit");
+    assert_eq!(selected_range(), NSRange::new(2, 0), "the caret ends 漢字");
+    assert_eq!(
+        substring(NSRange::new(0, 100)),
+        Some(("漢字".to_owned(), NSRange::new(0, 2)))
+    );
+    assert_eq!(
+        substring(NSRange::new(1, 1)),
+        Some(("字".to_owned(), NSRange::new(1, 1)))
+    );
+    println!("ok: the line that nvim holds is the document");
     // ▽あ covers columns 4 to 6 of row 2, after 漢字, and its cursor stands in column 7.
     set_marked_text("▽あ", 2);
     assert!(has_marked_text());
+    assert_eq!(
+        marked_range(),
+        NSRange::new(2, 2),
+        "the preedit follows 漢字"
+    );
+    assert_eq!(selected_range(), NSRange::new(4, 0));
+    assert_eq!(
+        substring(NSRange::new(0, 100)),
+        Some(("漢字▽あ".to_owned(), NSRange::new(0, 4)))
+    );
     let after = main_thread(preedit_cell);
     wait_for_image("the preedit ▽あ shows after 漢字", |image| {
         after.off_background(image, 0.0..4.0, 10.5) > 0
@@ -306,6 +348,10 @@ fn checks(image_dir: &Path) {
         "the discarded preedit never reached nvim, and 11 stayed 11",
         |ui| row(ui, 2).trim_end() == "漢字" && row(ui, 0).trim_end() == "11",
     );
+    assert_eq!(selected_range(), NOT_FOUND, "normal mode has no document");
+    assert_eq!(marked_range(), NOT_FOUND);
+    assert_eq!(substring(NSRange::new(0, 100)), None);
+    println!("ok: leaving insert mode takes the document away (R3.15)");
 
     // An app that is not active does not pass keys to the input source, even macSKK (D20), so
     // this only reports.
@@ -995,6 +1041,7 @@ fn char_key(c: char) -> Key {
         ':' => (0x29, ":", SHIFT),
         '$' => (0x15, "$", SHIFT),
         '0' => (0x1D, "0", NONE),
+        '/' => (0x2C, "/", NONE),
         _ => panic!("no key for {c:?}"),
     };
     Key {
@@ -1082,4 +1129,22 @@ fn has_marked_text() -> bool {
 fn marked_range() -> NSRange {
     // SAFETY: markedRange takes no arguments and returns NSRange.
     main_thread(|mtm| unsafe { msg_send![&grid_view(mtm), markedRange] })
+}
+
+fn selected_range() -> NSRange {
+    // SAFETY: selectedRange takes no arguments and returns NSRange.
+    main_thread(|mtm| unsafe { msg_send![&grid_view(mtm), selectedRange] })
+}
+
+/// The string that attributedSubstringForProposedRange:actualRange: returns for `range`, with
+/// the range it writes to actualRange, or None for nil.
+fn substring(range: NSRange) -> Option<(String, NSRange)> {
+    main_thread(|mtm| {
+        let mut actual = NOT_FOUND;
+        // SAFETY: the arguments match attributedSubstringForProposedRange:actualRange:.
+        let string: Option<Retained<NSAttributedString>> = unsafe {
+            msg_send![&grid_view(mtm), attributedSubstringForProposedRange: range, actualRange: &raw mut actual]
+        };
+        string.map(|s| (s.string().to_string(), actual))
+    })
 }
