@@ -1,0 +1,15 @@
+size 40x8
+cursor 1 2
+mode normal
+cmdtype 
+guifont SF Mono,Menlo,Monaco,Courier New,monospace
+linespace 0
+--
+|first line                              |
+|日本語のテキスト                        |
+|last line                               |
+|~                                       |
+|~                                       |
+|~                                       |
+|x [+]                 2,4-3          All|
+|                                        |
