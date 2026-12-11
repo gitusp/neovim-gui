@@ -1139,7 +1139,12 @@ R = ceil(drawn × height / width / cell_height)
 プラグインは、次の規則も守る。
 
 - 窓ごとに違う C を選ぶなら、窓ごとに namespace を分ける。窓に限らない `virt_lines` は、同じバッファのすべての窓に出る。`vim.api.nvim__ns_set(ns, {wins = {win}})` で、namespace を窓 `win` に限る。
-- `virt_lines_overflow` は、どちらの値でもよい。`"scroll"` の置き場所は、横にスクロールすると左が切れる。各セルが自分の位置を持つので、GUI は見えるセルの切れ端を描く。
+- `virt_lines_overflow` は、`"trunc"` か `"scroll"` にする。`"scroll"` の置き場所は、横にスクロールすると左が切れる。各セルが自分の位置を持つので、GUI は見えるセルの切れ端を描く。
+- `virt_lines_overflow` を `"wrap"` と `"auto"` にしない。nvim 0.13.0 は、`"wrap"` の virt_lines を、窓の幅で次の行に折り返す。`"auto"` は、`wrap` の窓で同じく折り返す。折り返した部分のセルも自分の位置の切れ端を描くので、その切れ端は次の行の左に並び、画像が裂ける (推論)。
+	- 2026-12-11 に、Homebrew の nvim 0.13.0 を `golden.py` の `Nvim` で `--embed --clean -n -i NONE` で起動し、20 列 6 行の UI として attach した。
+	- 30 文字の virt_lines を、`wrap` と `nowrap` の窓に置いた。各組み合わせを 3 回測り、どれも同じだった。
+	- `"wrap"` は、残りの 10 文字を次の行に描いた。`"auto"` は、`wrap` の窓でだけ同じく描いた。`"trunc"` と `"scroll"` は、20 文字で切った。
+	- nvim 0.12.7 は、`"wrap"` を引数の誤りとして拒んだ (issue #149 のコメント)。0.13.0 の news は、`"wrap"` と `"auto"` を新しい値として挙げる。参照のプラグインは、どちらも `virt_lines_overflow` を指定せず、既定の `"trunc"` を使う。
 - `NeovimGuiImage` のグループに、自分の属性を 1 つ以上付ける ([画像の印](#画像の印-r105-r106))。
 - GUI のチャンネルの `ChanInfo` が起きたら、すべての画像の置き場所を決め直し、置き直す ([セルの大きさ](#セルの大きさ-r101-r102))。セルの大きさが変わると、同じ C でも R が変わる。
 - `id` は、GUI が持つ画像と読み込み中の画像のどれとも重ならないように選ぶ。
