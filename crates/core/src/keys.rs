@@ -59,7 +59,11 @@ pub fn encode(ev: &KeyEvent) -> Option<String> {
         return Some(notation(m, m.shift, name));
     }
     if !(m.ctrl || m.alt || m.cmd) {
-        return printable(&ev.chars).map(escape_text);
+        let chars = printable(&ev.chars)?;
+        return Some(match name(chars) {
+            Some(name) => format!("<{name}>"),
+            None => escape_text(chars),
+        });
     }
     let base = printable(&ev.chars_ignoring_mods)?;
     if m.ctrl
@@ -68,13 +72,16 @@ pub fn encode(ev: &KeyEvent) -> Option<String> {
     {
         return Some(notation(m, m.shift, &base.to_ascii_uppercase()));
     }
-    let name = match base {
-        "<" => "lt",
-        "\\" => "Bslash",
-        "|" => "Bar",
-        other => other,
-    };
-    Some(notation(m, false, name))
+    Some(notation(m, false, name(base).unwrap_or(base)))
+}
+
+fn name(s: &str) -> Option<&'static str> {
+    match s {
+        "<" => Some("lt"),
+        "\\" => Some("Bslash"),
+        "|" => Some("Bar"),
+        _ => None,
+    }
 }
 
 fn printable(s: &str) -> Option<&str> {
