@@ -49,3 +49,17 @@ input = "abc"
 
 [[step]]
 input = "<Esc>"
+
+# nested のない autocmd の中の input() も種類 @。フックの autocmd は起きない
+[[step]]
+command = "autocmd BufWriteCmd x call input('名前: ')"
+
+[[step]]
+input = ":w x<CR>"
+
+[[step]]
+input = "abc"
+
+# 出ると種類は空に戻る
+[[step]]
+input = "<Esc>"
