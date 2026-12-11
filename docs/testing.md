@@ -115,7 +115,7 @@ step = 2
 expect = ["load 0 /a.png", "unload 12543"]
 ```
 
-- R2.1 で `ext_hlstate` を足すと、手順 0 の `nvim_ui_attach` の引数と、nvim が送る `hl_attr_define` の `info` が変わる。R9.10 で `attributes` を足すと、手順 0 の `nvim_set_client_info` の引数が変わる。そのため、すべてのシナリオを記録し直す。CLAUDE.md の「シナリオを変えたとき」に当たる。R10.1 の属性を足したときも、手順 0 の引数が変わったので、同じく記録し直した。R1.10 で `version` を埋めたときも、同じである。
+- R2.1 で `ext_hlstate` を足すと、手順 0 の `nvim_ui_attach` の引数と、nvim が送る `hl_attr_define` の `info` が変わる。R9.10 で `attributes` を足すと、手順 0 の `nvim_set_client_info` の引数が変わる。そのため、すべてのシナリオを記録し直す。CLAUDE.md の「シナリオを変えたとき」に当たる。R10.1 の属性を足したときも、手順 0 の引数が変わったので、同じく記録し直した。R1.10 で `version` を埋めたときも、同じである。フックの Lua を変えたときも、手順 0 の `nvim_exec_lua` の引数が変わるので、すべてのシナリオを記録し直す。
 - `terminal` のシナリオは `laststatus=0` にする。statusline にプロセスの番号が出て、記録のたびに変わるからである。
 - `:confirm` の問い合わせの間、nvim は要求を処理するたびに cmdline を描き直し、問い合わせの文を消す。期待値の問い合わせも要求なので、その描き直しは次の手順の `NN.msgpack` の先頭に入る。描き直しが返事と同じ読み取りで届くか、後の読み取りで届くかは、実行ごとに変わる。どちらでも同じ手順に入るので、記録は変わらない。nvim 0.12.6、40x8、`cmdheight=3` で測った。要求を送った 140 回 (期待値の問い合わせで 60 回、`return 1` だけの Lua で 80 回) のすべてで描き直しが届いた。要求を送らなかった 20 回では、0.5 秒待っても届かなかった。
 - `confirm` のシナリオは `cmdheight=3` にする。問い合わせが cmdline の行に収まらないと、メッセージの上に区切りの行が出る。`screenstring()` はその行を返さず、下のウィンドウの `~` を返す。nvim 0.12.6 で、`cmdheight=1` のときに 1 回確かめた。
@@ -176,7 +176,7 @@ linespace 0
 | `scroll` | 100 行のバッファでの `G`、`gg`、`<C-d>`、`<C-u>`、`<C-e>`。`grid_scroll` を通す | R2.4 |
 | `wide` | 日本語と絵文字の行。全角の右半分のセル | R4.2 |
 | `resize` | `nvim_ui_try_resize` で大きさを 2 回変える | R2.4, R6.1 |
-| `cmdline` | `:`、`/`、`?`、`input()`、`:` の中の `<C-r>=` で、cmdline の種類が変わる。`/` で日本語を検索する。cmdline のカーソル | R2.4, R3.1, R3.13 |
+| `cmdline` | `:`、`/`、`?`、`input()`、`:` の中の `<C-r>=` で、cmdline の種類が変わる。`/` で日本語を検索する。cmdline のカーソル。`nested` のない `BufWriteCmd` の autocmd が開いた `input()` でも、種類が `@` になり、出ると空文字列に戻る | R2.4, R3.1, R3.13 |
 | `float` | 枠付きのフローティングウィンドウ。grid 1 に合成される | R2.4 |
 | `highlight` | 色と属性を `probe` で確かめる。既定の色も確かめる | R4.4 |
 | `underlines` | `underdouble`、`underdotted`、`underdashed` のセルは、`underline` が true で、`undercurl` が false になる。3 つの種類を同時に渡した hl も同じである | R4.4 |
