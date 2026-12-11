@@ -82,21 +82,13 @@ pub fn layout(ui: &Ui, cell_width: u32) -> Layout {
     // A pad, or a cell with no marker.
     let clear =
         |row, col| pad(row, col) || matches!(ui.hl(row, col).scale, Scale::None | Scale::Shrink(_));
-    // nvim draws showbreak and breakindent on a reserved row and on the row below it alike.
-    let repeats_below = |row: u16, col| {
-        row + 1 < rows
-            && ui.cell(row + 1, col) == ui.cell(row, col)
-            && ui.hl_id(row + 1, col) == ui.hl_id(row, col)
-    };
     // The scale of an enlarged character, or None for any other cell.
     let enlarged = |row: u16, col| {
         let Scale::Enlarge(percent) = ui.hl(row, col).scale else {
             return None;
         };
-        let text = ui.cell(row, col);
         let clear_above = row == 0 || clear(row - 1, col);
-        let own = text == " " || !repeats_below(row, col);
-        (!text.is_empty() && clear_above && own).then_some(percent)
+        (!ui.cell(row, col).is_empty() && clear_above).then_some(percent)
     };
 
     let mut roles = vec![Role::Plain; usize::from(cols) * usize::from(rows)];
@@ -133,10 +125,6 @@ pub fn layout(ui: &Ui, cell_width: u32) -> Layout {
                 } else {
                     break;
                 }
-            }
-            // A run of spaces only is breakindent, which draws as it always has.
-            if chars.iter().all(|c| ui.cell(row, c.col) == " ") {
-                continue;
             }
             let span = start..col;
             // The row above holds no other run yet but those of its own row, so a cell there with
