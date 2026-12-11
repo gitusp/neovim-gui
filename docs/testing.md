@@ -228,6 +228,13 @@ expect = "a<lt>b|c"
 
 `golden.py check` は `expect` の値を nvim で確かめる。`nvim_input` で送り、`getcharstr(-1, {simplify = false})` で受け取り、`keytrans()` した結果が `expect` と一致し、先読みが残っていなければ正しい。`[[text]]` の `expect` は、insert モードで送った結果の行が `input` と一致すれば正しい。
 
+キーは、GUI と同じく、nvim が入力を待つ間に送る。
+
+- nvim 0.13.0 は、入力を待っていない間に `nvim_input` で届いた CTRL-C を、割り込みにする。そのキーは先読みに残らない (`src/nvim/os/input.c` の `process_ctrl_c`)。`nvim_input` と `getcharstr` を 1 つの Lua の呼び出しで動かすと、`<C-C>` は何も受け取れない。
+- `golden.py` は、terminal モードで、`<F35>` と `<F35><F34>` の 2 つの対応付けを定義する。`timeout` は切る。`<F35>` を送ると、nvim は残りのキーを待つ。`nvim_get_mode` が `{mode = "t", blocking = true}` を返すことを確かめてから、キーを送る。キーが来ると `<F35>` の対応付けが動き、その中の `getcharstr` がキーを受け取る。
+- terminal モードを使うのは、nvim が先読みの修飾を文字にまとめない、ただ 1 つのモードだからである。ほかのモードでは、対応付けを探す間に `<C-I>` が `<Tab>` に、`<C-Bslash>` が `<C-\>` になる。
+- nvim 0.13.0 で、165 件の `expect` をこの方法と前の方法で確かめた (各 1 回)。結果が違ったのは `<C-C>` の 2 件だけで、この方法では一致した。
+
 最低限、次のキーを含める。
 
 - 修飾なしの英字、数字、記号、`<`、空白。

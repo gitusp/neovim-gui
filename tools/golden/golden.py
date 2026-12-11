@@ -693,20 +693,24 @@ def compare(replay, oracle):
 
 # ---------------------------------------------------------------- key and text oracles
 
-# nvim_input runs in the same Lua call as getcharstr, so nothing else can read the keys first.
-# The peeks pass simplify = false too: a plain getchar(1) simplifies the typeahead in place.
-KEY_ORACLE = """
+# The GUI sends keys while nvim waits for input. nvim 0.13 turns a CTRL-C that arrives at any
+# other time into an interrupt and drops the key. So the key arrives while nvim waits for the rest
+# of the ambiguous <F35> mapping, and the mapping reads it. Terminal mode is the one mode where nvim
+# does not simplify modifiers in typeahead, so getcharstr sees the key as nvim_input parsed it.
+KEY_SETUP = """
+vim.o.timeout = false
 local keep = { simplify = false }
-vim.api.nvim_input(...)
-if vim.fn.getchar(1, keep) == 0 then
-  return { vim.NIL, {} }
-end
-local got = vim.fn.keytrans(vim.fn.getcharstr(-1, keep))
-local rest = {}
-while vim.fn.getchar(1, keep) ~= 0 do
-  rest[#rest + 1] = vim.fn.keytrans(vim.fn.getcharstr(-1, keep))
-end
-return { got, rest }
+vim.keymap.set('t', '<F35>', function()
+  local got = vim.fn.keytrans(vim.fn.getcharstr(-1, keep))
+  local rest = {}
+  while vim.fn.getchar(1, keep) ~= 0 do
+    rest[#rest + 1] = vim.fn.keytrans(vim.fn.getcharstr(-1, keep))
+  end
+  vim.rpcnotify(0, 'golden_key', got, rest)
+end)
+vim.keymap.set('t', '<F35><F34>', '<Nop>')
+vim.api.nvim_open_term(0, {})
+vim.cmd.startinsert()
 """
 
 # <F35> arrives after the text in the same typeahead, so the mapping sees the finished line.
@@ -718,12 +722,17 @@ end)
 
 
 def check_key(nv, key):
+    first = len(nv.msgs)
     try:
-        got, rest = nv.call("nvim_exec_lua", KEY_ORACLE, [key])
+        nv.wait_response(nv.request("nvim_input", "<F35>"))
+        mode = nv.call("nvim_get_mode", trailing=True)
+        if mode != {"mode": "t", "blocking": True}:
+            return f"{key!r}: nvim is not waiting for input before the key: {mode}"
+        nv.wait_response(nv.request("nvim_input", key))
+        index = nv.wait_for(lambda m: m[0] == 2 and m[1] == "golden_key", first, "golden_key notification")
     except Fail as e:
         return f"{key!r}: {e}"
-    if got is None:
-        return f"{key!r}: nvim_input produced no key"
+    got, rest = nv.msgs[index][2]
     if got != key or rest:
         return f"{key!r}: keytrans gives {got!r}" + (f", then {rest}" if rest else "")
     return None
@@ -850,6 +859,7 @@ def cmd_check():
 
     keys, texts = key_expectations()
     with Nvim(["--headless"]) as nv:
+        nv.call("nvim_exec_lua", KEY_SETUP, [])
         key_errors = [f"{where}: {e}" for where, key in keys if (e := check_key(nv, key))]
     print(f"keys: {len(keys) - len(key_errors)}/{len(keys)} key strings round-trip through nvim")
     text_errors = [f"{where}: {e}" for where, original, expect in texts if (e := check_text(expect, original))]
