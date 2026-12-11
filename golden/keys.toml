@@ -97,13 +97,13 @@ mods = []
 expect = "]"
 
 [[key]]
-name = "修飾なしの記号 \\ はそのまま"
+name = "修飾なしの \\ は Bslash と書く。keytrans がそう戻す"
 req = ["R3.3"]
 keycode = 0x2A
 chars = "\\"
 chars_ignoring_mods = "\\"
 mods = []
-expect = "\\"
+expect = "<Bslash>"
 
 [[key]]
 name = "修飾なしの記号 '"
@@ -198,13 +198,13 @@ mods = ["shift"]
 expect = ":"
 
 [[key]]
-name = "Shift と \\ は | のまま"
+name = "Shift と \\ は Bar と書く。S- は付けない"
 req = ["R3.3"]
 keycode = 0x2A
 chars = "|"
 chars_ignoring_mods = "|"
 mods = ["shift"]
-expect = "|"
+expect = "<Bar>"
 
 [[key]]
 name = "Shift と , は <lt>。S- は付けない"
