@@ -24,11 +24,12 @@ golden/
 	layout.toml
 	scale.toml
 	image.toml
+	mouse.toml
 crates/core/tests/golden.rs
 tools/golden/golden.py
 ```
 
-`scenario.toml`、`keys.toml`、`input.toml`、`guifont.toml`、`layout.toml`、`scale.toml`、`image.toml` は手で書く。`NN.msgpack`、`NN.sent.msgpack`、`NN.screen`、`NVIM_VERSION` は `tools/golden/golden.py` が生成する。
+`scenario.toml`、`keys.toml`、`input.toml`、`guifont.toml`、`layout.toml`、`scale.toml`、`image.toml`、`mouse.toml` は手で書く。`NN.msgpack`、`NN.sent.msgpack`、`NN.screen`、`NVIM_VERSION` は `tools/golden/golden.py` が生成する。
 
 ## 実行する
 
@@ -93,7 +94,8 @@ bold = true
 - 手順 0 は GUI の起動と同じ要求を送る。`nvim_set_client_info` でチャンネルの種類を `msgpack-rpc` にして `attributes` に 4 つのキーを入れ、`size` の大きさで `nvim_ui_attach` を `ext_hlstate` 付きで送り、`nvim_get_api_info` でチャンネル番号を得て、`crates/core/src/cmdtype_hook.lua` を `nvim_exec_lua` で入れる。フックの Lua はこのファイルだけに置き、Rust と `golden.py` の両方がこのファイルを読む。`crates/core/src/open.lua` も同じである。
 - 手順 0 の `attributes` は、`neovim_gui_scale = "1"`、`neovim_gui_image = "1"`、`neovim_gui_cell_width = "7"`、`neovim_gui_cell_height = "14"` である。7 × 14 ポイントは、既定のフォントの、表示倍率 2 のセルの大きさである ([D58](decisions.md#d58-画像は自然な大きさを超えずにmipmap-から描く))。
 - 手順 0 の `version` は `{commit = "golden"}` である。`.app` の GUI と同じく、`commit` を持つ形で送る ([GUI のビルド](spec.md#gui-のビルド-r110))。
-- 手順の種類は `input` (`nvim_input`)、`command` (`nvim_command`)、`lua` (`nvim_exec_lua`)、`resize` (`nvim_ui_try_resize`)、`open`、`image_loaded`、`image_failed` のどれか 1 つである。`open` にはパスの配列を書く。`golden.py` は、`crates/core/src/open.lua` とその配列を `nvim_exec_lua` で送る。手順の番号は、起動が 0、最初の `[[step]]` が 1 である。
+- 手順の種類は `input` (`nvim_input`)、`command` (`nvim_command`)、`lua` (`nvim_exec_lua`)、`resize` (`nvim_ui_try_resize`)、`open`、`drop`、`mouse`、`image_loaded`、`image_failed` のどれか 1 つである。`open` と `drop` にはパスの配列を書く。`golden.py` は、`crates/core/src/open.lua` を、`open` なら `"NeovimGuiOpen"` とその配列、`drop` なら `"NeovimGuiDrop"` とその配列を引数にして、`nvim_exec_lua` で送る。手順の番号は、起動が 0、最初の `[[step]]` が 1 である。
+- `mouse` には `{ button = "left", action = "press", modifier = "S-D-", row = 2, col = 3 }` の形の表を書く。`golden.py` は、`nvim_input_mouse(button, action, modifier, 0, row, col)` で送る。値は、[core の公開 API](spec.md#core-の公開-api) の `Request::Mouse` の表にある文字列だけを使う。
 - `image_loaded` には `{ id = 0, width = 280.5, height = 168.0 }` の形の表を、`image_failed` には `{ id = 0, error = "…" }` の形の表を書く。`golden.py` は、どちらも [nvim に送る要求](spec.md#nvim-に送る要求-r21) の表の `nvim_exec_autocmds` で送る。`width` と `height` は小数として送る。
 - nvim は、作業ディレクトリを `/`、`LANG` と `LC_ALL` を `en_US.UTF-8`、XDG のディレクトリと `NVIM_LOG_FILE` を一時ディレクトリにして動かす。
 - 手順は、要求への返事が届き、その後 nvim が 200 ms 何も書かなくなったら終わる。手順 0 は、`nvim_ui_attach` と `nvim_exec_lua` のそれぞれでこれを待つ。`nvim_set_client_info` と `nvim_get_api_info` では返事だけを待つ。`nvim_ui_attach` が届くまで、nvim は要求への返事のほかに何も書かない。nvim 0.12.6 を、各シナリオの起動引数で 3 回ずつ、合わせて 33 回起動して確かめた。`nvim_set_client_info` の返事の後、attach せずに 1 秒待つと、nvim が書いたバイトは 33 回とも 0 だった。全シナリオを 5 回記録したとき、要求から最初の出力までは最大 30.3 ms、手順の中の出力の間隔は最大 18.6 ms だった。200 ms はその 6 倍以上である。
@@ -106,6 +108,7 @@ bold = true
 	- `scale` は、`Ui::hl(row, col)` の [倍率の印](spec.md#倍率の印-r91) を書く。拡大と縮小なら倍率の 100 倍の整数、空きなら `"pad"`、印がなければ `"none"` である。
 	- `image` は真偽値を書き、`Ui::hl(row, col)` の [画像の印](spec.md#画像の印-r105-r106) と比べる。
 	- `piece` は、`Ui::cell(row, col)` の文字列を `image::piece` で読んだ結果を書く。読めれば `Piece` の `id`、`row`、`col`、`cols` の順の整数の配列、`None` なら `"none"` である。
+	- `mouse` と `mousemoveevent` は真偽値を書き、`Ui::mouse` と `Ui::mousemoveevent` と比べる。
 	- `golden.py` は、記録したバイト列を再生した結果が probe と一致することも確かめる。再生器も、[spec.md の core の公開 API](spec.md#core-の公開-api) の規則で属性を読む。たとえば `underdouble` は `underline` として読む。`hl_attr_define` の `info` からは、倍率の印と画像の印を読む。セルの文字列は、[画像の印](spec.md#画像の印-r105-r106) の規則で読む。
 - `[[notification]]` は、その手順の `NN.msgpack` の各メッセージを `image::notification` で読んだ結果を、届いた順に書く。`None` になるメッセージは書かない。`expect` の要素は、`"load ID PATH"` か `"unload ID"` の文字列である。`[[notification]]` のない手順では、結果は空でなければならない。`golden.py` も、記録したバイト列を自分の読み手で読み、`expect` と一致することを確かめる。
 
@@ -116,6 +119,7 @@ expect = ["load 0 /a.png", "unload 12543"]
 ```
 
 - R2.1 で `ext_hlstate` を足すと、手順 0 の `nvim_ui_attach` の引数と、nvim が送る `hl_attr_define` の `info` が変わる。R9.10 で `attributes` を足すと、手順 0 の `nvim_set_client_info` の引数が変わる。そのため、すべてのシナリオを記録し直す。CLAUDE.md の「シナリオを変えたとき」に当たる。R10.1 の属性を足したときも、手順 0 の引数が変わったので、同じく記録し直した。R1.10 で `version` を埋めたときも、同じである。
+- `Open` の引数に pattern を足したので、`open` のシナリオの `NN.sent.msgpack` は変わる。`open` のシナリオは記録し直す。CLAUDE.md の「シナリオを変えたとき」に当たる。
 - `terminal` のシナリオは `laststatus=0` にする。statusline にプロセスの番号が出て、記録のたびに変わるからである。
 - `:confirm` の問い合わせの間、nvim は要求を処理するたびに cmdline を描き直し、問い合わせの文を消す。期待値の問い合わせも要求なので、その描き直しは次の手順の `NN.msgpack` の先頭に入る。描き直しが返事と同じ読み取りで届くか、後の読み取りで届くかは、実行ごとに変わる。どちらでも同じ手順に入るので、記録は変わらない。nvim 0.12.6、40x8、`cmdheight=3` で測った。要求を送った 140 回 (期待値の問い合わせで 60 回、`return 1` だけの Lua で 80 回) のすべてで描き直しが届いた。要求を送らなかった 20 回では、0.5 秒待っても届かなかった。
 - `confirm` のシナリオは `cmdheight=3` にする。問い合わせが cmdline の行に収まらないと、メッセージの上に区切りの行が出る。`screenstring()` はその行を返さず、下のウィンドウの `~` を返す。nvim 0.12.6 で、`cmdheight=1` のときに 1 回確かめた。
@@ -150,7 +154,7 @@ linespace 0
 
 - テストは `NN.sent.msgpack` を `rpc::Decoder` で読み、各要求の msgid を取り出す。`golden.py` は期待値の問い合わせにも msgid を使うので、msgid は手順の番号からは決まらない。
 - 手順 0 では、`SetClientInfo`、`UiAttach`、`GetApiInfo`、`InstallCmdtypeHook` を `rpc::encode` で作り、つなげたものと比べる。`SetClientInfo` のセルの大きさは 7 × 14 で、`commit` は `"golden"` である。`UiAttach` の大きさは `scenario.toml` の `size` である。チャンネル番号は、`00.msgpack` の中の `GetApiInfo` への返事から取る。GUI の起動と同じ手順で取るので、返事の扱いも確かめられる。
-- `input`、`command`、`resize`、`open`、`image_loaded`、`image_failed` の手順では、`Input`、`Command`、`TryResize`、`Open`、`ImageLoaded`、`ImageFailed` を作って比べる。
+- `input`、`command`、`resize`、`open`、`drop`、`mouse`、`image_loaded`、`image_failed` の手順では、`Input`、`Command`、`TryResize`、`Open`、`Drop`、`Mouse`、`ImageLoaded`、`ImageFailed` を作って比べる。`mouse` の手順の `modifier` は、`M-`、`C-`、`S-`、`D-` を読んで `Mods` にする。
 - `lua` の手順は比べない。GUI は任意の Lua を送らないからである。
 
 ### 期待値の出どころ
@@ -191,6 +195,8 @@ linespace 0
 | `scale_marker` | `lua` の手順で、`{bold = true}` の `NeovimGuiScale175`、`NeovimGuiScale085`、`NeovimGuiScalePad` を定義し、extmark で印を付ける。`scale` は 175、85、`"pad"` になる。`NeovimGuiScale049`、`NeovimGuiScale100`、`NeovimGuiScale201`、`NeovimGuiScale85`、`NeovimGuiScale1750` は `"none"` になる。link の `NeovimGuiScale150` と、属性のない `NeovimGuiScale125` も `"none"` になる。Visual で選んでも、`scale` は 175 のままである | R2.1, R9.1, R9.11 |
 | `client_info` | `lua` の手順で、`nvim_list_uis()` の各 UI の `chan` から、`client.attributes` の `neovim_gui_scale`、`neovim_gui_image`、`neovim_gui_cell_width`、`neovim_gui_cell_height` と、`client.version.commit` を読み、バッファの行にする。行は `1`、`1`、`7`、`14`、`golden` になる | R1.10, R9.10, R10.1 |
 | `open` | `NeovimGuiOpen` の autocmd がないとき、画面は変わらない。autocmd を定義した後は、`'`、`"`、`$(…)`、`\|`、`%`、`#`、`*`、日本語、空白を含むパスが、変わらずに `data.paths` に届く。autocmd は届いたパスをバッファの行にする | R8.2, R8.4 |
+| `drop` | `NeovimGuiDrop` の autocmd がないとき、`drop` で画面は変わらない。`NeovimGuiOpen` と `NeovimGuiDrop` の autocmd を定義した後は、`drop` のパスは `NeovimGuiDrop` の autocmd にだけ届き、`open` のパスは `NeovimGuiOpen` の autocmd にだけ届く。各 autocmd は、自分の pattern と届いたパスをバッファの行にする。パスには、`open` と同じ文字を含める | R8.4, R8.5 |
+| `mouse` | 起動の後は、`mouse` が true、`mousemoveevent` が false である。100 行のバッファで、左ボタンの `press` と `release` でカーソルが動く。`wheel` の `down` で画面がスクロールする。`<S-D-LeftMouse>` に対応付けた Lua が、`S-D-` のクリックでバッファの行を書き換える。`:` の cmdline では `mouse` が false になり、`<Esc>` で true に戻る。`mouse=` で false になる。`mousemoveevent` を on にすると true になり、`<MouseMove>` に対応付けた Lua が `move` で動く | R11.1, R11.2, R11.4, R11.6 |
 | `image_marker` | `lua` の手順で、`{bold = true}` の `NeovimGuiImage` を定義し、spec.md の Lua の `cell` で作った文字列を `virt_lines` に置く。印の付いたセルは、`image` が true、`scale` が `"none"` で、`piece` が文字列の 4 つの数になる。各数が 12543 のセルも読める。`NeovimGuiScale175` と `NeovimGuiImage` の両方を付けたセルも、`scale` は `"none"` になる。`NeovimGuiImageX` のセルは、`image` が false になる。結合文字が 7 つのセルと、c が C と等しいセルは、`piece` が `"none"` になる。`NeovimGuiImage` を link にすると、`image` は false になり、両方を付けたセルの `scale` は 175 になる。属性のない `NeovimGuiImage` でも、`image` は false になる | R10.5, R10.6, R10.10 |
 | `image_notify` | `NeovimGuiImage` の autocmd がないとき、`image_loaded` で画面は変わらない。autocmd を定義した後は、`image_loaded` と `image_failed` の `data` が、autocmd の書くバッファの行になる。`lua` の手順で、GUI のチャンネルに load と unload の通知を送る。`[[notification]]` は、`id` が 0 と 12543 の通知、相対パスの load、後ろに余分な引数のある通知を含む。範囲の外の `id`、整数でない `id`、文字列でない `path`、引数の足りない通知は、`None` になる | R10.3, R10.4 |
 
@@ -425,6 +431,98 @@ expect = [1, 2, 3, 4]
 - U+02FF か U+0370 を含む文字列は `"none"` になる。どちらも、結合文字の範囲のすぐ外の文字である。
 - 空文字列と、空白 1 つの文字列は `"none"` になる。
 
+### mouse.toml
+
+`mouse::cell`、`mouse::Pointer`、`mouse::Scroll::wheel` の結果を比べる。期待値は、[spec.md の位置](spec.md#位置-r113)、[ボタン](spec.md#ボタン-r111-r117-r118)、[ポインタの移動](spec.md#ポインタの移動-r114)、[ホイール](spec.md#ホイール-r115) の規則から手で書く。
+
+```toml
+[[cell]]
+name = "2 倍の見出しの空きセルと予約行は、描いた文字のセルになる"
+req = ["R11.3"]
+cell_size = [10, 20]
+scales = { a = 200 }
+rows = [
+	"x       ",
+	"        ",
+	"A B     ",
+]
+marks = [
+	"........",
+	"pppp....",
+	"apap....",
+]
+points = [
+	{ at = [15, 50], expect = [2, 0] },
+	{ at = [25, 30], expect = [2, 2] },
+	{ at = [45, 50], expect = [2, 4] },
+	{ at = [-5, 90], expect = [2, 0] },
+]
+```
+
+- `rows`、`marks`、`scales` は、`scale.toml` と同じ形で grid を書く。テストは、`scale.toml` と同じ通知で `Ui` を作り、`scale::layout` で並びを作る。`scale::layout` の `cell_width` は、`cell_size` の幅である。
+- `cell_size` は、`mouse::cell` に渡すセルの幅と高さのピクセル数である。
+- `points` の `at` は、`mouse::cell` に渡す `x` と `y` である。`expect` は、返る行と列である。
+
+```toml
+[[pointer]]
+name = "押したボタンのドラッグは、セルが変わるたびに送る"
+req = ["R11.2", "R11.4"]
+calls = [
+	{ call = "press left", cell = [1, 1], mouse = true, expect = "press left" },
+	{ call = "drag left", cell = [1, 1], expect = "none" },
+	{ call = "drag left", cell = [1, 2], expect = "drag left" },
+	{ call = "release right", cell = [1, 2], expect = "none" },
+	{ call = "drag left", cell = [2, 2], expect = "drag left" },
+	{ call = "release left", cell = [2, 2], expect = "release left" },
+	{ call = "moved", cell = [2, 3], mouse = true, mousemoveevent = false, expect = "none" },
+]
+```
+
+- `[[pointer]]` は、1 つの `Pointer::new` に、`calls` を順に渡す。
+- `call` は、`"press B"`、`"drag B"`、`"release B"`、`"moved"` のどれかである。`B` は、`left`、`right`、`middle`、`x1`、`x2` のどれかである。
+- `mouse` と `mousemoveevent` を省くと false である。`press` は `mouse` を、`moved` は両方を使う。
+- `expect` は、`"none"` か、返る `Event` を `call` と同じ書き方で書いた文字列である。`Move` は `"move"` と書く。
+
+```toml
+[[scroll]]
+name = "トラックパッドの量は、セル 1 つ分ごとに 1 回になる"
+req = ["R11.5"]
+events = [
+	{ dy = -0.4, precise = true, began = true, expect = "none" },
+	{ dy = -0.7, precise = true, expect = "down 1" },
+	{ dx = 0.2, dy = -1.0, precise = true, expect = "down 1" },
+]
+```
+
+- `[[scroll]]` は、1 つの `Scroll::new` に、`events` を順に `wheel` で渡す。
+- `dx` と `dy` を省くと 0.0、`precise` と `began` を省くと false である。
+- `expect` は、`"none"` か、向きと回数を空白でつないだ文字列である。向きは `up`、`down`、`left`、`right` である。
+
+最低限、次の場面を含める。
+
+- grid の左上、右下、grid の外の 4 方向。grid の外は、いちばん近いセルになる。
+- 拡大の並びの、文字の行のセル、空きセル、予約行のセル。どれも、ポインタの下の文字の区間で列が決まる。
+- 予約行の、最後の文字の区間より右のセル。行は文字の行になり、列は選んだセルの列のままになる。
+- 倍率が 1.5 の並び。文字の区間の左端は、セルの左端と揃わない。
+- 並びの最後の文字の区間の右端より右で、まだ並びのセルの上。列は、選んだセルの列のままになる。
+- 短く切れた並びの、最後の文字がはみ出した列。そのセルが重ねか通常なら、選んだセルのままになる。
+- 予約行の範囲の重ねのセル。補完のメニューのセルは、選んだセルのままになる。
+- 予約行のない並び。文字の行だけが並びになる。
+- マウスのホイールの量。0.3 は 1 回、1.0 は 1 回、2.6 は 3 回になる。向きは符号で決まる。
+- トラックパッドの量を足していく場合。足した値の整数部分の回数になり、残りは次に足される。
+- 足した値と符号の違う量で、足した値が 0 に戻る。
+- `began` で、両方の軸の足した値が 0 に戻る。
+- 縦と横の絶対値が同じなら縦を使い、使わなかった軸の量は捨てる。
+- 縦の量が正なら `up`、横の量が正なら `left` になる。
+- 縦を使った後に横を使い、また縦を使う。使わなかった軸の足した値は残る。
+- トラックパッドの量の間に、マウスのホイールの量が来ても、足した値は変わらない。
+- `mouse` が false の `press` と `moved` は送らず、ボタンも覚えない。その後の同じボタンの `drag` と `release` も送らない。
+- `press` の後に `mouse` が false になっても、そのボタンの `drag` と `release` は送る。
+- 同じセルの `drag` と `moved` は送らない。`press`、`drag`、`release`、`moved` のどれの後でも、最後に送ったセルと比べる。
+- 2 つのボタンを押したまま、それぞれの `drag` と `release` を送る。
+- 押したボタンの `press` がまた来たら、新しい `press` として送る。
+- 押したボタンがある間の `moved` は送らない。`mousemoveevent` が false の `moved` も送らない。
+
 ## crates/app の接続テスト
 
 `crates/app` のテストは、本物の nvim を GUI と同じ経路で起動し、`nvim::spawn` と `Session` だけで動かす。AppKit は使わない。次のコマンドで実行する。
@@ -524,8 +622,17 @@ cargo test -p neovim-gui --test appkit
 		- ウィンドウでは、画像のセルの 2 つの中央が、すぐ上の比べる行の同じ列の中央と同じ色になる (R10.3, R10.7)。2 つの色と、画像の行の列 5 の背景は、どれも違う。
 		- 色は、決まった RGB の値と比べない。ウィンドウの画像の色は、ディスプレイの色の変換を通るからである。同じウィンドウの中の、同じ色で描いたセルと比べる。
 	24. Cmd+u の `<D-u>` は、id 1 の unload を送り、タイトルを `unloaded` にする。タイトルが変わるので、nvim は unload の後に `flush` を送る。ウィンドウでは、画像のセル 2 つのすべての画素が、同じ行の列 5 の背景と同じになる。文字も描かない (R10.4, R10.10)。
-	25. `NSApp` の `terminate:` で、nvim が `confirm qa` の問い合わせを出し、GUI は終わらない。問い合わせの種類は `-` で生のキーを受けるので、テストは `c` のキーを `sendEvent:` で送って取り消す。
-	26. `:set nomod` で変更をなくした後、`terminate:` で nvim が終わり、GUI が終了コード 0 で終わる。
+	25. `0` で、カーソルを行 2、列 0 の `A` に置く。ビューの `mouseDown:` と `mouseUp:` に、`mouseEventWithType:…` で作った左ボタンの `NSEvent` を渡す。`locationInWindow` は、予約行の列 3 のセルの中央である。列 3 は、`B` の右半分の上である。`Ui::cursor` は、行 2、列 2 の `B` になる (R11.1, R11.3)。予約行のセルをそのまま送ると、nvim はカーソルを行の先頭の `A` に置くので、この条件は満たされない。nvim は、`--clean` の既定の `mouse=nvi` で動く。
+	26. `:set mouse=` を打ち、`Ui::mouse` が false になるのを待つ。行 2 の列 0 のセルの中央で、同じようにクリックする。その後に `:set mouse=a` を打ち、`Ui::mouse` が true に戻っても、`Ui::cursor` は `B` のままである (R11.2)。
+	27. `CGEventCreateScrollWheelEvent2` で、行の単位で縦に −3 の量の event を作る。この関数は整数の量しか受け取らないので、`CGEventSetDoubleValueField` で `kCGScrollWheelEventFixedPtDeltaAxis1` を −2.6 にする。`NSEvent` の `eventWithCGEvent:` で、`hasPreciseScrollingDeltas` が false で `scrollingDeltaY` が約 −2.6 の event になる。それをビューの `scrollWheel:` に渡す。`--cmd` で定義した `<ScrollWheelDown>` の対応付けは、呼ばれた回数をタイトルに書く。タイトルは `wheel 3` になる (R11.5)。
+	28. テストは、`NSDraggingInfo` に従う小さなオブジェクトを作り、ビューの `draggingEntered:` と `performDragOperation:` に渡す。オブジェクトの `draggingPasteboard` は、`pasteboardWithUniqueName` で作った pasteboard である。
+		- pasteboard に文字列だけを書くと、`draggingEntered:` は `NSDragOperationNone` を返す (R8.6)。
+		- 一時ディレクトリの `a.txt` と `b.txt` のファイルの URL を書くと、`draggingEntered:` は `NSDragOperationCopy` を返す。`performDragOperation:` は YES を返す。
+		- `--cmd` で定義した `NeovimGuiDrop` の autocmd は、届いたパスのファイル名をつなげて、タイトルを `drop a.txt b.txt` にする (R8.5)。`NeovimGuiOpen` の autocmd は動かない。
+		- `run_inactive` の GUI は、ドロップの後に `activate` も `makeKeyAndOrderFront:` も呼ばない。テストは、ほかの条件と同じく `NSApp.isActive()` が false であることを確かめる。ウィンドウが key にならないので、`FocusGained` の autocmd もタイトルを変えない。
+		- 最後に、pasteboard を `releaseGlobally` で手放す。
+	29. `NSApp` の `terminate:` で、nvim が `confirm qa` の問い合わせを出し、GUI は終わらない。問い合わせの種類は `-` で生のキーを受けるので、テストは `c` のキーを `sendEvent:` で送って取り消す。
+	30. `:set nomod` で変更をなくした後、`terminate:` で nvim が終わり、GUI が終了コード 0 で終わる。
 - 最後の条件より前に GUI が終わると、`atexit` の処理が終了コードを 1 にする。条件を満たさなかったときも、終了コードは 1 である。
 
 ## 手動で確認すること
@@ -563,6 +670,23 @@ cargo test -p neovim-gui --test appkit
 | GUI が動いているときに、Finder で 2 つのファイルを選び、「このアプリケーションで開く」で neovim-gui を選ぶ | init.lua の `NeovimGuiOpen` の autocmd が、2 つのファイルを開く | R8.2 |
 | Dock の GUI のアイコンにファイルをドロップ | init.lua の `NeovimGuiOpen` の autocmd が、ファイルを開く | R8.2 |
 | GUI が動いていないときに、Finder の「このアプリケーションで開く」で neovim-gui を選ぶ | GUI が起動し、init.lua の `NeovimGuiOpen` の autocmd がファイルを開く | R8.3 |
+| Finder で 2 つのファイルを選び、GUI のウィンドウにドロップ | ドラッグ アンド ドロップの間、ポインタに `+` が付く。init.lua の `NeovimGuiDrop` の autocmd に、2 つのパスが届く。`NeovimGuiOpen` の autocmd は動かない。GUI が前面に出て、すぐにキーを打てる。前面に出なければ、[D67](decisions.md#前面に出す) を見直す | R8.5, R8.7 |
+| `:terminal` で Claude Code を動かし、Finder の画像をウィンドウにドロップ | spec.md の例の autocmd がパスを貼り、Claude Code が画像として受け取る | R8.5 |
+| macOS のスクリーンショットのサムネイルを、ウィンドウにドロップ | ファイルの URL を持てば、`NeovimGuiDrop` の autocmd にパスが届く。持たなければ、ポインタに `+` が付かず、何も起こらない。どちらだったかを [D67](decisions.md#ファイルの-url-を持たないドラッグ) に書く | R8.6 |
+| Finder のフォルダをウィンドウにドロップ | `NeovimGuiDrop` の autocmd に、フォルダのパスが届く | R8.6 |
+| ほかのアプリで選んだ文字列を、ウィンドウにドラッグ アンド ドロップ | ポインタに `+` が付かず、ドロップしても何も起こらない | R8.6 |
+| `mouse=` で、クリック、ドラッグ、ホイール | 何も起こらない | R11.2 |
+| `mouse=a` で、文字をクリック | カーソルが、クリックした文字に動く | R11.1, R11.3 |
+| `mouse=a` で、ダブルクリックとトリプルクリック | 単語と行を選ぶ | R11.7 |
+| `mouse=a` で、文字をドラッグし、そのままウィンドウの外まで動かす | Visual モードで、ドラッグした範囲を選ぶ。ウィンドウの外では、grid の端のセルまで選ぶ | R11.1, R11.3, R11.4 |
+| `mouse=a` で、右ボタンと中ボタンを押す | nvim の既定の動作になる。右ボタンでは、grid の中にメニューが出る | R11.1 |
+| `mouse=a` で、Ctrl を押して左クリック | `<C-LeftMouse>` の動作になる。右ボタンのメニューは出ない | R11.1, R11.6 |
+| `mouse=a` で、マウスのホイールを 1 目盛りずつ上下に回す | 1 目盛りで、`mousescroll` の行の数だけスクロールする。向きは、ほかのアプリと同じである | R11.5 |
+| `mouse=a` で、トラックパッドを 2 本指で上下左右に動かし、弾いて離す | 指の動きに合わせてスクロールし、離した後も慣性で少し続く。向きは、ナチュラルスクロールの設定に合う。縦に動かすとき、`nowrap` のバッファは横にスクロールしない | R11.5 |
+| `mouse=a` と `mousemoveevent` で、`<MouseMove>` に対応付けを作り、ポインタを動かす | セルが変わるたびに、対応付けが動く。`nomousemoveevent` では動かない | R11.4 |
+| ほかのアプリを前面にして、GUI のウィンドウの文字をクリック | GUI が前面に出る。カーソルは動かない | R11.8 |
+| `mouse=a` で、ほかのアプリを前面にしたまま、GUI のウィンドウの上でホイールを回す | GUI のウィンドウがスクロールする。GUI は前面に出ない | R11.5 |
+| `mouse=a` の insert で、かなモードの `ka` で preedit を出し、別の行をクリック | preedit は、新しいカーソルの位置に移る。確定すると、その位置に入る | R4.3 |
 
 次の項目は、markdown の見出しに倍率の印を付けるプラグインを使う。参照のプラグインは、別のリポジトリ [gitusp/markdown-style.nvim](https://github.com/gitusp/markdown-style.nvim) にある。`guifont` と `linespace` は普段の値にする。
 
@@ -584,6 +708,7 @@ cargo test -p neovim-gui --test appkit
 | `setlocal spell` で、見出しに綴りの誤りを書く | 波線が見出しの大きさで、誤りの語の下に引かれる | R9.2 |
 | H5 と H6 を見る | 文字が本文より小さく、各文字が自分のセルの中央に描かれる。字の間の広がりが読みにくくないかを見て、[D52](decisions.md#d52-本文より小さい文字はその文字のセルの中に小さく描く) に記録する | R9.11 |
 | H5 と H6 の文字に、normal で `Block` のカーソルを置く | カーソルは 1 セルの大きさで、中の文字は小さいまま描かれる | R9.11 |
+| `mouse=a` で、H1 の見出しの文字の右半分と、その文字の上の予約行をクリック | カーソルは、ポインタの下に描いた文字に動く | R11.3 |
 
 予約行のない見出しの preedit は、H2 の行の 2 つ目の `#` で確かめる。1.5 倍のこの文字は、区間の左端がセルの左端から半セル左にある。区間の左端とセルの左端が一致する文字では、フレームのカーソルが残っても、preedit に隠れて見えない。H1 の 2 倍では、どの文字も一致する。
 
