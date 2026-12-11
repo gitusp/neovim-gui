@@ -158,7 +158,7 @@ grid の番号は `ext_multigrid` を使わないので常に 1 である。ほ�
 
 `grid_line` と `grid_scroll` のうち、grid の外を指す部分は無視する。`grid_line` の行が grid の外なら、何も書かない。右の端を越えるセルは書かない。`grid_scroll` は、範囲のうち grid の中の部分だけを動かす。
 
-全角文字の幅は、nvim が `grid_line` で右半分のセルを空文字列にして伝える。GUI はその幅で描くので (R4.2)、`ambiwidth` と `emoji` は覚えない。
+全角文字の幅は、nvim が `grid_line` で右半分のセルを空文字列にして伝える。GUI はその幅で描くので (R4.2)、`ambiwidth` と `emoji` は覚えない。nvim 0.13.0 は、タイ語の音節 `สำ` と、濁点の付いた半角カナ `ｶﾞ` も、右半分を空文字列にした 2 セルで送る。nvim 0.12.7 は、どちらも 1 セルで送っていた。GUI は、ほかの全角文字と同じく 2 セル分の幅で描く ([D53](decisions.md#nvim-013-で-2-セルに戻った並び))。
 
 redraw のほかに、GUI はフックが送る通知 `[2, "neovim_gui_cmdtype", [cmdtype]]` を扱う。`cmdtype` を覚える。プラグインが送る通知 `neovim_gui_image_load` と `neovim_gui_image_unload` も扱う ([読み込み](#読み込み-r103-r104-r109-r1011))。ほかの通知は無視する。
 
