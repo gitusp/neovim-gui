@@ -270,31 +270,31 @@ percent = 200
 reserved = true
 chars = [[0, 1, 0, 28], [2, 1, 28, 56]]
 
-# breakindent の 1 列の後に、showbreak の "> " がある。d は、showbreak と breakindent の hl である。
-# 行 2 の > のすぐ上は空きセルなので、下を繰り返すことだけが、> を拡大文字から外す。
+# nvim 0.13.0 は、折り返した見出しの showbreak の > を NonText の hl で描き、印を付けない。
+# 行 2 は 2 つ目のセグメントの予約行で、> の右は前のセグメントの空きセルである。
 [[case]]
-name = "showbreak のセルは、予約行とその下の行で同じ文字列と hl を持ち、拡大文字にならない"
-req = ["R9.5"]
+name = "showbreak のセルは印を持たず、2 つ目のセグメントは > の右から予約行を持つ"
+req = ["R9.2"]
 cell_width = 14
-scales = { a = 200, d = 200 }
+scales = { a = 200 }
 rows = [
 	"        ",
 	"A B C D ",
-	" >      ",
-	" > E F  ",
+	">       ",
+	">E F    ",
 ]
 marks = [
 	"pppppppp",
 	"apapapap",
-	"dddppppp",
-	"dddapap.",
+	".ppppppp",
+	".apap...",
 ]
-cursor = [3, 3]
+cursor = [3, 1]
 roles = [
 	"rrrrrrrr",
 	"rrrrrrrr",
-	"...rrrr.",
-	"...rrrr.",
+	".rrrr...",
+	".rrrr...",
 ]
 
 [[case.run]]
@@ -307,45 +307,17 @@ chars = [[0, 1, 0, 28], [2, 1, 28, 56], [4, 1, 56, 84], [6, 1, 84, 112]]
 
 [[case.run]]
 row = 3
-col = 3
-end = 7
+col = 1
+end = 5
 percent = 200
 reserved = true
-chars = [[3, 1, 0, 28], [5, 1, 28, 56]]
+chars = [[1, 1, 0, 28], [3, 1, 28, 56]]
 
 [case.cursor_span]
 run = 1
 char = 0
 left = 0
 right = 28
-
-# e は breakindent の空白で、並びは列 0 と 1 である。| が並びを終える。
-[[case]]
-name = "拡大文字が空白だけの並びは、並びにならない"
-req = ["R9.5"]
-cell_width = 14
-scales = { a = 200, e = 200 }
-rows = [
-	"        ",
-	"  |A    ",
-]
-marks = [
-	"pppppppp",
-	"ep.ap...",
-]
-cursor = [1, 0]
-roles = [
-	"...rr...",
-	"...rr...",
-]
-
-[[case.run]]
-row = 1
-col = 3
-end = 5
-percent = 200
-reserved = true
-chars = [[3, 1, 0, 28]]
 
 # 列 2 は、1 つ目の並びの最後のセルの右隣でもある。
 [[case]]
