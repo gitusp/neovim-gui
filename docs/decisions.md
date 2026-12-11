@@ -152,6 +152,33 @@ cmdline のモードで IME を通すのは、種類が `/`、`?`、`@` のと�
 
 cmdline に入る前のモードの経路を `Input` が覚えても、正しくなるのは `<C-r>=` だけである。`<C-r>=` は insert から直接 cmdline に入るので、覚える経路は IME になる。`<C-o>` を押すと、nvim は `:` より前に `mode_change normal` を送るので、覚える経路は生になる。nvim 0.12.6 で、`<C-r>=` のモードの並びを 3 回、`<C-o>:` の並びを 1 回確かめた。1 つの場面のために状態を足すことはしない。経路を間違えたキーは、ascii の文字として nvim に届く。preedit になって破棄されることはない。
 
+### nvim 0.13 の Ex モード
+
+nvim 0.13.0 では、Ex モードは cmdwin になった (news.txt)。`:exmode` か `1q:` で入る。コマンドの行は、`[Ex mode]` のバッファに insert で打つ。`gQ` は multicursor の操作になり、Ex モードに入らない。
+
+2026-12-11 に、Apple M2 Pro (Mac14,12)、macOS 27.0.1 で確かめた。nvim は、Homebrew の 0.13.0 と、公式の release の 0.12.7 (macOS arm64) である。
+
+- `crates/core` の `Input` を本物の nvim で動かす一時的な接続テストを書いた。テストは `Session` で 80x8 で attach し、フックを入れる。コミットしていない。
+- 各操作のキーを `Session::send_keys` で送り、0.4 秒待ってから、修飾キーのない `j` の経路を `Input` に聞いた。
+- 各版で 3 回動かし、3 回とも同じだった。
+
+| 版 | 操作 | モード名 | 種類 | `j` の経路 |
+|---|---|---|---|---|
+| 0.12.7 | `gQ` | `cmdline_normal` | `:` | 生 |
+| 0.12.7 | Ex モードで `echo 1<CR>` | `cmdline_normal` | `:` | 生 |
+| 0.12.7 | Ex モードで `visual<CR>` | `normal` | 空文字列 | 生 |
+| 0.13.0 | `:exmode<CR>` | `insert` | 空文字列 | IME |
+| 0.13.0 | Ex モードで `echo 1<CR>` | `insert` | 空文字列 | IME |
+| 0.13.0 | Ex モードで `<Esc>` | `normal` | 空文字列 | 生 |
+| 0.13.0 | `1q:` | `insert` | 空文字列 | IME |
+| 0.13.0 | `gQ` | `normal` | 空文字列 | 生 |
+
+- 0.13.0 の Ex モードでは、`CmdlineEnter` は起きなかった。種類は、入る前の空文字列のままだった。
+- 0.13.0 の Ex モードで `echo 1<CR>` を打つと、nvim はその行を実行し、insert のまま次の行に移った。
+- 40 列の grid で `1q:` を打つと、「Entering Ex mode.」の案内が 2 行になり、hit-enter の問い合わせで止まった (1 回)。80 列では止まらなかった。
+
+GUI は、Ex モードのバッファを見分けない。経路は、ほかのバッファと同じく、モード名で決まる。かなモードの IME で Ex モードを使うと、打ったコマンドが変換に入る。見分けるには、モード名のほかに、今の窓が cmdwin かどうかを nvim から受け取る仕組みが要る。[D66](#d66-float-がカーソルを覆うときの-replace-も届いたモード名のとおりに扱う) と同じく、nvim が送らない情報を GUI の仕組みで補うことはしない。[philosophy.md の原則](philosophy.md#原則) の 5 に合わせ、実際に困る場面に出会ったら、検討し直す。
+
 ## D8 見た目は init.lua の guifont と linespace で決める
 
 `guifont` と `linespace` は、変わると `option_set` で GUI に届く。nvim のドキュメントは、`guifont` の `hN` を高さ、`wN` を幅と定めている。

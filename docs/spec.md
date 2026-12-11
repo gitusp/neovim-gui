@@ -236,6 +236,8 @@ enum CursorShape {
 - GUI はこの `replace` を直さない。本当の Replace モードとモード名も `mode_idx` も同じなので、GUI は見分けられない ([D66](decisions.md#d66-float-がカーソルを覆うときの-replace-も届いたモード名のとおりに扱う))。
 - insert で `<C-o>` を押すと、モードは `normal` になり、1 つのコマンドの後で `insert` に戻る。その間のキーは生で送る。IME の状態は変わらない。
 - `:` のコマンドラインは生のキーで打つので、IME がかなモードのままでも `:w` が打てる。`/`、`?`、`input()` は IME を通すので、日本語を入力できる。
+- nvim 0.13.0 の Ex モード (`:exmode`、`1q:`) は cmdwin である。コマンドの行は、`[Ex mode]` のバッファに insert で打つ。モード名は `insert` なので、キーは IME に通す。かなモードの IME では、Ex モードで打つコマンドが変換に入る。
+- nvim 0.12.7 の Ex モード (`gQ`) は、`:` の cmdline だった。キーは生で届いた。0.13.0 の `gQ` は multicursor の操作で、Ex モードに入らない ([D7](decisions.md#nvim-013-の-ex-モード))。
 - `confirm qa` の問い合わせも生のキーで受けるので、IME がかなモードのままでも `y`、`n`、`c` で答えられる。
 - cmdline を出てから `mode_change` が届くまでの間は、モード名が cmdline のままで、種類が空文字列になる。その間のキーは生で送るので、`:` のコマンドを実行している間に打ったキーは IME に渡らない ([D7](decisions.md#cmdline-を出てから-mode_change-が届くまで))。
 - 表で IME になるキーでも、preedit がないときの `<Esc>` (keyCode 0x35) は生で送る。修飾キーは問わない。macSKK が `insertText` で確定する ESC は、ビューに届かないからである ([D22](decisions.md#d22-preedit-のない-esc-は-ime-に通さない))。preedit があるときの `<Esc>` は IME に通し、未確定の文字列の扱いを IME に任せる。
