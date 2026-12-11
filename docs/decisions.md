@@ -3122,6 +3122,170 @@ sokki も、システムの書き換えに頼らず、変換中の文節を自�
 - 属性の `NSUnderline` が 2 の文字を強調する。▽ の間も全体が 2 なので、▽ の全体が強調される。
 - 変換中の文節の下線を太くする。下線は細いので、太さの違いは反転より見分けにくいと判断した。
 
+## D66 フックの autocmd が起きない cmdline は、prepare handle で見つける
+
+GitHub issue #147 で、`nested` のない autocmd の中で開いた `input()` に、cmdline の種類が届かないと報告があった。そのような cmdline では、フックの `CmdlineEnter` と `CmdlineLeave` が起きない。GUI は入る前の種類を持ち続ける。種類が空文字列なら経路は生になり、そのプロンプトでは日本語を打てない。
+
+フックは、libuv の prepare handle の関数で nvim のモードを見る。フックが種類を送っていない cmdline に入ったときだけ、`getcmdtype()` を送る関数を `vim.schedule` で予約する。出たときは、その場で空文字列を送る ([cmdline の種類](spec.md#cmdline-の種類))。
+
+### 3 つのフックを比べた
+
+2026-12-11 に、Apple M2 Pro (Mac14,12)、macOS 27.0.1、nvim 0.12.7 で確かめた。nvim は `--embed --clean -n -i NONE` で起動し、`tools/golden/golden.py` の `Nvim` で 40x8 に attach した。入力は `nvim_input` で送り、nvim が 0.2 秒静かになるまで待った。比べるスクリプトは一時的なもので、コミットしていない。
+
+比べたのは次の 3 つである。
+
+- 前のフック。`CmdlineEnter` と `CmdlineLeave` だけを使う。
+- `vim.on_key` のフック。キーのたびに、`getcmdtype()` を確かめ直す関数を `vim.schedule` で予約する。issue #147 が挙げた案である。
+- 今のフック。
+
+`BufWritePre` の autocmd で `input()` を呼び、次の順に打った。各フックで 1 回確かめた。
+
+| 打ったキー | nvim の種類 | 前のフック | `vim.on_key` のフック | 今のフック |
+|---|---|---|---|---|
+| `:w x.txt<CR>` | `@` | `""` | `@` | `@` |
+| `abc<Left>` | `@` | `""` | `@` | `@` |
+| `<CR>` | `""` | `""` | `""` | `""` |
+
+同じ機械と nvim で、`:confirm` の問い合わせの文が消えるかを数えた。nvim は `--cmd 'set cmdheight=3'` を足して起動した。変更のあるバッファで問い合わせを開き、0.5 秒読み続けた。GUI が描く画面を redraw のバイト列から作り、最後の画面に `Save changes to "Untitled"?` の行がない回数を数えた。開き方とフックの組ごとに、10 回動かした。
+
+| 問い合わせの開き方 | 前のフック | `vim.on_key` のフック | 今のフック |
+|---|---|---|---|
+| `nvim_input` で `:confirm qa<CR>` | 10 回中 0 回 | 10 回中 10 回 | 10 回中 0 回 |
+| `nvim_command` で `confirm qa`。GUI の閉じる操作と同じ経路である | 10 回中 0 回 | 10 回中 0 回 | 10 回中 0 回 |
+| `nvim_input` で `Aab<C-o>:confirm qa<CR>` | 10 回中 0 回 | 10 回中 10 回 | 10 回中 0 回 |
+| `nvim_input` で `/cha<CR>:confirm qa<CR>` | 10 回中 0 回 | 10 回中 10 回 | 10 回中 0 回 |
+
+- nvim 0.12.7 の `src/nvim/ex_getln.c` は、cmdline で `K_EVENT` を処理した後、最後に描いたものが cmdline でなければ `redrawcmdline()` を呼ぶ。予約した関数も `K_EVENT` で動く。
+- 問い合わせの文はメッセージとして描くので、描き直すと消える。要求で消えることは、[testing.md の scenario.toml](testing.md#scenariotoml) に書いた。
+- `vim.on_key` のフックでは、問い合わせを開く `<CR>` が予約する。予約した関数は、問い合わせが入力を待つときに動く。
+- `nvim_command` の行では、キーを打たないので、`vim.on_key` の関数は動かない。
+- 今のフックは、フックの autocmd が見ている問い合わせでは予約しない。
+
+### prepare handle
+
+prepare handle の関数は、nvim が libuv のループを回すたびに、I/O を待つ前に動く。nvim が入力を待つときにも、`os_breakcheck` で割り込みを確かめるときにも動く。
+
+- 関数は fast callback なので、`getcmdtype()` のような Vimscript の関数を呼べない。呼べるのは、`nvim_get_mode()` のような fast の API と、`vim.rpcnotify` と `vim.schedule` である。
+- そこで、関数はモードだけを見る。種類は、予約した関数が読む。
+- 予約した関数は、nvim が次にイベントを処理するときに動く。cmdline に入ったときに予約した場合、予約した関数は、その cmdline が入力を待つときに動く。
+- cmdline を出たことも、モードで分かる。種類は空文字列なので、関数はその場で送り、予約しない。
+- `nvim_get_mode()` の `blocking` は使えなかった。nvim 0.12.7 の `src/nvim/os/input.c` は、`main_loop.events` を処理しない待ち方のときだけ `blocking` を true にする。cmdline の待ち方は `main_loop.events` を処理する。
+- 上の `:w x.txt<CR>` で 1 回確かめた。prepare handle の関数から見た `blocking` は、42 回のすべてで false だった。
+
+### CmdlineLeave の後
+
+フックの `CmdlineLeave` が `stack` を空にした後も、nvim はしばらく cmdline のモードにいる。フックより後に定義された `CmdlineLeave` の autocmd を動かすからである。遅延読み込みのプラグインの autocmd は、フックより後に定義される。
+
+その autocmd が libuv のループを回すと、prepare handle の関数は、モードが `c` で `stack` が空の状態を見る。`leaving` のないフックでは、関数はそこで予約した。同じ機械と nvim で確かめた。
+
+| 場面 | 前のフック | `leaving` のないフック | 今のフック |
+|---|---|---|---|
+| `CmdlineLeave` の autocmd で `sleep 20m` を実行する。`/cha<CR>` を打つ。届いた種類 | `/`、`""` | `/`、`""`、`/`、`""` | `/`、`""` |
+| `CmdlineLeave` の autocmd で `system('true')` を呼ぶ。`cmdheight=3` で `:confirm qa<CR>` を打つ。問い合わせの文が残った回数 | 5 回中 5 回 | 5 回中 0 回 | 5 回中 5 回 |
+
+- 1 行目では、`sleep` が予約した関数を動かし、関数は出ていく `/` を送った。コマンドを実行している間、GUI の経路は IME になる。
+- 2 行目では、`system()` は予約した関数を動かさない。予約した関数は、問い合わせの中で動いた。
+- 今のフックは、`CmdlineLeave` で `stack` が空になると `leaving` を true にし、`ModeChanged` でモードが `c` で始まらなくなると false に戻す。`leaving` が true の間、関数は確かめない。
+- `ModeChanged` は、コマンドを実行する前に起きる。`:w x.txt<CR>` の `BufWritePre` が開く `input()` にも、今のフックは `@` を送った。上の 1 つ目の表である。
+
+### 確かめた場面
+
+同じ機械と nvim で、ほかの場面を確かめた。各場面で 1 回確かめた。`x` は `BufWriteCmd` の autocmd のパターンで、ファイルは書かない。
+
+| 場面 | nvim の種類 | 前のフック | 今のフック |
+|---|---|---|---|
+| `InsertLeave` の autocmd で `input()` を呼び、`ia<Esc>` を打つ | `@` | `""` | `@` |
+| `TextChanged` の autocmd で `input()` を呼び、`ix<Esc>` を打つ | `@` | `""` | `@` |
+| `BufWriteCmd` の autocmd で `input()` を呼び、`:w x<CR>` を打ち、`<Esc>` で出る | `""` | `""` | `""` |
+| フックを入れる前に、`:call input('x: ')<CR>` で入る | `@` | `""` | `@` |
+| `BufWriteCmd` の autocmd で `confirm()` を呼び、`:w x<CR>` を打つ | `-` | `""` | `""` |
+| `BufWriteCmd` の autocmd で `input()` と `confirm()` を続けて呼ぶ。`:w x<CR>` を打ち、`input()` で `abc<CR>` を打つ | `-` | `""` | `""` |
+| `:` の中で、`nested` のない `CmdlineChanged` の autocmd が `input()` を開く | `@` | `:` | `:` |
+| `/` の中で、`nested` のない `CmdlineChanged` の autocmd が `input()` を開く | `@` | `/` | `/` |
+| `BufWriteCmd` の autocmd で `input()` を呼び、`:w x<CR>` の後に `<C-r>=` を打つ | `=` | `""` | `@` |
+
+- `confirm()` を開く 2 つの場面では、どちらのフックでも問い合わせの文が残った。`cmdheight=3` で 0.5 秒読み続けて確かめた。
+- `confirm()` の間、`nvim_get_mode()` のモードは `r?` である。今のフックは予約しないので、種類は空文字列のままである。経路は、`-` と同じく生である。
+- 最後の 3 行は直していない。GUI が種類を知っている cmdline の中では、関数は確かめない。fast callback からは、種類も cmdline の深さも読めないので、内側の cmdline に入ったことが分からない。
+- 外が `/` なら、どちらの種類でも経路は IME である。外が `:` なら経路は生になり、そのプロンプトでは日本語を打てない。
+- 最後の行では、前のフックの経路は、`=` と同じく生だった。今のフックでは、式のキーが IME に渡る。
+
+先打ちでも確かめた。`BufWriteCmd` の autocmd で `input()` を呼び、変更のあるバッファで、`:w x<CR>abc<CR>:confirm qa<CR>` を 1 回の `nvim_input` で送った。`cmdheight=3` で 0.5 秒読み続け、`Save changes to "x"?` の行が最後の画面に残った回数を数えた。
+
+| フック | 問い合わせの文が残った回数 |
+|---|---|
+| 前のフック | 10 回中 10 回 |
+| 今のフック | 10 回中 0 回 |
+
+- `input()` は先打ちで閉じるので、nvim はその中で入力を待たない。`input()` の中で予約した関数は、動かずに残る。
+- 予約した関数を調べる版で 3 回確かめた。3 回とも、予約した関数は、モードが `r?` で種類が `-` のときに 1 回だけ動いた。問い合わせの中である。
+- `vim.schedule` の予約は取り消せない。fast callback からは、先打ちが残っているかも分からない。そのため、直していない。
+
+### 消えるメッセージ
+
+予約した関数が動くと、cmdline の前に出たメッセージが消える。同じ機械と nvim で、`cmdheight=3` にして、各場面で 1 回確かめた。0.4 秒読み続けた後の画面の下の行を比べた。
+
+| 場面 | 前のフック | 今のフック |
+|---|---|---|
+| `BufWriteCmd` の autocmd で `echo 'hello' \| call input('name: ')` を呼ぶ | `hello` が残る | `hello` が消える |
+| `BufWriteCmd` の autocmd で `input("line1\nname: ")` を呼ぶ | `line1` が残る | `line1` が消える |
+| 上の 2 つの場面の後に、`nvim_eval` の要求を 1 つ送る | どちらも消える | どちらも消える |
+| フックの autocmd が見ている `:echo 'hello' \| call input('name: ')<CR>` | `hello` が残る | `hello` が残る |
+| フックの autocmd が見ている `:echo 'hello' \| call input('name: ')<CR>` の後に、`nvim_eval` の要求を 1 つ送る | `hello` が消える | `hello` が消える |
+
+- 前のフックでも、nvim が要求を処理すると消える。GUI は、ウィンドウのフォーカスが変わるたびに `nvim_ui_set_focus` を送る。
+- 今のフックでは、フックの autocmd が起きない cmdline に入ると、すぐに消える。
+- メッセージのない `input()` では、予約した関数の後に redraw は届かなかった。下の遅れの 10 回で確かめた。
+
+### 通知の遅れ
+
+予約した関数の通知は、cmdline を描いた `flush` の後に届く。同じ機械と nvim で、10 回測った。`BufWriteCmd` の autocmd で `input()` を呼び、`:w x<CR>` を 1 回の `nvim_input` で送った。時刻は、Python がバイト列を読んだときに取った。
+
+- 10 回とも、`flush` は通知より前に 2 回届いた。
+- 10 回とも、通知は最後の `flush` と同じ読み取りで届いた。
+- その間に打ったキーは、前の種類の経路で送る。人は、プロンプトが出てからキーを打つ。
+
+### 重さ
+
+同じ機械と nvim で測った。測り始めの load average は 1.33 だった。コアは 10 個である。
+
+prepare handle の関数が動いた回数を、各場面で 1 回数えた。
+
+| 場面 | 回数 |
+|---|---|
+| insert で `あ` を 1 つずつ 200 回送る。送るたびに、回数を読む要求も 1 回送る | 2625 回 |
+| `aaaa` が 200000 行あるバッファで `:%s/a/b/g` を実行する | 4174 回 |
+| 何もせずに 5 秒待つ | 3 回 |
+
+1 回の重さは、`nvim_get_mode()` だけを呼ぶ prepare handle を 1000 個足して測った。上の `:%s/a/b/g` の時間を、足さない場合と 5 回ずつ交互に測った。この測定だけは、別の時刻に行った。そのときの load average は 2.19 だった。
+
+| prepare handle | 中央値 | 範囲 |
+|---|---|---|
+| 足さない | 364.3 ms | 354.7–367.4 ms |
+| 1000 個足す | 1014.7 ms | 1000.7–1024.8 ms |
+
+- 差の 650.4 ms を、1000 個と 4174 回で割ると、1 回あたり 0.156 µs になる。関数を呼び出す時間と、`nvim_get_mode()` の時間を含む。
+- insert の場面では、`あ` の送信 1 回と回数を読む要求 1 回あたり、約 13 回動く。約 2 µs である。
+- `:%s/a/b/g` では、4174 回で約 0.65 ms である。
+
+前のフックと今のフックで、同じ `:%s/a/b/g` の時間を 7 回ずつ交互に測った。
+
+| フック | 中央値 | 範囲 |
+|---|---|---|
+| 前のフック | 359.3 ms | 351.9–362.3 ms |
+| 今のフック | 354.7 ms | 341.8–363.8 ms |
+
+- 今のフックの中央値は、前のフックより 4.6 ms 短い。2 つの範囲は重なっている。測れる差はなかった。
+- 時間の大半は、置き換えそのものにかかる。
+
+### 採らなかった案
+
+- `vim.on_key` で、キーのたびに予約する。上のとおり、問い合わせの文が消える。
+- cmdline を出たときも予約し、予約した関数で `getcmdtype()` を送る。`BufWriteCmd` の autocmd で `input()` と `confirm()` を続けて呼ぶと、予約した関数が `confirm()` の問い合わせの中で動き、文が消えた。1 回確かめた。
+- GUI が、種類が空文字列のときに cmdline の `mode_change` を受け取ったら、`getcmdtype()` を要求する。`nested` のない autocmd が `confirm()` を開いたときも、`mode_change` は `cmdline_normal` で、種類は空文字列だった。1 回確かめた。その要求で、問い合わせの文が消える。種類の扱いも、フックと GUI の 2 か所に分かれる。
+- フックの autocmd が起きない cmdline の種類を、`@` と決める。fast callback からは種類が読めず、その cmdline が `input()` だとは限らない。
+- `leaving` の代わりに、prepare handle の関数がモードの `c` 以外を見たときに、確かめるのを再開する。上の `:w x.txt<CR>` で、関数が見たモードを 1 回記録した。`:` を出てから `input()` が入力を待つまでの間に、関数はモードの `c` 以外を 1 回も見なかった。この案では、`input()` に種類が届かない。
+
 ## 出典
 
 - [winit PR #4374](https://github.com/rust-windowing/winit/pull/4374)
@@ -3165,3 +3329,6 @@ sokki も、システムの書き換えに頼らず、変換中の文節を自�
 - [Neovim issue #32539](https://github.com/neovim/neovim/issues/32539)
 - [Neovim PR #40197](https://github.com/neovim/neovim/pull/40197)
 - [github-markdown-css](https://github.com/sindresorhus/github-markdown-css)
+- [Neovim src/nvim/ex_getln.c (v0.12.7)](https://github.com/neovim/neovim/blob/v0.12.7/src/nvim/ex_getln.c)
+- [Neovim src/nvim/os/input.c (v0.12.7)](https://github.com/neovim/neovim/blob/v0.12.7/src/nvim/os/input.c)
+- [Neovim runtime/doc/lua.txt (v0.12.7)](https://github.com/neovim/neovim/blob/v0.12.7/runtime/doc/lua.txt)

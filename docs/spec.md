@@ -243,27 +243,60 @@ enum CursorShape {
 local chan = ...
 local group = vim.api.nvim_create_augroup("neovim_gui", {})
 local stack = {}
+local sent = ""
+local leaving = false
+local function send(cmdtype)
+	sent = cmdtype
+	vim.rpcnotify(chan, "neovim_gui_cmdtype", cmdtype)
+end
 vim.api.nvim_create_autocmd("CmdlineEnter", {
 	group = group,
 	callback = function()
 		stack[#stack + 1] = vim.v.event.cmdtype
-		vim.rpcnotify(chan, "neovim_gui_cmdtype", stack[#stack])
+		send(stack[#stack])
 	end,
 })
 vim.api.nvim_create_autocmd("CmdlineLeave", {
 	group = group,
 	callback = function()
 		stack[#stack] = nil
-		vim.rpcnotify(chan, "neovim_gui_cmdtype", stack[#stack] or "")
+		leaving = #stack == 0
+		send(stack[#stack] or "")
 	end,
 })
+vim.api.nvim_create_autocmd("ModeChanged", {
+	group = group,
+	callback = function()
+		if vim.v.event.new_mode:sub(1, 1) ~= "c" then
+			leaving = false
+		end
+	end,
+})
+local scheduled = false
+vim.uv.new_prepare():start(function()
+	if scheduled or leaving or #stack > 0 then
+		return
+	end
+	if vim.api.nvim_get_mode().mode:sub(1, 1) ~= "c" then
+		if sent ~= "" then
+			send("")
+		end
+	elseif sent == "" then
+		scheduled = true
+		vim.schedule(function()
+			scheduled = false
+			local cmdtype = vim.fn.getcmdtype()
+			if cmdtype ~= sent then
+				send(cmdtype)
+			end
+		end)
+	end
+end)
 ```
 
-- 通知は、同じ操作の `mode_change` より前に届く。`:`、`/`、`?`、`<C-o>:`、`input()` で確認した。
+- `CmdlineEnter` と `CmdlineLeave` の通知は、同じ操作の `mode_change` より前に届く。`:`、`/`、`?`、`<C-o>:`、`input()` で確認した。
 - `<C-r>=` のように cmdline の中で別の cmdline に入ると、通知は内側の種類を送り、出ると外側の種類に戻す。
-- nvim は、コマンドを実行する前に `CmdlineLeave` を起こす。フックはそこで種類を空文字列にして知らせる。`mode_change` は、nvim が次に `flush` するまで届かない。その間、モード名は cmdline のままで、種類は空文字列である ([D7](decisions.md#cmdline-を出てから-mode_change-が届くまで))。
-- フックが入る前に cmdline に入った場合も、種類は空文字列である。どちらの場合も、生のキーで送る。
-- `nested` のない autocmd の中で開いた cmdline では、フックの autocmd が 1 つも起きない。Vim の autocmd は、`nested` がなければ、中のコマンドが起こすイベントを起こさない。`nested` は外の autocmd の設定なので、フックの側では変えられない。その cmdline の間、GUI は入る前の種類を持ち続ける。たとえば `:w` の `BufWritePre` の autocmd が `input()` を開くと、種類は空文字列のままで、キーは生で届く。そのプロンプトでは、日本語を打てない。nvim 0.12.7 で 3 回確かめた。この制限は直していない (issue #147)。
+- nvim は、コマンドを実行する前に `CmdlineLeave` を起こす。フックはそこで種類を空文字列にして知らせる。`mode_change` は、nvim が次に `flush` するまで届かない。その間、モード名は cmdline のままで、種類は空文字列である。その間のキーは生で送る ([D7](decisions.md#cmdline-を出てから-mode_change-が届くまで))。
 
 | 種類 | 意味 | 経路 |
 |---|---|---|
@@ -273,12 +306,35 @@ vim.api.nvim_create_autocmd("CmdlineLeave", {
 | `/`, `?` | 検索 | IME |
 | `@` | `input()` | IME |
 | `-` | `:insert` と `:append`。`confirm qa` などの `:confirm` と `confirm()` の問い合わせ | 生 |
-| 空文字列 | cmdline を出てから `mode_change` が届くまでの間。フックが入る前の cmdline | 生 |
+| 空文字列 | cmdline を出てから `mode_change` が届くまでの間。フックの autocmd が起きない cmdline に入ってから、予約した関数が種類を送るまでの間 | 生 |
 
 - nvim 0.12.6 では、`confirm qa` の問い合わせも種類が `-` になる。AppKit テストと、redraw のゴールデンの `confirm` シナリオで確かめる。
 - `confirm()` の問い合わせも、種類が `-` になる。nvim 0.12.6 で 1 回確かめた。
 - 問い合わせに答えるキーは生で届く。かなモードの macSKK でも、`y`、`n`、`c` で答えられる。
 - その代わり、`:insert` と `:append` では日本語を入力できない ([D7](decisions.md#d7--は生のキー検索は-ime-を通し入力ソースは切り替えない))。
+
+`nested` のない autocmd の中で開いた cmdline では、フックの autocmd が 1 つも起きない。Vim の autocmd は、`nested` がなければ、中のコマンドが起こすイベントを起こさない。`nested` は外の autocmd の設定なので、フックの側では変えられない。たとえば `:w` の `BufWritePre` の autocmd が `input()` を開いても、`CmdlineEnter` と `CmdlineLeave` は起きない。
+
+フックは、libuv の prepare handle で、その cmdline に入ったことと出たことを知る ([D66](decisions.md#d66-フックの-autocmd-が起きない-cmdline-はprepare-handle-で見つける))。
+
+- prepare handle の関数は、nvim が libuv のループを回すたびに、I/O を待つ前に動く。nvim が入力を待つときにも、`os_breakcheck` で割り込みを確かめるときにも動く。
+- 関数は、`stack` が空で、`leaving` が false のときだけ確かめる。`stack` が空でなければ、フックの autocmd が種類を知っている。
+- `leaving` は、`CmdlineLeave` で `stack` が空になってから、`ModeChanged` でモードが `c` で始まらなくなるまでの間だけ true になる。その間、nvim はまだ cmdline のモードで、フックより後に定義された `CmdlineLeave` の autocmd を動かしている。
+- その autocmd が `system()` などで libuv のループを回しても、関数は予約しない。予約すると、予約した関数が出ていく cmdline の種類を送ったり、次の `:confirm` の問い合わせの中で動いたりする。
+- `nvim_get_mode()` のモードが `c` で始まり、最後に送った種類の `sent` が空文字列なら、フックが種類を送っていない cmdline の中にいる。フックの autocmd が起きない cmdline と、フックが入る前に入った cmdline が、これに当たる。関数は、`getcmdtype()` を送る関数を `vim.schedule` で予約する。
+- 関数は fast callback なので、`getcmdtype()` を呼べない。予約した関数は、nvim が次にイベントを処理するときに動く。cmdline に入ったときに予約した場合、予約した関数は、その cmdline が入力を待つときに動く。
+- モードが `c` で始まらず、`sent` が空文字列でなければ、その cmdline を出ている。関数は、その場で空文字列を送る。`vim.rpcnotify` は fast callback の中でも使える。
+- 予約した関数の通知は、cmdline を描いた `flush` の後に届く。遅れは [D66 の通知の遅れ](decisions.md#通知の遅れ) にある。その間に打ったキーは、前の種類の経路で送る。
+- 予約した関数が動くと、nvim は cmdline を描き直すことがある。そのとき、cmdline の前に出たメッセージと、複数行のプロンプトの上の行が消える。nvim が要求を処理したときも、同じように消える ([D66 の消えるメッセージ](decisions.md#消えるメッセージ))。
+- フックの autocmd が見ている `:confirm` の問い合わせでは、関数は予約しない。
+
+次の場合、GUI の種類は nvim の種類と違うか、問い合わせの文が消える。どれも nvim 0.12.7 で確かめた ([D66 の確かめた場面](decisions.md#確かめた場面))。
+
+- GUI が種類を知っている cmdline の中で、フックの autocmd が起きない cmdline に入ると、GUI は外の種類を持ち続ける。fast callback からは、種類も cmdline の深さも読めないからである。
+- たとえば、`:` の中で `nested` のない `CmdlineChanged` の autocmd が `input()` を開くと、種類は `:` のままである。キーは生で届き、そのプロンプトでは日本語を打てない。外が `/` なら、どちらの種類でも経路は IME である。
+- フックの autocmd が起きない `input()` の中で `<C-r>=` を押すと、種類は `@` のままである。式のキーは IME に渡る。
+- `nested` のない autocmd が `confirm()` を開くと、モードは `r?` なので、種類は空文字列のままである。nvim の種類は `-` だが、どちらでも経路は生である。
+- フックの autocmd が起きない cmdline が先打ちだけで閉じると、予約した関数は動かずに残る。同じ先打ちが続けて `:confirm` の問い合わせを開くと、予約した関数は問い合わせの中で動き、問い合わせの文を消す。たとえば、`:w x<CR>abc<CR>:confirm qa<CR>` を 1 回の `nvim_input` で送った場合である。`vim.schedule` の予約は取り消せないので、直していない。
 
 ### IME を通すときの扱い (R3.4–R3.8)
 
