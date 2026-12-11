@@ -8,10 +8,6 @@ use neovim_gui_core::ui::{Ui, flushes};
 use crate::image::{Images, Loaded, Loader};
 use crate::nvim::Nvim;
 
-/// How many times `follow_window` sends the window's size again until the size changes, the GUI
-/// sends keys or the window gains focus (spec.md R6.5, D30).
-const RESENDS: u8 = 2;
-
 /// The commit that built the .app. `tools/bundle.py` gives it to cargo, and `cargo build` alone
 /// leaves it out (spec.md 「GUI のビルド」).
 const COMMIT: Option<&str> = option_env!("NEOVIM_GUI_COMMIT");
@@ -29,8 +25,9 @@ pub struct Session {
     resize: Option<u32>,
     /// The size in the last `UiAttach` or `TryResize`, which the window and the font give.
     window: (u16, u16),
-    /// How many more times `follow_window` may send `window` again.
-    resends: u8,
+    /// Whether `follow_window` may send `window` again. It may once after each `UiAttach`,
+    /// `TryResize` of a new window size, `Input` and `SetFocus(true)` (spec.md R6.5, D30).
+    may_resend: bool,
     flushed_size: Option<(u16, u16)>,
     /// Whether the last redraw notification ended with flush, so `ui` holds no half batch.
     at_flush: bool,
@@ -57,7 +54,7 @@ impl Session {
             api_info,
             resize,
             window: (cols, rows),
-            resends: RESENDS,
+            may_resend: true,
             flushed_size: None,
             at_flush: false,
             sent_cell_points: cell,
@@ -78,7 +75,7 @@ impl Session {
     pub fn fit(&mut self, window: (u16, u16), cell: (f64, f64)) {
         if window != self.window {
             self.window = window;
-            self.resends = RESENDS;
+            self.may_resend = true;
             self.send_window();
         }
         if cell != self.sent_cell_points {
@@ -88,19 +85,19 @@ impl Session {
     }
 
     /// Sends the keys and the text that `input` gives (spec.md 「キーイベントの受け方」). Each send
-    /// gives `follow_window` its `RESENDS` again, so every command that the person types gets the
-    /// window's size sent again (R6.5, D30).
+    /// lets `follow_window` send the window's size once more, so every command that the person
+    /// types gets the window's size sent again (R6.5, D30).
     pub fn send_keys(&mut self, keys: String) {
-        self.resends = RESENDS;
+        self.may_resend = true;
         self.nvim.send(&Request::Input(keys));
     }
 
-    /// Sends `SetFocus` when the window becomes key or stops being key (R6.2). Gaining focus gives
-    /// `follow_window` its `RESENDS` again, so a file that nvim reads again on focus gets the
-    /// window's size sent again however often the person comes back (R6.5, D30).
+    /// Sends `SetFocus` when the window becomes key or stops being key (R6.2). Gaining focus lets
+    /// `follow_window` send the window's size once more, so a file that nvim reads again on focus
+    /// gets the window's size sent again however often the person comes back (R6.5, D30).
     pub fn set_focus(&mut self, gained: bool) {
         if gained {
-            self.resends = RESENDS;
+            self.may_resend = true;
         }
         self.nvim.send(&Request::SetFocus(gained));
     }
@@ -113,16 +110,16 @@ impl Session {
     /// Runs at every flush, drawn or not (spec.md R6.5). nvim reports a `TryResize` size it will
     /// not take before its response (D15), so the flushes after the response see no change and
     /// send nothing. When a setting changes the size back after each response, this sends no
-    /// more after `RESENDS` until the window's size changes, the GUI sends keys or the window gains
-    /// focus (D30).
+    /// more after one resend until the window's size changes, the GUI sends keys or the window
+    /// gains focus (D30).
     fn follow_window(&mut self) {
         let size = self.ui.size();
         if self.resize.is_none()
             && Some(size) != self.flushed_size
             && size != self.window
-            && self.resends > 0
+            && self.may_resend
         {
-            self.resends -= 1;
+            self.may_resend = false;
             self.send_window();
         }
         self.flushed_size = Some(size);
@@ -245,8 +242,9 @@ mod tests {
             }
         }
 
-        /// Sends `request` around `Session`, so even an Input sent this way leaves the count of
-        /// R6.5 as it is. `Session::send_keys` sends keys the way the GUI does.
+        /// Sends `request` around `Session`, so even an Input sent this way does not give
+        /// `follow_window` another resend (R6.5). `Session::send_keys` sends keys the way the GUI
+        /// does.
         fn send(&mut self, request: Request) {
             self.session.nvim.send(&request);
         }
@@ -409,9 +407,9 @@ mod tests {
     }
 
     /// R6.5: from one Input or window size to the next, the GUI sends the window's size again at
-    /// most twice.
+    /// most once.
     #[test]
-    fn sends_the_window_size_again_at_most_twice_per_window_size() {
+    fn sends_the_window_size_again_at_most_once_per_window_size() {
         let mut h = Harness::start((40, 8));
         h.next_flush("the first flush", Instant::now() + WAIT);
 
@@ -423,43 +421,39 @@ mod tests {
                 .to_owned(),
         ));
         h.session.send_keys(":set columns=300<CR>".to_owned());
-        h.settle_at("200x8 after the GUI sends 40x8 twice", (200, 8));
+        h.settle_at("200x8 after the GUI sends 40x8 once", (200, 8));
 
         // nvim_command is not Input. It changes the size the way a timer in nvim does.
         h.send(Request::Command("au! VimResized".to_owned()));
         h.send(Request::Command("set columns=30".to_owned()));
         h.settle_at("30x8 that the GUI does not send 40x8 against", (30, 8));
 
-        // A new window's size starts the count again.
+        // A new window's size lets the GUI send it once more.
         h.session.fit((50, 8), CELL);
         h.flush_until("the new window's 50x8", |ui| ui.size() == (50, 8));
-        for _ in 0..2 {
-            h.send(Request::Command("set columns=30".to_owned()));
-            h.flush_until("set columns=30 in the new window", |ui| {
-                ui.size() == (30, 8)
-            });
-            assert!(!h.session.drawable(), "follow_window sends 50x8 again");
-            h.flush_until("the new window's size again", |ui| ui.size() == (50, 8));
-        }
         h.send(Request::Command("set columns=30".to_owned()));
-        h.settle_at("a third 30x8 that the GUI leaves", (30, 8));
+        h.flush_until("set columns=30 in the new window", |ui| {
+            ui.size() == (30, 8)
+        });
+        assert!(!h.session.drawable(), "follow_window sends 50x8 again");
+        h.flush_until("the new window's size again", |ui| ui.size() == (50, 8));
+        h.send(Request::Command("set columns=30".to_owned()));
+        h.settle_at("a second 30x8 that the GUI leaves", (30, 8));
     }
 
-    /// R6.5: after the count runs out at one window size, each command that the person types gets
-    /// the window's size sent again.
+    /// R6.5: after the GUI has sent the window's size again at one window size, each command that
+    /// the person types gets the window's size sent again.
     #[test]
     fn sends_the_window_size_again_after_each_typed_command() {
         let mut h = Harness::start((40, 8));
         h.next_flush("the first flush", Instant::now() + WAIT);
 
-        for _ in 0..2 {
-            h.send(Request::Command("set columns=30".to_owned()));
-            h.flush_until("set columns=30", |ui| ui.size() == (30, 8));
-            assert!(!h.session.drawable(), "follow_window sends 40x8 again");
-            h.flush_until("the window's size again", |ui| ui.size() == (40, 8));
-        }
         h.send(Request::Command("set columns=30".to_owned()));
-        h.settle_at("a third 30x8 that the GUI leaves", (30, 8));
+        h.flush_until("set columns=30", |ui| ui.size() == (30, 8));
+        assert!(!h.session.drawable(), "follow_window sends 40x8 again");
+        h.flush_until("the window's size again", |ui| ui.size() == (40, 8));
+        h.send(Request::Command("set columns=30".to_owned()));
+        h.settle_at("a second 30x8 that the GUI leaves", (30, 8));
 
         for _ in 0..3 {
             h.session.send_keys(":set columns=20<CR>".to_owned());
@@ -472,25 +466,23 @@ mod tests {
         }
     }
 
-    /// R6.5: after the count runs out at one window size, each time the window gains focus gets
-    /// the window's size sent again. nvim may read a file again on focus gain, and the file's
-    /// modeline may change the size (issue #47).
+    /// R6.5: after the GUI has sent the window's size again at one window size, each time the
+    /// window gains focus gets the window's size sent again. nvim may read a file again on focus
+    /// gain, and the file's modeline may change the size (issue #47).
     #[test]
     fn sends_the_window_size_again_after_each_focus_gain() {
         let mut h = Harness::start((40, 8));
         h.next_flush("the first flush", Instant::now() + WAIT);
 
-        for _ in 0..2 {
-            h.send(Request::Command("set columns=30".to_owned()));
-            h.flush_until("set columns=30", |ui| ui.size() == (30, 8));
-            assert!(!h.session.drawable(), "follow_window sends 40x8 again");
-            h.flush_until("the window's size again", |ui| ui.size() == (40, 8));
-        }
         h.send(Request::Command("set columns=30".to_owned()));
-        h.settle_at("a third 30x8 that the GUI leaves", (30, 8));
+        h.flush_until("set columns=30", |ui| ui.size() == (30, 8));
+        assert!(!h.session.drawable(), "follow_window sends 40x8 again");
+        h.flush_until("the window's size again", |ui| ui.size() == (40, 8));
+        h.send(Request::Command("set columns=30".to_owned()));
+        h.settle_at("a second 30x8 that the GUI leaves", (30, 8));
 
-        // Each round uses one resend, so a count that only the first focus gain started again
-        // would run out in the third round.
+        // Each round uses the resend, so a GUI that only the first focus gain let send again would
+        // stop in the second round.
         for round in 1..=3 {
             h.session.set_focus(false);
             h.session.set_focus(true);
