@@ -630,6 +630,7 @@ U+2500 から U+257F の 128 文字を、この文書では罫線と呼ぶ。罫
 - `url` は描かない。リンクはマウスで開くものである。マウス操作は [やらないこと](philosophy.md#やらないこと) に当たる。
 - `nocombine` は使わない。nvim の TUI も使わない。
 - `fg_indexed` と `bg_indexed` は使わない。nvim の TUI は、このとき RGB の代わりに terminal のパレットの番号を送る。GUI にはパレットがないので、`foreground` と `background` の RGB を使う。
+- `font` は描かない。nvim 0.13.0 は、`nvim_set_hl` の `font` を、`rgb_attr` の `font` として送る。GUI は、どのセルも `guifont` のフォントで描く。nvim の TUI も使わない。
 
 ### カーソル (R4.5, R4.12)
 

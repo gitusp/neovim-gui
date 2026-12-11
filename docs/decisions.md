@@ -1767,6 +1767,10 @@ nvim 0.12.6 を `--clean -n -i NONE --headless` で起動し、`nvim_set_hl` で
 - nvim は、ドキュメントにない `nocombine`、`fg_indexed`、`bg_indexed` も送る (`highlight.c` の 986 行目、1003 行目、1007 行目)。
 - `nocombine` は、nvim の TUI も使わない。
 - `fg_indexed` と `bg_indexed` は使わない。nvim の TUI は、このとき RGB の代わりに terminal のパレットの番号を送る。`tui.c` の 876 行目と 893 行目で確かめた。GUI にはパレットがないので、RGB を使う。
+- `font` は描かない。nvim 0.13.0 は、`nvim_set_hl` に `font` のキーを足し、`hl_attr_define` の `rgb_attr` に `font` の名前を入れて送る (v0.13.0 の `src/nvim/highlight.c` の 1053 行目)。v0.13.0 の `src/nvim/tui/tui.c` は、`font` を読まない。GUI は、セルの幅と高さを `guifont` の 1 つのフォントで決めるので、別のフォントでは文字がセルに合わない。`font` は大きさの属性ではないので、[D50](#d50-倍率の印はext_hlstate-で届くグループの名前で伝える) の名前の規約は変わらない。
+	- 2026-12-11 に、Apple M2 Pro (Mac14,12)、macOS 27.0.1、Homebrew の nvim 0.13.0 で確かめた。nvim は `golden.py` の `Nvim` で `--embed --clean -n -i NONE` で起動し、GUI と同じ要求で attach した。3 回測り、どれも同じだった。
+	- `nvim_set_hl(0, 'Foo', {fg = '#ff0000', font = 'Menlo'})` の `rgb_attr` は、`{foreground = 16711680, font = 'Menlo'}` だった。
+	- core は、知らないキーとして `font` を読み飛ばす。`Foo` のセルの `Ui::hl` は、`font` のない `{fg = '#ff0000'}` のグループのセルと同じ `HlAttr` だった。
 
 ## D44 斜線もフォントの字形でなく線で描く
 
