@@ -3122,6 +3122,71 @@ sokki も、システムの書き換えに頼らず、変換中の文節を自�
 - 属性の `NSUnderline` が 2 の文字を強調する。▽ の間も全体が 2 なので、▽ の全体が強調される。
 - 変換中の文節の下線を太くする。下線は細いので、太さの違いは反転より見分けにくいと判断した。
 
+## D66 float がカーソルを覆うときの `replace` も、届いたモード名のとおりに扱う
+
+コードの監査で、insert と terminal の間にも `mode_change` の `replace` が届くと指摘された。カーソルが float に覆われると、nvim はモード名を `replace` に替える。GUI はモード名で経路を決めるので ([ルート表](spec.md#ルート表-r31-r32-r310-r314))、その間のキーは生で届き、preedit は破棄される。
+
+nvim のソースで確かめた。
+
+- nvim 0.13.0 の `src/nvim/ui.c` の 601〜610 行は、`flush` を送る前に、カーソルが覆われているかを調べる。覆われていれば、本当のモードの代わりに `SHAPE_IDX_R` を `mode_change` で送る。`src/nvim/cursor_shape.c` の `shape_table` で、この要素の名前は `replace` である。
+- 覆われているかは、711〜728 行の `ui_cursor_is_behind_floatwin` が決める。cmdline の間は、覆われていないとする。カーソルのセルの一番上の grid が、今のウィンドウの grid でも `default_grid` でもなく、その `zindex` が今のウィンドウの `zindex` より 50 以上大きければ、覆われているとする。
+- この関数は、grid を重ねる compositor が動くときだけ働く。`ui_attach_impl` は、`ext_multigrid` を使わない UI が attach すると compositor を動かす。GUI は `ext_multigrid` を使わないので、いつも働く。
+- 覆われたときにモードを替える振る舞いは、[Neovim PR #37624](https://github.com/neovim/neovim/pull/37624) が入れた。2026-02-04 に merge され、0.12.0 から入っている。カーソルが float に隠れて見えにくいので、下線の形で示すためである。
+- 50 の差の条件は、[Neovim PR #39054](https://github.com/neovim/neovim/pull/39054) が足した。2026-04-14 に merge され、0.13.0 に入った。0.12.7 の `ui.c` の 699〜713 行は、`zindex` を比べない。
+- `:help ui-mode-change` は、一時的な状態を別のモードとして送ることがあると書いている。
+
+2026-12-11 に、Apple M2 Pro (Mac14,12)、macOS 27.0.1、nvim 0.13.0 (Homebrew) で測った。
+
+- nvim は、`tools/golden/golden.py` の `Nvim` で `--embed --clean -n -i NONE` で起動し、GUI と同じ引数で、40x8 で attach した。
+- float は、`nvim_open_win` で `relative = 'cursor'`、幅 6、高さ 1 で開いた。focus は移さない。
+- ui2 は、`--cmd` で `require('vim._core.ui2').enable({})` を実行して有効にした。カーソルは、30 行のバッファの最後の行に置いた。画面の 6 行目で、`cmdheight=0` では 7 行目である。terminal では、`seq 1 30` の後に `cat` を動かし、カーソルを 6 行目に置いた。
+- 各条件 10 回である。表は、float を開くかメッセージを出した後に、`replace` が届いた回数である。
+- 測るスクリプトは一時的なもので、コミットしていない。
+
+| 条件 | `replace` が届いた回数 |
+|---|---|
+| insert で、既定の `zindex` の float がカーソルを覆う | 10 回中 10 回 |
+| 同じで、float が `focusable` | 10 回中 10 回 |
+| insert で、`zindex` 49 の float がカーソルを覆う | 10 回中 0 回 |
+| insert で、`zindex` 50 の float がカーソルを覆う | 10 回中 10 回 |
+| 今のウィンドウが `zindex` 50 の float で、`zindex` 99 の float がカーソルを覆う | 10 回中 0 回 |
+| 今のウィンドウが `zindex` 50 の float で、`zindex` 100 の float がカーソルを覆う | 10 回中 10 回 |
+| terminal で、既定の `zindex` の float がカーソルを覆う | 10 回中 10 回 |
+| terminal で、`zindex` 49 の float がカーソルを覆う | 10 回中 0 回 |
+| insert で、float がカーソルの 1 行下にある | 10 回中 0 回 |
+| insert で、`<C-n>` の補完メニューを出す | 10 回中 0 回 |
+| ui2 の insert で、3 行の `nvim_echo` | 10 回中 10 回 |
+| ui2 の insert で、4 行の `vim.notify` | 10 回中 10 回 |
+| ui2 の insert で、1 行の `nvim_echo` | 10 回中 0 回 |
+| ui2 の terminal で、3 行の `nvim_echo` | 10 回中 10 回 |
+| ui2 の insert、`cmdheight=0` で、1 行の `nvim_echo` | 10 回中 0 回 |
+| ui2 の insert、`cmdheight=0` で、3 行の `nvim_echo` | 10 回中 10 回 |
+
+- 届いた `replace` の `mode_idx` は、どれも 3 だった。normal で `R` を押して入った本当の Replace モードも、`replace` と 3 だった (10 回)。
+- 覆われている間も、`nvim_get_mode()` は `i` か `t` を返した。
+- insert で float が覆っている間に `x` を打っても、`mode_change` は届かなかった。float を閉じると、`insert` か `terminal` が届いた。ui2 のメッセージでは、次のキーで `insert` か `terminal` が届いた。
+- 補完メニューも `zindex` 100 の float だが、カーソルの下の行に出るので、カーソルを覆わない。
+- ui2 の 1 行のメッセージは、`cmdheight=1` では cmdline の行に、`cmdheight=0` ではステータス行に出た。どちらも、カーソルの行は覆わなかった。
+- ui2 で、カーソルが画面の 1 行目にあると、3 行のメッセージを出しただけでは届かなかった。次に `x` を打つと、`replace` と `insert` が、別々の `flush` で続けて届いた (10 回中 10 回)。1 回だけ画面を記録した。`replace` の `flush` の画面では、カーソルを覆うものは見えなかった。カーソルが 2 行目なら、`x` の後に `replace` は届かなかった (3 回)。原因は確かめていない。
+- 監査では、nvim 0.12.7 で、`zindex` 49 の float でも 3 回中 3 回 `replace` が届いた。同じ日に、同じ Mac と同じ起動の引数で、40x10 と 40x8 で測った。
+
+GUI の側は、`crates/core` の `Input` で確かめた。
+
+- insert で preedit `k` を持った後に `set_mode("replace")` を呼ぶと、`DiscardMarkedText` と `ClearPreeditAtFlush` が返った。その後の `a` は、IME を通さずに `a` として送られた。`set_mode("insert")` の後の `a` は、IME に通された。terminal でも同じだった。
+- 2 回動かし、2 回とも同じだった。動かすためのコードはコミットしていない。
+- 本物の IME と、通知を出すプラグインでは試していない。日本語を打っている間に、通知や LSP の進み具合の float がカーソルに重なると、打った文字が変換されずに入り、preedit が消えるはずである。
+
+GUI は、この `replace` を直さない ([ルート表](spec.md#ルート表-r31-r32-r310-r314))。
+
+- GUI が受け取る redraw では、覆われたときの `replace` と本当の Replace モードの `replace` は、モード名も `mode_idx` も同じである。
+- 見分けるには、float がどこにあるかを知る必要がある。GUI は `ext_multigrid` を使わず、float を重ねた後の grid を受け取るので、float の位置を知らない。
+- 直前のモードからも推し量れない。insert で `<Insert>` を押すと、本当の Replace モードに入り、`replace` と 3 が届く。`nvim_get_mode()` は `R` を返した (10 回)。
+- float の位置や本当のモードを、フックや要求で nvim に問い合わせる案は採らない。`nvim_get_mode()` の返事は `mode_change` より後に届くので、それまでのキーの経路と preedit の扱いに、別の規則が要る。issue #147 では、nvim が送らない情報を GUI の仕組みで補うと、文書化された 1 つの制限が、見つけにくい複数の制限に変わった (PR #151、#152)。
+- ソースでは、`ext_multigrid` を使う GUI だけが attach していれば、compositor は動かず、この `replace` も届かない。その代わり、GUI が float を重ねて描くことになる。[philosophy.md のやらないこと](philosophy.md#やらないこと) は、`ext_multigrid` を使わないと決めている。
+- `replace` を IME の経路にする案も採らない。`r` の後の 1 文字と、本当の Replace モードのキーが、IME に渡る。
+
+上流で直す案は、モード名を本当のモードのままにし、覆われたことを `mode_idx` だけで示すことである。`:help ui-mode-change` と `mode_info_set` の説明は、カーソルの形を `mode_idx` で決めるように書いている。GUI もカーソルの形を `mode_idx` で決めるので、この案なら GUI は変えずに済む。上流には、まだ issue を出していない。[philosophy.md の原則](philosophy.md#原則) の 5 に合わせ、実際に困る場面に出会ったら、検討し直す。
+
 ## 出典
 
 - [winit PR #4374](https://github.com/rust-windowing/winit/pull/4374)
@@ -3164,4 +3229,8 @@ sokki も、システムの書き換えに頼らず、変換中の文節を自�
 - [oil.nvim lua/oil/util.lua (d3733d9)](https://github.com/stevearc/oil.nvim/blob/d3733d933833a0e59b813ecec99341527adf0c28/lua/oil/util.lua)
 - [Neovim issue #32539](https://github.com/neovim/neovim/issues/32539)
 - [Neovim PR #40197](https://github.com/neovim/neovim/pull/40197)
+- [Neovim src/nvim/ui.c (v0.13.0)](https://github.com/neovim/neovim/blob/v0.13.0/src/nvim/ui.c)
+- [Neovim src/nvim/ui.c (v0.12.7)](https://github.com/neovim/neovim/blob/v0.12.7/src/nvim/ui.c)
+- [Neovim PR #37624](https://github.com/neovim/neovim/pull/37624)
+- [Neovim PR #39054](https://github.com/neovim/neovim/pull/39054)
 - [github-markdown-css](https://github.com/sindresorhus/github-markdown-css)
