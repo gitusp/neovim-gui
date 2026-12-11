@@ -1009,7 +1009,7 @@ PR #43 のレビューで、`vim.schedule` の設定では GUI と nvim が大�
 
 ### フォーカスで数え直す
 
-issue #47 で、フォーカスが戻ったときに nvim が読み直したファイルの modeline で大きさが変わると、GUI が 3 回目から戻さないと報告された。nvim は、ウィンドウがフォーカスを得ると、ディスクで変わったファイルを確かめる。`autoread` は既定で有効なので、変更のないバッファはそのまま読み直す。読み直したファイルの modeline は、grid の大きさを変える。人は nvim に何も打たずに、ほかのアプリとの間を行き来できる。`nvim_input` で数え直すだけでは、この行き来の 3 回目の大きさが残る。そこで、`nvim_ui_set_focus(true)` を送ったときにも回数を 0 に戻すことにした。
+issue #47 で、フォーカスが戻ったときに nvim が読み直したファイルの modeline で大きさが変わると、GUI が 3 回目から戻さないと報告された。nvim 0.12.6 は、ウィンドウがフォーカスを得ると、ディスクで変わったファイルを確かめる。nvim 0.13.0 も、フォーカスを得たときに確かめる。ただし、0.13.0 は、監視しているファイルをフォーカスを待たずに読み直す ([ファイルの監視で読み直す](#ファイルの監視で読み直す))。`autoread` は既定で有効なので、変更のないバッファはそのまま読み直す。読み直したファイルの modeline は、grid の大きさを変える。人は nvim に何も打たずに、ほかのアプリとの間を行き来できる。`nvim_input` で数え直すだけでは、この行き来の 3 回目の大きさが残る。そこで、`nvim_ui_set_focus(true)` を送ったときにも回数を 0 に戻すことにした。
 
 2026-12-01 に、nvim 0.12.6 で、一時的な接続テストを条件を変えて動かした。nvim は `--clean -n -i NONE` で起動し、40x8 で attach した。テストは、開いたファイルを `# vim: set columns=300 lines=100 :` の行を含む内容に書き換え、更新時刻も変える。その後に、`nvim_ui_set_focus(false)`、`nvim_ui_set_focus(true)` の順に送る。これを 3 回繰り返す。各条件を、修正前の GUI と、フォーカスで数え直す修正後の GUI で 3 回ずつ動かした。10 コアの load average は 1.1–1.4 だった。
 
@@ -1027,6 +1027,56 @@ issue #47 で、フォーカスが戻ったときに nvim が読み直したフ�
 - `vim.schedule` の送り合いは、フォーカスの変化なしに続く。フォーカスで数え直しても、送り合いは 2 回で止まる ([送り直す回数](#送り直す回数) の接続テスト)。
 - `nvim_ui_set_focus(false)` では数え直さない。フォーカスを失ったことは、人が GUI のウィンドウで何かをしたことを示さない。
 - コミットした接続テスト `sends_the_window_size_again_after_each_focus_gain` は、ファイルの読み直しを使わない。`nvim_command` で回数を使い切った後に、`Session::set_focus` で回数が戻ることを確かめる。読み直しを使う形では、2.1 秒の待ちが 3 回あるので、app の単体テスト全体が 0.29–0.34 s から 6.49–6.54 s に延びた。debug ビルドで、各 2 回測った。
+
+### ファイルの監視で読み直す
+
+nvim 0.13.0 は、`autoread` のバッファのファイルを、OS のファイル監視で見張る ([runtime/lua/nvim/autoread.lua](https://github.com/neovim/neovim/blob/v0.13.0/runtime/lua/nvim/autoread.lua))。
+
+- ファイルが変わると、100 ms 後に `vim.schedule` の中で `:checktime` を実行する。フォーカスは待たない。
+- 監視は `runtime/plugin/autoread.lua` が始める。`--clean` でも組み込みの plugin は読み込まれるので、この監視は既定で働く。
+- `g:loaded_autoread` が設定されていると、監視は始まらない。
+- フォーカスを得たときに確かめる処理も、0.13.0 の `src/nvim/autocmd.c` の `do_autocmd_focusgained` に残っている。
+
+2026-12-11 に、Apple M2 Pro (Mac14,12)、macOS 27.0.1 で確かめた。nvim は、Homebrew の 0.13.0 と、公式の release の 0.12.7 (macOS arm64) である。測っている間に 2 回見た 1 分間の load average は、3.0 と 3.9 だった。
+
+- nvim は、`tools/golden/golden.py` の `Nvim` で `--embed --clean -n -i NONE` で起動し、40x8 で attach した。
+- 開いたファイルを、ほかのプロセスが、`# vim: set columns=300 lines=100 :` の行を含む内容に 3 回書き換えた。書き換えの間は約 1.3 秒あけた。`nvim_input` もフォーカスの変化も送らなかった。
+- 送り直す規則は、`Session::follow_window` と同じ規則を Python で書いた一時的なスクリプトで動かした。スクリプトはコミットしていない。
+- 各条件 3 回である。
+
+| 条件 | 0.12.7 | 0.13.0 |
+|---|---|---|
+| 既定の `statusline` | 3 回とも、読み直さなかった | 3 回とも、1 回目と 2 回目は 40x8 に戻り、3 回目の 300x100 が残った |
+| `statusline=%f` | 3 回とも、読み直さなかった | 3 回とも、1 回目と 2 回目は 40x8 に戻り、3 回目の 300x100 が残った |
+| `--cmd` で `g:loaded_autoread` を 1 にし、`statusline=%f` にする。書き換えるたびに `nvim_ui_set_focus(false)`、`nvim_ui_set_focus(true)` の順に送る。書き換えの間は約 2.5 秒 | 測っていない | 3 回とも、3 回すべて 40x8 に戻った |
+
+- 0.13.0 は、書き換えてから約 0.1 秒で読み直した。
+- 0.13.0 の既定の `statusline` の条件は、本物の `Session` を動かす一時的な接続テストでも 3 回確かめた。結果は同じだった。
+- 3 回目の 300x100 は、その後に `<Esc>` を `Input` で送っても、フォーカスを移し直しても残った。ウィンドウを 41x8 にすると、grid も 41x8 になった。スクリプトの 6 回と接続テストの 3 回で、どれも同じだった。
+- 既定の `statusline` では、読み直すたびに、`autoread: :checktime failed for buffer 1: Vim:E12: ...` のメッセージが 1 つ出た。「Press ENTER」では止まらなかった。
+- 監視を止めた 0.13.0 で、既定の `statusline` のままフォーカスで読み直すと、nvim は E12 と E117 を続けて出し、`-- More --` で止まった。`nvim_get_mode` は、3 回とも `rm` と `blocking` を返した。
+- `-- More --` で止まっている間に `TryResize` を送ると、nvim は 8.1–48.5 MB の redraw を送った (5 回)。そのうち接続テストの 3 回では、grid は 40x8 に戻らなかった。`TryResize` を送らなければ、redraw は 1924 バイトで止まった (2 回)。GUI より遅く読む Python のスクリプトでは、nvim が `stream write failed: not enough memory` を log に書き、チャンネルを閉じた (3 回)。原因は調べていない。
+
+GUI が読み直しを知るフックも、同じスクリプトで試した。autocmd が `rpcnotify` で通知を送り、スクリプトは通知を受け取ったら回数を 0 に戻す。各条件 3 回である。
+
+| autocmd | 既定の `statusline` | `statusline=%f` |
+|---|---|---|
+| `FileChangedShellPost` | 3 回とも起きず、3 回目の 300x100 が残った | 3 回とも、3 回すべて 40x8 に戻った |
+| `BufReadPost` | 5 回書き換え、3 回とも 5 回すべて 40x8 に戻った | 5 回書き換え、3 回とも 5 回すべて 40x8 に戻った |
+
+- `statusline=%f` の `FileChangedShellPost` は、大きさが変わった `flush` の後に届いた。3 回目の大きさを戻せたのは、2 回目の読み直しの通知で回数が戻っていたからである。
+- modeline のない内容に書き換えると、既定の `statusline` でも `FileChangedShellPost` は起きた (1 回)。
+- `BufReadPost` は、modeline を適用する前に起きる。通知は、大きさが変わった `flush` より前に届いた。
+
+GUI は回数の規則を変えず、この制限を spec.md に書く ([nvim が変えた大きさを戻す](spec.md#nvim-が変えた大きさを戻す-r65))。
+
+- `FileChangedShellPost` では直らない。既定の `statusline` では起きず、起きても大きさが変わった後に届く。
+- `BufReadPost` のフックなら直る。その代わり、フックは、cmdline の種類のほかに、nvim がファイルを読むたびに通知を送ることになる。
+- `nested` のない autocmd の中で読んだファイルでは、フックの `BufReadPost` は起きない。Vim の autocmd は、`nested` がなければ、中のコマンドが起こすイベントを起こさないからである。cmdline の種類と同じ制限が増える ([cmdline の種類](spec.md#cmdline-の種類))。
+- フックの中身は、ゴールデンのすべてのシナリオの `00.sent.msgpack` に入る。フックを変えると、21 のシナリオをすべて記録し直すことになる。
+- 残る場面は、`columns` か `lines` を変える modeline のあるファイルを、ほかのツールが 3 回書き換え、その間に人が何も打たず、フォーカスも移さなかったときだけである。ウィンドウの大きさを変えれば、grid は戻る。
+- [philosophy.md の原則](philosophy.md#原則) の 5 に合わせ、実際に困る場面に出会ったら、フックを検討し直す。
+- `SetFocus(true)` で数え直す規則は残す。0.13.0 でも、監視していないファイルは、フォーカスを得たときに読み直すからである。
 
 ## D31 キーが 65536 個以上あれば、描かない新しいキーは覚えない
 
