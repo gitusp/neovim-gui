@@ -269,6 +269,13 @@ vim.api.nvim_create_autocmd("CmdlineLeave", {
 - nvim は、コマンドを実行する前に `CmdlineLeave` を起こす。フックはそこで種類を空文字列にして知らせる。`mode_change` は、nvim が次に `flush` するまで届かない。その間、モード名は cmdline のままで、種類は空文字列である ([D7](decisions.md#cmdline-を出てから-mode_change-が届くまで))。
 - フックが入る前に cmdline に入った場合も、種類は空文字列である。どちらの場合も、生のキーで送る。
 - `nested` のない autocmd の中で開いた cmdline では、フックの autocmd が 1 つも起きない。Vim の autocmd は、`nested` がなければ、中のコマンドが起こすイベントを起こさない。`nested` は外の autocmd の設定なので、フックの側では変えられない。その cmdline の間、GUI は入る前の種類を持ち続ける。たとえば `:w` の `BufWritePre` の autocmd が `input()` を開くと、種類は空文字列のままで、キーは生で届く。そのプロンプトでは、日本語を打てない。nvim 0.12.7 で 3 回確かめた。この制限は直していない (issue #147)。
+- cmdwin は、nvim 0.13.0 では通常のバッファと窓である。`q:` と `q/` は `CmdlineEnter` を起こさない。種類は空文字列のままで、cmdwin の中のキーは、通常のバッファと同じ経路で届く。
+- `/` と `:` の cmdline の中で `<C-f>` を押すと、nvim は `CmdlineLeave` を起こし、フックは種類を空文字列にして知らせる。
+- cmdwin の行で `<CR>` を押すと、nvim はその行を cmdwin の種類の cmdline として実行し、`CmdlineEnter` と `CmdlineLeave` を起こす。`<C-f>` で開いた cmdwin で `<C-c>` を押すと、元の cmdline に戻り、`CmdlineEnter` が起きる。
+- どの流れも、最後は種類が空文字列になる。フックのスタックはずれない。
+	- 2026-12-11 に、Homebrew の nvim 0.13.0 を `golden.py` の `Nvim` で `--embed --clean -n -i NONE` で起動し、GUI と同じ要求とフックで 40 列 10 行の UI として attach した。
+	- 6 つの流れを確かめた。`q:` から `:q<CR>`、`q:` で行を書いて `<CR>`、`q/` で行を書いて `<CR>`、`/ab` から `<C-f>` と `<CR>`、`/ab` から `<C-f>` と `<C-c>`、`:echo 2` から `<C-f>` と `<CR>` である。各流れを 3 回測り、どれも同じだった。
+	- 各流れの後に `:` と `<Esc>` を送り、種類が `:` から空文字列に戻ることで、スタックがずれていないことを確かめた。`<C-c>` の流れでは、`:` は `/` の cmdline の文字になり、`<Esc>` で空文字列に戻った。
 
 | 種類 | 意味 | 経路 |
 |---|---|---|
