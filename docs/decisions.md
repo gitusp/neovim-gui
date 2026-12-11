@@ -1743,9 +1743,20 @@ GUI が起動していないときにファイルを開くと、AppKit は `app.
 
 ほかに、autocmd がなければ警告を出す案を考えた。作っている途中の版は、`nvim_get_autocmds` で autocmd を探し、なければ 61 文字の警告を `vim.notify` で出していた。この案は採らない。
 
-- 警告が 1 行に収まらないと、nvim は hit-enter の問い合わせで止まる。止まった nvim は、Enter が押されるまで、GUI の要求を処理しない。途中の版を、上と同じ条件で、autocmd を定義せずに送った。80 列の grid では 10 回とも止まらず、40 列では 10 回とも止まった (`r`、`blocking`)。
+- 警告が 1 行に収まらないと、nvim は hit-enter の問い合わせで止まる。人が Enter を押すまで、画面は描き直されない。途中の版を、上と同じ条件で、autocmd を定義せずに送った。80 列の grid では 10 回とも止まらず、40 列では 10 回とも止まった (`r`、`blocking`)。
 - `nvim_get_autocmds` は pattern を文字列のまま比べる。そのため、pattern が `*` の User autocmd があっても、警告を出してしまう。
 - 何もしないのは、[D40](#d40-gui-の起動引数を-nvim-に渡さない) で起動引数を断るのとは違う。起動引数は GUI が受け取って捨てていた。ファイルのパスは nvim に届いており、使うかどうかを init.lua が決める。
+
+hit-enter の問い合わせで止まっている間に GUI の要求を処理するかは、nvim の版で違う。nvim 0.12.6 と 0.12.7 は、Enter が押されるまで処理しない。nvim 0.13.0 は、待つ間も処理し、Enter の後に描き直す。0.13.0 の news.txt にも、この変化が書いてある。そのため、要求を処理しないことは、警告を出さない理由から外した。
+
+2026-12-11 に、Apple M2 Pro (Mac14,12)、macOS 27.0.1 で確かめた。nvim は、Homebrew の 0.13.0 と、公式の release の 0.12.7 (macOS arm64) である。
+
+- nvim は、`tools/golden/golden.py` の `Nvim` で `--embed --clean -n -i NONE` で起動し、GUI と同じ要求とフックで 40x8 で attach した。`NeovimGuiOpen` の autocmd は、受け取ったパスをバッファの行にする。
+- 問い合わせは、61 文字の `:echo` を `nvim_input` で打って出すか、61 文字の `vim.notify` を `nvim_exec_lua` で送って出した。各版で、それぞれ 10 回である。
+- 問い合わせの後に、`nvim_get_mode`、`Open`、`nvim_ui_try_resize(50, 8)` を送った。1 秒ずつ返事を待ってから、Enter を送った。
+- 0.12.7 は、20 回とも `blocking` が true で、`Open` と `nvim_ui_try_resize` に返事をしなかった。どちらも、Enter の後に実行した。
+- 0.13.0 は、20 回とも `blocking` が false で、`Open` と `nvim_ui_try_resize` に返事をした。バッファの行と grid の大きさは、20 回とも Enter の後の `flush` で変わった。それまでの `flush` には、`grid_line` も `grid_resize` もなかった。
+- `-- More --` の問い合わせでは、0.13.0 でも `blocking` が true だった ([D30](#ファイルの監視で読み直す))。
 
 ## D43 ハイライトの属性は nvim の TUI と同じ範囲で描く
 
