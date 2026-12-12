@@ -249,7 +249,12 @@ impl Session {
                 }
             }
             Message::Response { id, .. } if Some(id) == self.resize => self.resize = None,
-            Message::Request { id, .. } => self.nvim.refuse(id),
+            // spec.md 「スレッド」 step 3.
+            Message::Request {
+                id,
+                ref method,
+                params,
+            } => self.nvim.reply(self.ui.reply(id, method, params)),
             _ => {
                 if let Some(notification) = image::notification(msg) {
                     if let Some(reply) = self.images.handle(notification) {
@@ -755,6 +760,32 @@ mod tests {
         h.send(Request::Input(format!("{request}Abye<Esc>")));
         h.flush_until("hellobye after rpcrequest", |ui| {
             row(ui, 0).starts_with("hellobye")
+        });
+    }
+
+    /// R11.9.
+    #[test]
+    fn neovim_gui_url_answers_the_url_of_the_cell_or_nil() {
+        let mut h = Harness::start((40, 8));
+        h.next_flush("the first flush", Instant::now() + WAIT);
+        h.send(Request::Command(
+            "lua vim.api.nvim_buf_set_lines(0, 0, -1, false, { 'link text' }) \
+             vim.api.nvim_buf_set_extmark(0, vim.api.nvim_create_namespace('link'), 0, 0, \
+             { end_col = 4, url = 'https://example.com' })"
+                .to_owned(),
+        ));
+        h.flush_until("link text", |ui| row(ui, 0).starts_with("link text"));
+
+        let ask = |col: u16| {
+            format!("string(rpcrequest(nvim_list_uis()[0].chan, 'neovim_gui_url', 0, {col}))")
+        };
+        h.send(Request::Command(format!(
+            "call append(1, [{}, {}])",
+            ask(1),
+            ask(6)
+        )));
+        h.flush_until("the answers in rows 1 and 2", |ui| {
+            row(ui, 1).trim_end() == "'https://example.com'" && row(ui, 2).trim_end() == "v:null"
         });
     }
 
