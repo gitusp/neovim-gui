@@ -3625,6 +3625,22 @@ issue #158 で、`:terminal` の OSC 8 のリンクもクリックで開きた�
 - treesitter の `url` も `hl_attr_define` の `url` で届くので、Markdown のリンクも GUI の返事で開いた。
 - 例の初めの版は、`gx` に回すかを、モードが `n` かどうかで決めていた。`:terminal` のバッファの normal モードは `nt` なので、ただの URL を開けなかった。今の例は、モードが `t` かどうかで、`gx` の前に terminal モードを抜けるかを決める。
 
+### golden の link シナリオは、url の hl を先に作る
+
+- `:terminal` が OSC 8 のリンクを出すと、nvim は、リンク先を `url` に持つ hl を新しく作る。
+- この hl の `hl_attr_define` は、多くの記録では、`flush` だけを伴う redraw で届いた。いくつかの記録では、リンクの行の `grid_line` と同じ redraw で届いた。
+- そのため、`printf` の手順だけのシナリオは、記録し直すとバイト列が変わることがあり、`golden.py check` がときどき失敗した。
+- 先に `lua` の手順で、同じリンク先を `url` に持つ extmark を置くと、nvim は、そのときに hl を作る。`printf` の手順では、リンクの文字のセルはその hl を使い、`hl_attr_define` は届かない。
+
+2026-12-12 に、Apple M2 Pro、macOS 27.0.1、nvim 0.13.0 で測った。シナリオを続けて記録し、各回を、その続けた記録の 1 回目と比べた。load average は 1.1 から 2.2 で、別の nvim のテストも同時に動いていた。
+
+| シナリオの形 | 記録した回数 | 1 回目と違った回数 |
+|---|---|---|
+| `printf` の手順だけ | 300 (100 回と 200 回) | 4 (2 回と 2 回) |
+| extmark の手順の後に `printf` | 400 (100 回と 300 回) | 0 |
+
+- 違った 4 回は、どれも `01.msgpack` だけが違った。`url` の hl の `hl_attr_define` が、`grid_line` と同じ redraw で届いていた。
+
 ### 採らなかった案
 
 - GUI が、Cmd+クリックで `url` のセルを自分で開く。init.lua は要らない。しかし、クリックの意味を GUI が決めることになる。init.lua で `<D-LeftMouse>` を対応付けても、GUI が先に開いてしまう。
