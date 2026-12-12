@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measures what docs/decisions.md records about nvim in D3, D6, D9, D36, and D42.
+"""Measures what docs/decisions.md records about nvim in D3, D6, D9, D36, D42, D67, and D68.
 
     python3 tools/measure.py first-flush   # D3: from nvim_ui_attach to the first flush
     python3 tools/measure.py mode-change   # D6: from nvim_input to its mode_change
@@ -7,10 +7,13 @@
     python3 tools/measure.py terminal      # D9: :terminal /usr/bin/seq 1 3000000 at three scrollback values
     python3 tools/measure.py discard-flush # D36: from the message that turns the route raw to the next flush
     python3 tools/measure.py open          # D42: what a request at launch finds, and nested
+    python3 tools/measure.py drop          # D67: what a job in Terminal mode reads when init.lua pastes dropped paths
+    python3 tools/measure.py mouse         # D68: what nvim does with nvim_input_mouse, and when it sends mouse_on and mouse_off
+    python3 tools/measure.py link          # D68, D69: what gx, the right-click menu, and asking the GUI for a cell's url open
 
 Every nvim runs as `nvim --embed --clean -n -i NONE` through golden.py's Nvim, attaches an
-80x24 UI with ext_linegrid and rgb, and quits at the end of its run. open gives nvim `-u` with an
-init.lua that it writes. Each run waits until the 1-minute load average is 3 or less, and prints
+80x24 UI with ext_linegrid and rgb, and quits at the end of its run. open and drop give nvim `-u`
+with an init.lua that they write. mouse attaches 40x10. link replaces vim.ui.open so that nothing opens, and answers neovim_gui_url from the url in hl_attr_define as the GUI would. Each run waits until the 1-minute load average is 3 or less, and prints
 the load it started at. Standard library only.
 """
 
@@ -342,6 +345,372 @@ def open_files(runs):
         print(f"pwned: {pwned if pwned.exists() else 'not made'}", flush=True)
 
 
+# D67. The job turns on bracketed paste, as Claude Code does, and keeps every byte it reads.
+DROP_RECORDER = """import os, sys, tty
+tty.setraw(0)
+os.write(1, b"\\x1b[?2004hready\\r\\n")
+with open(sys.argv[1], "ab", buffering=0) as f:
+	while chunk := os.read(0, 4096):
+		f.write(chunk)
+"""
+DROP_INIT = """vim.api.nvim_create_autocmd("User", {
+	pattern = "NeovimGuiDrop",
+	callback = function(ev)
+		if vim.api.nvim_get_mode().mode == "t" then
+			local quoted = vim.tbl_map(vim.fn.shellescape, ev.data.paths)
+			vim.api.nvim_paste(table.concat(quoted, " "), false, -1)
+		end
+	end,
+})
+"""
+DROP_FIRE = 'vim.api.nvim_exec_autocmds("User", { pattern = "NeovimGuiDrop", data = { paths = ... }, modeline = false })'
+DROP_NAMES = ["Screenshot 2026-12-11 at 10.00.00.png", "it's here.png"]
+
+
+def drop(runs):
+    with tempfile.TemporaryDirectory() as tmp:
+        tmp = Path(os.path.realpath(tmp))
+        init = tmp / "init.lua"
+        init.write_text(DROP_INIT)
+        recorder = tmp / "recorder.py"
+        recorder.write_text(DROP_RECORDER)
+        paths = [str(tmp / name) for name in DROP_NAMES]
+        quoted = " ".join("'" + path.replace("'", "'\\''") + "'" for path in paths)
+        expected = b"\x1b[200~" + quoted.encode() + b"\x1b[201~"
+        print("init.lua's NeovimGuiDrop autocmd pastes the quoted paths; [mode before, mode after, "
+              "the job read exactly the paths in bracketed paste]:", flush=True)
+        results, loads = [], []
+        for run in range(runs):
+            loads.append(wait_for_load())
+            received = tmp / f"received{run}"
+            with golden.Nvim(["-u", str(init)]) as nv:
+                gui_start(nv)
+                nv.wait_response(nv.request("nvim_command", f"terminal python3 -I {recorder} {received}"))
+                read_for(nv, 0.5)
+                nv.wait_response(nv.request("nvim_input", "i"))
+                read_for(nv, 0.3)
+                before = nv.msgs[nv.wait_response(nv.request("nvim_get_mode"))][3]["mode"]
+                nv.wait_response(nv.request("nvim_exec_lua", DROP_FIRE, [paths]))
+                read_for(nv, 0.5)
+                after = nv.msgs[nv.wait_response(nv.request("nvim_get_mode"))][3]["mode"]
+            got = received.read_bytes() if received.exists() else b""
+            results.append(str([before, after, got == expected]))
+        tally("  in Terminal mode", results, loads)
+
+
+# D68.
+MOUSE_ATTACH = ("nvim_ui_attach", 40, 10, {"ext_linegrid": True, "rgb": True})
+MOUSE_LINES = "vim.api.nvim_buf_set_lines(0, 0, -1, false, vim.fn.map(vim.fn.range(1, 100), '\"line \" .. v:val .. \" word other\"'))"
+MOUSE_STATE = ("return { vim.api.nvim_get_mode().mode, vim.api.nvim_win_get_cursor(0), vim.fn.line('w0'), vim.g.hit or '', "
+               "vim.api.nvim_get_current_line() }")
+
+
+def mouse_start(nv, setup):
+    nv.request("nvim_set_client_info", "neovim-gui", {}, "msgpack-rpc", {}, {})
+    nv.wait_response(nv.request(*MOUSE_ATTACH))
+    read_for(nv, 0.3)
+    nv.wait_response(nv.request("nvim_exec_lua", MOUSE_LINES + "\n" + setup, []))
+    read_for(nv, 0.2)
+
+
+def mouse_send(nv, events):
+    for event in events:
+        if event == "sleep":
+            read_for(nv, 0.6)
+        elif event[0] == "input":
+            nv.wait_response(nv.request("nvim_input", event[1]))
+        else:
+            nv.wait_response(nv.request("nvim_input_mouse", *event))
+
+
+MOUSE_AB = "vim.o.mouse = 'a'; vim.keymap.set('n', 'ab', function() vim.g.hit = 'ab' end)"
+
+
+def click(row, col, modifier=""):
+    return [("left", "press", modifier, 0, row, col), ("left", "release", modifier, 0, row, col)]
+
+
+# A 2x heading "AB" as markdown-style.nvim marks one. Row 1 is the reserved row; row 2 is A, pad, B, pad.
+MOUSE_HEADING = """vim.o.mouse = 'a'
+vim.api.nvim_buf_set_lines(0, 0, -1, false, { "x", "AB", "y" })
+vim.api.nvim_set_hl(0, "NeovimGuiScale200", { bold = true })
+vim.api.nvim_set_hl(0, "NeovimGuiScalePad", { bold = true })
+local ns = vim.api.nvim_create_namespace("heading")
+local pad = { { " ", "NeovimGuiScalePad" } }
+vim.api.nvim_buf_set_extmark(0, ns, 1, 0, { end_col = 2, hl_group = "NeovimGuiScale200", virt_lines_above = true, virt_lines = { pad } })
+vim.api.nvim_buf_set_extmark(0, ns, 1, 1, { virt_text = pad, virt_text_pos = "inline" })
+vim.api.nvim_buf_set_extmark(0, ns, 1, 2, { virt_text = pad, virt_text_pos = "inline" })
+"""
+
+
+MOUSE_CASES = [
+    ("mouse=, normal, click (3, 10)", "vim.o.mouse = ''", "", click(3, 10)),
+    ("mouse=, insert, click (3, 10)", "vim.o.mouse = ''", "i", click(3, 10)),
+    ("mouse=, normal, wheel down twice at (3, 10)", "vim.o.mouse = ''", "", [("wheel", "down", "", 0, 3, 10)] * 2),
+    ("mouse=a, normal, click (3, 10)", "vim.o.mouse = 'a'", "", click(3, 10)),
+    ("mouse=a, insert, click (3, 10)", "vim.o.mouse = 'a'", "i", click(3, 10)),
+    ("mouse=a, normal, wheel down twice at (3, 10)", "vim.o.mouse = 'a'", "", [("wheel", "down", "", 0, 3, 10)] * 2),
+    ("mouse=a, click (50, 99), outside the grid", "vim.o.mouse = 'a'", "", click(50, 99)),
+    ("mouse=a, press (2, 5), drag (3, 8) (4, 12), release", "vim.o.mouse = 'a'", "",
+     [("left", "press", "", 0, 2, 5), ("left", "drag", "", 0, 3, 8), ("left", "drag", "", 0, 4, 12),
+      ("left", "release", "", 0, 4, 12)]),
+    ("mouse=a, click (3, 7) twice", "vim.o.mouse = 'a'", "", click(3, 7) * 2),
+    ("mouse=a, click (3, 7) three times", "vim.o.mouse = 'a'", "", click(3, 7) * 3),
+    ("mouse=a, click (3, 7) twice, 0.6 s apart", "vim.o.mouse = 'a'", "", click(3, 7) + ["sleep"] + click(3, 7)),
+    ("mouse=a, M-C-S-D- click, <M-C-S-D-LeftMouse> mapped",
+     "vim.o.mouse = 'a'; vim.keymap.set('n', '<M-C-S-D-LeftMouse>', function() vim.g.hit = 'mapped' end)", "",
+     click(3, 7, "M-C-S-D-")),
+    ("mouse=a, move, mousemoveevent off, <MouseMove> mapped",
+     "vim.o.mouse = 'a'; vim.keymap.set('n', '<MouseMove>', function() vim.g.hit = 'mapped' end)", "",
+     [("move", "", "", 0, 4, 4)]),
+    ("mouse=a, ab mapped, a then b", MOUSE_AB, "", [("input", "a"), ("input", "b")]),
+    ("mouse=a, ab mapped, a, move, then b", MOUSE_AB, "", [("input", "a"), ("move", "", "", 0, 4, 4), ("input", "b")]),
+] + [(f"2x heading AB, {mode}, click {cell}", MOUSE_HEADING, keys, click(*cell))
+     for mode, keys in [("normal", ""), ("insert", "i")]
+     for cell in [(2, 0), (2, 1), (2, 2), (2, 3), (1, 0), (1, 2), (2, 4)]]
+
+MOUSE_SESSION = [
+    ("vim.o.mouse = ''", None), ("vim.o.mouse = 'a'", None), ("vim.o.mouse = 'n'", None), (None, "i"),
+    (None, "<Esc>"), (None, ":"), (None, "<Esc>"), ("vim.o.mouse = 'nvi'; vim.cmd.terminal('cat')", None),
+    (None, "i"), (None, "<C-\\><C-n>"),
+]
+
+
+MOUSE_SESSIONS = [
+    ("--clean, so mouse=nvi at attach", [], MOUSE_SESSION),
+    ("-c 'set mouse='", ["-c", "set mouse="], [("vim.o.mouse = 'a'", None)]),
+    ("mouse=nvi, Terminal mode from the cmdline", [],
+     [("vim.cmd.terminal('cat')", None), (None, ":"), (None, "startinsert<CR>"), (None, "<C-\\><C-n>")]),
+    ("mouse=i, Terminal mode from normal", [],
+     [("vim.o.mouse = 'i'; vim.cmd.terminal('cat')", None), (None, "i"), (None, "<C-\\><C-n>")]),
+    ("mouse=c, Terminal mode from the cmdline", [],
+     [("vim.o.mouse = 'c'; vim.cmd.terminal('cat')", None), (None, ":"), (None, "startinsert<CR>"),
+      (None, "<C-\\><C-n>")]),
+]
+
+
+def mouse_events(msgs):
+    names = []
+    for msg in msgs:
+        for name, args in events(msg):
+            if name in ("mouse_on", "mouse_off"):
+                names.append(name)
+            elif name == "mode_change":
+                names.append(args[0])
+    return names
+
+
+def mouse(runs):
+    print("[mode, cursor, first line on screen, g:hit] before and after nvim_input_mouse; 40x10, 100 lines:", flush=True)
+    for name, setup, keys, sent in MOUSE_CASES:
+        results, loads = [], []
+        for _ in range(runs):
+            loads.append(wait_for_load())
+            with golden.Nvim([]) as nv:
+                mouse_start(nv, setup)
+                if keys:
+                    nv.wait_response(nv.request("nvim_input", keys))
+                    read_for(nv, 0.2)
+                before = nv.msgs[nv.wait_response(nv.request("nvim_exec_lua", MOUSE_STATE, []))][3]
+                mouse_send(nv, sent)
+                read_for(nv, 0.3)
+                after = nv.msgs[nv.wait_response(nv.request("nvim_exec_lua", MOUSE_STATE, []))][3]
+            results.append(f"{before} -> {after}")
+        tally(f"  {name}", results, loads)
+
+    print("mouse_on, mouse_off, and mode_change in what nvim sends after each step:", flush=True)
+    for label, args, session in MOUSE_SESSIONS:
+        results, loads = [], []
+        for _ in range(runs):
+            loads.append(wait_for_load())
+            with golden.Nvim(args) as nv:
+                nv.request("nvim_set_client_info", "neovim-gui", {}, "msgpack-rpc", {}, {})
+                first = len(nv.msgs)
+                nv.wait_response(nv.request(*MOUSE_ATTACH))
+                read_for(nv, 0.3)
+                steps = [("attach", mouse_events(nv.msgs[first:]))]
+                for lua, keys in session:
+                    first = len(nv.msgs)
+                    if lua:
+                        nv.wait_response(nv.request("nvim_exec_lua", lua, []))
+                    else:
+                        nv.wait_response(nv.request("nvim_input", keys))
+                    read_for(nv, 0.3)
+                    steps.append((lua or keys, mouse_events(nv.msgs[first:])))
+            results.append(str(steps))
+        tally(f"  {label}", results, loads)
+
+
+# D68, opening links.
+LINK_SETUP = """vim.ui.open = function(url) vim.g.opened = (vim.g.opened or '') .. url .. ' '; return nil, nil end
+vim.keymap.set('n', '<D-LeftMouse>', '<LeftMouse>gx', { remap = true })
+vim.keymap.set('t', '<D-LeftMouse>', '<C-\\\\><C-n><LeftMouse>gx', { remap = true })
+"""
+LINK_MD = ("vim.api.nvim_buf_set_lines(0, 0, -1, false, { 'see [docs](https://neovim.io/doc/) now' }); "
+           "vim.bo.filetype = 'markdown'; vim.treesitter.start(0, 'markdown')")
+LINK_TXT = "vim.api.nvim_buf_set_lines(0, 0, -1, false, { 'see https://example.com/a?b=1 here' })"
+LINK_TERM = (r"""vim.cmd.terminal([[sh -c "printf 'see https://example.com/t here\n'; """
+             r"""printf '\033]8;;https://example.com/osc\033\\\\osc8link\033]8;;\033\\\\\n'; sleep 30"]])""")
+LINK_STATE = "return { vim.api.nvim_get_mode().mode, vim.g.opened or '' }"
+LINK_CASES = [
+    ("D-click, markdown link text 'docs'", LINK_MD, "", "D-", 0, 6),
+    ("click without D-, markdown link text 'docs'", LINK_MD, "", "", 0, 6),
+    ("D-click, URL in a text buffer", LINK_TXT, "", "D-", 0, 10),
+    ("D-click, URL in a terminal buffer, normal mode", LINK_TERM, "<C-\\><C-n>", "D-", 0, 10),
+    ("D-click, URL in a terminal buffer, Terminal mode", LINK_TERM, "i", "D-", 0, 10),
+    ("D-click, OSC 8 link 'osc8link' in a terminal buffer", LINK_TERM, "<C-\\><C-n>", "D-", 1, 2),
+    ("right-click menu, markdown link text 'docs'", LINK_MD, "", "right", 0, 6),
+    ("right-click menu, URL in a text buffer", LINK_TXT, "", "right", 0, 10),
+    ("right-click menu, URL in a terminal buffer, normal mode", LINK_TERM, "<C-\\><C-n>", "right", 0, 10),
+    ("right-click menu, the word 'see'", LINK_TXT, "", "right", 0, 1),
+]
+
+
+# D69: the init.lua from spec.md's リンク, with vim.ui.open replaced.
+LINK_ASK = """vim.ui.open = function(url) vim.g.opened = (vim.g.opened or '') .. url .. ' '; return nil, nil end
+local function gui_channel()
+	for _, ui in ipairs(vim.api.nvim_list_uis()) do
+		local client = vim.api.nvim_get_chan_info(ui.chan).client
+		if client and client.name == "neovim-gui" then
+			return ui.chan
+		end
+	end
+end
+
+vim.keymap.set({ "n", "t" }, "<D-LeftMouse>", function()
+	local pos = vim.fn.getmousepos()
+	local chan = gui_channel()
+	local url = chan and vim.rpcrequest(chan, "neovim_gui_url", pos.screenrow - 1, pos.screencol - 1)
+	if url and url ~= vim.NIL then
+		vim.ui.open(url)
+		return
+	end
+	local keys = vim.api.nvim_get_mode().mode == "t" and "<C-\\\\><C-n><LeftMouse>gx" or "<LeftMouse>gx"
+	vim.api.nvim_feedkeys(vim.keycode(keys), "m", false)
+end)
+"""
+LINK_OSC = (r"""vim.cmd.terminal([[sh -c "printf 'go \033]8;;https://example.com/osc\033\\\\osc8link"""
+            r"""\033]8;;\033\\\\ back https://example.com/t\n'; sleep 30"]])""")
+LINK_ASK_CASES = [
+    ("D-click, OSC 8 link 'osc8link', Terminal mode", LINK_OSC, "i", 0, 5),
+    ("D-click, OSC 8 link 'osc8link', normal mode", LINK_OSC, "<C-\\><C-n>", 0, 5),
+    ("D-click, 'back' after the link, Terminal mode", LINK_OSC, "i", 0, 13),
+    ("D-click, plain URL after the link, Terminal mode", LINK_OSC, "i", 0, 20),
+    ("D-click, plain URL after the link, normal mode", LINK_OSC, "<C-\\><C-n>", 0, 20),
+    ("D-click, markdown link text 'docs'", LINK_MD, "", 0, 6),
+    ("D-click, URL in a text buffer", LINK_TXT, "", 0, 10),
+]
+
+
+class Cells:
+    """What the GUI keeps to answer neovim_gui_url: each cell's hl id, and the url of each hl id."""
+
+    def __init__(self):
+        self.hl, self.urls, self.seen, self.asked = {}, {}, 0, []
+
+    def feed(self, nv):
+        for msg in nv.msgs[self.seen:]:
+            if msg[0] == 0:
+                _, msgid, method, params = msg
+                url = self.urls.get(self.hl.get(tuple(params))) if method == "neovim_gui_url" else None
+                self.asked.append(url)
+                nv._send([1, msgid, None, url])
+            elif msg[0] == 2 and msg[1] == "redraw":
+                for event in msg[2]:
+                    if event[0] == "hl_attr_define":
+                        for hl_id, rgb, *_ in event[1:]:
+                            if "url" in rgb:
+                                self.urls[hl_id] = rgb["url"]
+                    elif event[0] == "grid_clear":
+                        self.hl.clear()
+                    elif event[0] == "grid_line":
+                        for _, row, col, cells, *_ in event[1:]:
+                            hl_id = 0
+                            for cell in cells:
+                                hl_id = cell[1] if len(cell) > 1 else hl_id
+                                for _ in range(cell[2] if len(cell) > 2 else 1):
+                                    self.hl[(row, col)] = hl_id
+                                    col += 1
+        self.seen = len(nv.msgs)
+
+
+def link_ask(runs):
+    print("spec.md's init.lua asks the GUI for the url under a D- click; [what the GUI answered, mode after, "
+          "what vim.ui.open got]:", flush=True)
+    for name, setup, keys, row, col in LINK_ASK_CASES:
+        results, loads = [], []
+        for _ in range(runs):
+            loads.append(wait_for_load())
+            cells = Cells()
+            with golden.Nvim([]) as nv:
+                gui_start(nv)
+                nv.wait_response(nv.request("nvim_exec_lua", LINK_ASK + setup, []))
+                read_for(nv, 0.8)
+                cells.feed(nv)
+                if keys:
+                    nv.wait_response(nv.request("nvim_input", keys))
+                    read_for(nv, 0.3)
+                    cells.feed(nv)
+                for action in ("press", "release"):
+                    nv.request("nvim_input_mouse", "left", action, "D-", 0, row, col)
+                end = time.monotonic() + 1.0
+                while time.monotonic() < end:
+                    read_for(nv, 0.05)
+                    cells.feed(nv)
+                state = nv.msgs[nv.wait_response(nv.request("nvim_exec_lua", LINK_STATE, []))][3]
+            results.append(str([cells.asked] + state))
+        tally(f"  {name}", results, loads)
+
+
+def grid_rows(msgs):
+    rows = {}
+    for msg in msgs:
+        if msg[0] != 2 or msg[1] != "redraw":
+            continue
+        for event in msg[2]:
+            if event[0] != "grid_line":
+                continue
+            for _, row, col, cells, *_ in event[1:]:
+                line = rows.setdefault(row, [" "] * 80)
+                for cell in cells:
+                    for _ in range(cell[2] if len(cell) > 2 else 1):
+                        if col < 80:
+                            line[col] = cell[0]
+                        col += 1
+    return {row: "".join(line).strip() for row, line in rows.items()}
+
+
+def link(runs):
+    print("[mode after, what vim.ui.open got]; a right-click picks Open in web browser when the menu shows it:", flush=True)
+    for name, setup, keys, how, row, col in LINK_CASES:
+        results, loads = [], []
+        for _ in range(runs):
+            loads.append(wait_for_load())
+            with golden.Nvim([]) as nv:
+                gui_start(nv)
+                nv.wait_response(nv.request("nvim_exec_lua", LINK_SETUP + setup, []))
+                read_for(nv, 0.8)
+                if keys:
+                    nv.wait_response(nv.request("nvim_input", keys))
+                    read_for(nv, 0.3)
+                start = len(nv.msgs)
+                button, mod = ("right", "") if how == "right" else ("left", how)
+                for action in ("press", "release"):
+                    nv.wait_response(nv.request("nvim_input_mouse", button, action, mod, 0, row, col))
+                read_for(nv, 0.5)
+                menu = None
+                if how == "right":
+                    items = [text for r, text in sorted(grid_rows(nv.msgs[start:]).items()) if r > row and text]
+                    menu = next((i for i, text in enumerate(items) if "Open in web browser" in text), None)
+                    keys = "<Esc>" if menu is None else "<Down>" * (menu + 1) + "<CR>"
+                    nv.wait_response(nv.request("nvim_input", keys))
+                    read_for(nv, 0.5)
+                state = nv.msgs[nv.wait_response(nv.request("nvim_exec_lua", LINK_STATE, []))][3]
+            results.append(str(state + (["no item"] if how == "right" and menu is None else [])))
+        tally(f"  {name}", results, loads)
+    link_ask(runs)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -361,6 +730,12 @@ def main():
     p.add_argument("--runs", type=int, default=10)
     p = sub.add_parser("open")
     p.add_argument("--runs", type=int, default=10)
+    p = sub.add_parser("drop")
+    p.add_argument("--runs", type=int, default=10)
+    p = sub.add_parser("link")
+    p.add_argument("--runs", type=int, default=5)
+    p = sub.add_parser("mouse")
+    p.add_argument("--runs", type=int, default=5)
     args = parser.parse_args()
 
     version = golden.nvim_version()
@@ -375,6 +750,12 @@ def main():
         discard_flush(args.runs)
     elif args.command == "open":
         open_files(args.runs)
+    elif args.command == "drop":
+        drop(args.runs)
+    elif args.command == "mouse":
+        mouse(args.runs)
+    elif args.command == "link":
+        link(args.runs)
     else:
         terminal(args.rounds, args.scrollback)
     return 0

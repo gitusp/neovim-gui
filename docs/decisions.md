@@ -995,7 +995,7 @@ GUI は「変わったら送る」を使う ([nvim が変えた大きさを戻�
 
 ### 送り直す回数
 
-PR #43 のレビューで、`vim.schedule` の設定では GUI と nvim が大きさを送り合い続けると指摘された。GUI は、送り直すのを 2 回までにした。後に、1 回までにした ([送り直すのは 1 回にする](#送り直すのは-1-回にする))。回数は、起動の `UiAttach`、ウィンドウとフォントから計算した大きさの `TryResize`、`nvim_input`、`nvim_ui_set_focus(true)` を送るたびに 0 に戻す。フォーカスで数え直す理由は、[フォーカスで数え直す](#フォーカスで数え直す) に書いた。
+PR #43 のレビューで、`vim.schedule` の設定では GUI と nvim が大きさを送り合い続けると指摘された。GUI は、送り直すのを 2 回までにした。後に、1 回までにした ([送り直すのは 1 回にする](#送り直すのは-1-回にする))。回数は、起動の `UiAttach`、ウィンドウとフォントから計算した大きさの `TryResize`、`nvim_input`、`nvim_ui_set_focus(true)` を送るたびに 0 に戻す。フォーカスで数え直す理由は、[フォーカスで数え直す](#フォーカスで数え直す) に書いた。[D68](#大きさを送り直す回数) で、`nvim_input_mouse` とドロップを送ったときにも 0 に戻すことにした。
 
 最初の対応では、`nvim_input` では回数を戻さなかった。2 回は、[送り直す規則](#送り直す規則) の表で、同じウィンドウの大きさのまま送り直した数の最大だった (`:e` の後に `:e!`)。この規則では、ウィンドウの大きさを変えずに使い続けると、3 回目に変わった大きさが残る。issue のファイルで `:e!` を 2 回打つと、grid は 10000x1000 のまま残る。issue と同じ状態である。ウィンドウの大きさを変えずに長く使う人は多い。送り合いは `nvim_input` なしで続くので、`nvim_input` を送ったときにも回数を 0 に戻すことにした。
 
@@ -1899,7 +1899,10 @@ nvim 0.12.6 を `--clean -n -i NONE --headless` で起動し、`nvim_set_hl` で
 - `blink` は描かない。点滅には、タイマーと定期的な描き直しが要る。[philosophy.md](philosophy.md#やらないこと) は、アニメーションを作らないと決めている。Ghostty も、`blink` を読むが描かない。`src/renderer` はこの印を使わない。
 - `altfont` は描かない。nvim の TUI は SGR 11 を送るが、3 つの terminal はどれも元のフォントで描く。WezTerm は、`term/src/terminalstate/mod.rs` の 2824 行目で `Sgr::Font` を無視する。Ghostty の `src/terminal/sgr.zig` と kitty の `cursor_from_sgr` は、11 を読まない。
 - grid のセルの `blend` は使わない。nvim の TUI は、カーソルのほかでは `blend` を使わない。`winblend` と `pumblend` は、nvim の compositor が下の色と混ぜてから送る。`src/nvim/ui_compositor.c` の 436 行目から 451 行目で確かめた。
-- `url` は描かない。リンクはマウスで開くものである。[philosophy.md](philosophy.md#やらないこと) は、マウス操作を作らないと決めている。
+- `url` は描かない。最初の理由は、リンクはマウスで開くもので、[philosophy.md](philosophy.md#やらないこと) がマウス操作を作らないと決めていたことである。
+- [D68](#d68-マウスはnvim-が-mouse_on-を送っている間だけ送る) でマウスの操作を nvim に送ることにした後も、GUI が `url` のセルをクリックで開くことは、マウスの操作の意味を決めることなので、GUI はしない。リンクは、nvim の `gx` と右クリックのメニューで開ける ([リンクを開く](#リンクを開く))。OSC 8 のリンクは、init.lua が GUI に URL を尋ねて開く ([D69](#d69-osc-8-のリンクはinitlua-が-gui-に-url-を尋ねて開く))。
+- マウスの操作を送ることにした後も、`url` で見た目を変えない。リンクの見た目は、リンクを出すアプリが決めている。2026-12-12 に、nvim 0.13.0 の `:terminal` で動く Claude Code 2.1.345 を見た。下の欄の PR のリンクの hl は、`url` と一緒に `underline` と前景色を持っていた。1 回確かめた。
+- リンクがクリックで開くかどうかは、init.lua が決める ([D69](#d69-osc-8-のリンクはinitlua-が-gui-に-url-を尋ねて開く))。GUI が `url` のセルに印を付けると、開かないリンクにも印が付く。
 - nvim は、ドキュメントにない `nocombine`、`fg_indexed`、`bg_indexed` も送る (`highlight.c` の 986 行目、1003 行目、1007 行目)。
 - `nocombine` は、nvim の TUI も使わない。
 - `fg_indexed` と `bg_indexed` は使わない。nvim の TUI は、このとき RGB の代わりに terminal のパレットの番号を送る。`tui.c` の 876 行目と 893 行目で確かめた。GUI にはパレットがないので、RGB を使う。
@@ -3360,6 +3363,274 @@ GUI は、この `replace` を直さない ([ルート表](spec.md#ルート表-
 
 上流で直す案は、モード名を本当のモードのままにし、覆われたことを `mode_idx` だけで示すことである。`:help ui-mode-change` と `mode_info_set` の説明は、カーソルの形を `mode_idx` で決めるように書いている。GUI もカーソルの形を `mode_idx` で決めるので、この案なら GUI は変えずに済む。上流には、まだ issue を出していない。[philosophy.md の原則](philosophy.md#原則) の 5 に合わせ、実際に困る場面に出会ったら、検討し直す。
 
+## D67 ドロップしたファイルは、別の User autocmd で nvim に渡す
+
+GitHub issue #158 である。Claude Code に画像のファイルをドロップできると便利だった、と書かれている。terminal は、ウィンドウにドロップしたファイルのパスを貼る。GUI は、ウィンドウへのドロップを扱っていなかった。
+
+GUI は、ドロップしたファイルのパスを、User autocmd `NeovimGuiDrop` の `data.paths` に入れて nvim に渡す。ファイルを開くか、パスを貼るかは、init.lua で決める。[D42](#d42-finder-と-dock-から開くファイルは-user-autocmd-で-nvim-に渡す) と同じく、[philosophy.md の原則](philosophy.md#原則) の 1 と 2 に合わせる。
+
+### terminal モードで貼る
+
+issue の場面は、init.lua の autocmd だけで作れる。2026-12-11 に、Apple M2 Pro (Mac14,12)、macOS 27.0.1、Homebrew の nvim 0.13.0 で確かめた。`python3 tools/measure.py drop` で測り直せる。
+
+- nvim は、`golden.py` の `Nvim` で、`--embed --clean -n -i NONE` と `-u` の init.lua で起動し、80x24 で attach した。
+- init.lua の `NeovimGuiDrop` の autocmd は、terminal モードなら、`shellescape` で囲んだパスを空白でつなぎ、`nvim_paste` で貼る。
+- `:terminal` のジョブは、Python のスクリプトである。bracketed paste を有効にし、読んだバイト列をすべてファイルに書く。
+- パスは、空白を含む `Screenshot 2026-12-11 at 10.00.00.png` と、`'` を含む `it's here.png` の 2 つである。
+- `i` で terminal モードに入り、`nvim_exec_autocmds` を `nvim_exec_lua` で送った。`open.lua` が `VimEnter` の後に実行するのと同じ呼び出しである。10 回測った。
+- 10 回とも、ジョブは、`ESC [200~` と `ESC [201~` で囲んだ 2 つのパスを読んだ。パスの `'` は `'\''` になった。ほかのバイトはなかった。
+- モードは、10 回とも、送る前も後も `t` だった。
+
+issue の場面そのものも、2026-12-12 に確かめた。
+
+- ジョブを、Claude Code 2.1.345 に替えた。Claude Code は、このリポジトリで起動した。
+- パスは、上と同じ名前の 1x1 の PNG である。init.lua と nvim の起動のしかたは、上と同じである。
+- 3 回とも、Claude Code の入力欄は `[Image #1] [Image #2]` になった。Claude Code は、`shellescape` で囲んだパスを、2 つの画像として読んだ。
+- メッセージは送らず、Ctrl-C で Claude Code を終えた。
+- この確認は、Claude Code とそのログインが要るので、`measure.py` に入れていない。
+
+### Finder から開くファイルと分ける
+
+ドロップしたファイルも、Finder から開くファイルと同じ `NeovimGuiOpen` で渡す案を考えた。nvim との約束は増えず、今ある autocmd がそのまま動く。この案は採らない。
+
+- 同じ autocmd では、init.lua は、Finder から開いたファイルか、ドロップしたファイルかを見分けられない。
+- terminal モードでパスを貼る autocmd は、Finder の「このアプリケーションで開く」で選んだファイルも貼ってしまう。Finder で選ぶのは、ファイルを開く操作である。
+
+### GUI はパスを貼らない
+
+GUI が、terminal と同じく、パスを文字列にして `nvim_paste` で貼る案も考えた。この案も採らない。
+
+- パスの囲み方は、貼る先で変わる。shell には、`shellescape` で囲んだパスが要る。Vim のバッファには、囲まないパスが要る。
+- GUI は、囲み方の設定を持てない。GUI 用の設定ファイルは作らない ([philosophy.md の原則](philosophy.md#原則) の 2)。
+- パスを配列のまま渡せば、init.lua が囲み方を選べる。
+
+### 前面に出す
+
+GUI は、ドロップを受け付けたら、`NSApplication` の `activate` でアプリを前面に出す。issue の場面では、画像のパスを貼った後に、Claude Code への指示を打つ。GUI が前面に出なければ、キーを打つ前に、GUI のウィンドウをクリックすることになる。
+
+- ドロップの後に、ドラッグの元のアプリが前面に残るかは、まだ実機で確かめていない。
+- `activate` で GUI が前面に出るかも、まだ確かめていない。
+- どちらも、[testing.md の手動で確認すること](testing.md#手動で確認すること) に入れた。前面に出なければ、R8.7 を作る前に、この判断を見直す。
+
+### ドロップの位置
+
+GUI は、ドロップの位置を渡さない。issue の場面では、`:terminal` のウィンドウにカーソルがある。分割したウィンドウのどれに落としたかを、init.lua が知りたい場面が出てきたら、`data` に位置を足す。足しても、`data.paths` だけを読む autocmd は動き続ける。
+
+### ファイルの URL を持たないドラッグ
+
+GUI は、ファイルの URL を持たないドラッグを受け付けない。ドラッグには、ファイルの URL の代わりに、ファイルの約束 (`NSFilePromiseReceiver`) を持つものがある。ファイルの約束を受け取るには、GUI がファイルを書くディレクトリを決めることになる。そのディレクトリを決める nvim のオプションはない。
+
+- どのアプリのドラッグがファイルの約束になるかは、まだ確かめていない。
+- macOS のスクリーンショットのサムネイルのドラッグが、ファイルの URL を持つかも、まだ確かめていない。issue の場面に近いので、[testing.md の手動で確認すること](testing.md#手動で確認すること) に入れた。
+
+## D68 マウスは、nvim が mouse_on を送っている間だけ送る
+
+GitHub issue #158 である。題はマウスのサポートで、本文はドロップの場面だった。[philosophy.md](philosophy.md#やらないこと) は、マウスの操作を作らないと決めていた。issue では、ドロップ ([D67](#d67-ドロップしたファイルは別の-user-autocmd-で-nvim-に渡す)) に加えて、クリック、ドラッグ、ホイールも扱うことにした。
+
+GUI は、マウスの操作を `nvim_input_mouse` で送るだけにする。操作の意味は、nvim の `mouse`、`mousescroll`、`mousetime`、`mousemoveevent` と、init.lua のマッピングが決める。GUI は、文字を選ばず、自分でスクロールもしない。[philosophy.md の原則](philosophy.md#原則) の 1 と 2 に合わせる。
+
+### mouse が空でも nvim は動く
+
+2026-12-11 に、Apple M2 Pro (Mac14,12)、macOS 27.0.1、Homebrew の nvim 0.13.0 で確かめた。`python3 tools/measure.py mouse` で測り直せる。
+
+- nvim は、`golden.py` の `Nvim` で `--embed --clean -n -i NONE` で起動し、40x10 で attach した。バッファは 100 行で、N 行目は `line N word other` である。
+- 条件ごとに nvim を起動し直し、5 回ずつ測った。どの条件も、5 回とも同じ結果だった。
+- 表のカーソルは `nvim_win_get_cursor` の値である。行は 1 から、列は 0 から数える。
+
+| 操作 | `mouse=` | `mouse=a` |
+|---|---|---|
+| normal で (3, 10) をクリック | カーソルが `[4, 10]` に動いた | 同じ |
+| insert で (3, 10) をクリック | カーソルが `[4, 10]` に動いた | 同じ |
+| normal で (3, 10) のホイールを下に 2 回 | 画面の先頭が 7 行目になった | 同じ |
+
+- nvim 0.13.0 の `api-ui-events.txt` は、`mouse_on` と `mouse_off` が役に立つ場面を 2 つ挙げている。terminal の UI と、nvim のマウスがほかのマウスの使い方とぶつかるアプリに埋め込む場合である。ほかの UI は無視してよい、と書いている。
+- 上の表では、`mouse` が空でも、nvim は `nvim_input_mouse` で動いた。GUI が `mouse_off` を無視すると、init.lua で `mouse` を空にしても、マウスが効いてしまう。
+- そのため、GUI は、`mouse_on` が届いている間だけ、マウスの操作を送る。
+
+### ほかの UI も、mouse_off の間は送らない
+
+`mouse` を効かせるのに `mouse_on` と `mouse_off` を使うのは、nvim の TUI と同じ形である。2026-12-12 に、各リポジトリの既定のブランチのソースを読んで確かめた。
+
+- nvim は、`src/nvim/ui.c` の `ui_check_mouse` で、`mouse` と今のモードから、マウスが効くかを決める。
+- nvim の TUI は、`mouse_on` で外側の terminal のマウスの報告を有効にし、`mouse_off` で無効にする。`src/nvim/tui/tui.c` の `tui_mouse_on` と `tui_mouse_off` で確かめた。外側の terminal が報告しないので、`mouse` が空なら、クリックは nvim に届かない。
+- nvim-qt は、`mouse_off` の間、マウスの操作を扱わない。`src/gui/shell.cpp` の 682 行目から 684 行目と、1525 行目と 1625 行目で確かめた。
+- Neovide も、`mouse_off` の間、ボタンとホイールの操作を扱わない。`src/editor/mod.rs` の 290 行目から 297 行目と、`src/window/mouse_manager.rs` の 427 行目と 521 行目で確かめた。
+- nvim のヘルプは、ほかの UI はこのイベントを無視してよいと書いている。下の表のとおり、無視すると、`mouse` を空にしてもマウスが効く。
+
+### mouse_on と mouse_off が届くとき
+
+同じ条件で、各手順の後に nvim が送った `mouse_on`、`mouse_off`、`mode_change` を記録した。5 回とも同じだった。
+
+| 手順 | 届いたイベント |
+|---|---|
+| attach する。`--clean` なので `mouse=nvi` である | `mode_change normal`、`mouse_on` |
+| `mouse=` にする | `mouse_off` |
+| `mouse=a` にする | `mouse_on` |
+| `mouse=n` にする | なし |
+| `i` | `mode_change insert`、`mouse_off` |
+| `<Esc>` | `mode_change normal`、`mouse_on` |
+| `:` | `mode_change cmdline_normal`、`mouse_off` |
+| `<Esc>` | `mode_change normal`、`mouse_on` |
+| `mouse=nvi` にして、`:terminal cat` を開く | なし |
+| `i` | `mode_change terminal` |
+| `<C-\><C-n>` | `mode_change normal` |
+| `-c 'set mouse='` で起動した nvim に attach する | `mode_change normal`、`mouse_off` |
+| その nvim で `mouse=a` にする | `mouse_on` |
+
+terminal モードには、ほかのモードからも入れて確かめた。どれも、新しい nvim で `:terminal cat` を開いてから始めた。5 回とも同じだった。
+
+| `mouse` | 手順 | 届いたイベント |
+|---|---|---|
+| `nvi` | `:` | `mode_change cmdline_normal`、`mouse_off` |
+| `nvi` | `startinsert<CR>` | `mode_change terminal`、`mouse_on` |
+| `i` | `i` | `mode_change terminal` だけ。`mouse_off` のまま |
+| `c` | `:` | `mode_change cmdline_normal`、`mouse_on` |
+| `c` | `startinsert<CR>` | `mode_change terminal`、`mouse_off` |
+
+- nvim は、attach の直後に、その時点の状態を送った。GUI は、どちらかが届くまでは送らない。
+- terminal モードは、normal モードと同じく、`mouse` の `n` で決まった。normal モードから入るときは、どちらも届かなかった。
+- `mouse` には、terminal モードのフラグがない。`mouse=nvit` は `E539` で拒まれた。これは 1 回確かめた。
+
+### nvim が決めること
+
+同じ条件で、`mouse=a` にして確かめた。各 5 回で、5 回とも同じ結果だった。
+
+- grid の外の (50, 99) をクリックしても、カーソルは動かなかった。そのため、GUI は、grid の外の位置を、いちばん近いセルにして送る。
+- (2, 5) で押し、(3, 8) と (4, 12) にドラッグして離すと、Visual モードになり、カーソルは `[5, 12]` に動いた。
+- (3, 7) を 2 回クリックすると、Visual モードで `word` を選んだ。3 回クリックすると、行の Visual モードになった。0.6 秒あけた 2 回では、normal モードのままだった。`mousetime` の既定は 500 ms である。nvim がクリックを数えるので、GUI は数えない。
+- 修飾キーを `M-C-S-D-` にしたクリックは、`<M-C-S-D-LeftMouse>` のマッピングを動かした。GUI は、キーと同じ順と記法で送る。
+- `mousemoveevent` が off でも、`move` は `<MouseMove>` のマッピングを動かした。
+- `:help 'mousemoveevent'` は、ポインタの移動が保留中のマッピングを打ち切ることがあると書いている。`mousemoveevent` が off のまま、normal モードに `ab` のマッピングを作って確かめた。`a` と `b` を続けて送ると、マッピングが動いた。`a`、(4, 4) の `move`、`b` の順に送ると、`a` が append として動き、`b` が挿入された。
+- そのため、GUI は、`mousemoveevent` が on のときだけ `move` を送る。`mousemoveevent` の値は、`option_set` で届く。
+
+### 拡大の並びの上のクリック
+
+同じ条件で、2 倍の見出し `AB` を置いた。
+
+- 行 0 は `x`、行 2 は見出し、行 3 は `y` である。見出しの 2 つの文字には、extmark の `hl_group` で `NeovimGuiScale200` の印を付けた。
+- 各文字の後ろに、`NeovimGuiScalePad` の空白 1 つを、inline の virt_text で置いた。行 2 の列 0 から 3 は、`A`、空き、`B`、空きになる。
+- 行 1 は、`virt_lines_above` で空けた予約行である。
+- 各セルを `mouse=a` でクリックし、カーソルを読んだ。各 5 回で、5 回とも同じ結果だった。表のカーソルの列は、`A` が 0、`B` が 1、行の終わりが 2 である。
+
+| クリックしたセル | 描いた文字 | normal | insert |
+|---|---|---|---|
+| (2, 0) | `A` | `[2, 0]` | `[2, 0]` |
+| (2, 1)、空き | `A` の右半分 | `[2, 1]` | `[2, 1]` |
+| (2, 2) | `B` | `[2, 1]` | `[2, 1]` |
+| (2, 3)、空き | `B` の右半分 | `[2, 1]` | `[2, 2]` |
+| (1, 0)、予約行 | `A` の上半分 | `[2, 0]` | `[2, 0]` |
+| (1, 2)、予約行 | `B` の上半分 | `[2, 0]` | `[2, 0]` |
+| (2, 4)、並びの右 | なし | `[2, 1]` | `[2, 2]` |
+
+- `A` の右半分を描く空きセルをクリックすると、nvim はカーソルを `B` に置いた。
+- 予約行をクリックすると、nvim は列に関係なく、カーソルを行の先頭の `A` に置いた。
+- そのため、GUI は、並びのセルを、ポインタの下に描いた文字のセルにして送る ([spec.md の位置](spec.md#位置-r113))。(2, 1) と (1, 0) は `A` の (2, 0) に、(2, 3) と (1, 2) は `B` の (2, 2) になる。
+- insert で `B` の右半分をクリックすると、カーソルは `B` の前に来る。GUI が送るのは `B` のセルだからである。行の終わりに置くには、並びの右をクリックする。
+
+### 送るかどうかを core で決める
+
+押したボタン、最後に送ったセル、ホイールの足した値は、`crates/core` の `mouse::Pointer` と `mouse::Scroll` が持つ。`crates/app` が持つと、送るかどうかの規則を、ゴールデンテストで確かめられないからである。
+
+- `Pointer` は、`Press` を送ったボタンについてだけ、`Drag` と `Release` を送る。`mouse_off` が届いた後も、そのボタンを離すまで送る。nvim は、押したボタンを離す操作をいつも受け取る。
+- AppKit は、key でないウィンドウのクリックを `mouseDown:` に渡さない。そのクリックの `Release` も、`Press` を送っていないので送らない。
+- ホイールの量は、`Ui::mouse` が false の間は `Scroll` に渡さない。`mouse_on` が届いた後に、前の量で余分にスクロールしないためである。
+
+### ホイールの換算
+
+ホイールの量の換算は、まだ実機で確かめていない。[testing.md の手動で確認すること](testing.md#手動で確認すること) に入れた。次の考えで決めた。
+
+- マウスのホイールの量は、行の数である。GUI は、1 回の `scrollWheel:` で 1 回以上送る。ホイールを 1 目盛り回せば、必ずスクロールする。
+- トラックパッドの量は、ポイント数である。GUI は、量を足していき、セル 1 つ分ごとに 1 回送る。
+- 1 回でスクロールする行の数は、`mousescroll` で決める。GUI は、量に掛ける倍率を持たない。
+- 絶対値の大きい軸だけを使う。縦に動かす指が少し横にずれても、`nowrap` のバッファが横にスクロールしないようにするためである。
+- 使わなかった軸の足した値は、捨てずに残す。縦と横を交互に大きく動かしても、それぞれの軸の量は失われない。
+- マウスのホイールの量は、トラックパッドの足した値を変えない。2 つの機器を同時に使うことは考えない。
+- Shift を押したホイールも、届いた量のとおりに送る。macOS が縦の量を横の量にして届けるかは、確かめていない。
+- 実機では、向きがナチュラルスクロールの設定に合うかと、マウスのホイールの 1 目盛りの量を確かめる。
+
+### 大きさを送り直す回数
+
+[D30](#d30-nvim-が自分で変えた大きさはウィンドウの大きさで戻す) の送り直す回数は、人の操作のたびに 0 に戻す。`Mouse` と `Drop` も人の操作なので、`Input` と同じく 0 に戻す ([spec.md の nvim が変えた大きさを戻す](spec.md#nvim-が変えた大きさを戻す-r65))。
+
+- マウスで選んだバッファや、ドロップで開いたファイルの modeline が大きさを変えても、GUI は送り直す。
+- `Move` も 0 に戻す。`Move` は、`mousemoveevent` が on のときに、セルが変わるたびに 1 回だけ送る。`VimResized` の autocmd との送り合いは、ポインタが別のセルに移った回数しか続かない。
+
+### リンクを開く
+
+マウスの操作を送れば、リンクは nvim だけで開ける。2026-12-12 に、Apple M2 Pro (Mac14,12)、macOS 27.0.1、Homebrew の nvim 0.13.0 で確かめた。`python3 tools/measure.py link` で測り直せる。
+
+- nvim は、`golden.py` の `Nvim` で、`--embed --clean -n -i NONE` で起動し、80x24 で attach した。
+- `vim.ui.open` を、渡された URL を覚えるだけの関数に置き換えた。ブラウザは開かない。
+- Markdown のバッファでは、`vim.treesitter.start` で treesitter を動かした。
+- Cmd+クリックは、normal モードで `<D-LeftMouse>` を `<LeftMouse>gx` に、terminal モードで `<C-\><C-n><LeftMouse>gx` につないだ。どちらも `remap` を付けた。
+- 右クリックの後、nvim が描いたメニューに「Open in web browser」があれば、`<Down>` と `<CR>` で選んだ。なければ `<Esc>` を送った。
+- 各 5 回で、5 回とも同じ結果だった。
+
+| 操作 | クリックした文字 | `vim.ui.open` に渡った値 |
+|---|---|---|
+| Cmd+クリック | Markdown の `[docs](https://neovim.io/doc/)` の `docs` | `https://neovim.io/doc/` |
+| Cmd を押さないクリック | 同じ `docs` | なし |
+| Cmd+クリック | テキストのバッファの `https://example.com/a?b=1` | `https://example.com/a?b=1` |
+| Cmd+クリック | `:terminal` のバッファの URL。normal モードと terminal モードの両方 | その URL。どちらも、後のモードは `nt` だった |
+| Cmd+クリック | `:terminal` のバッファの OSC 8 のリンク `osc8link` | `osc8link`。リンク先の URL ではない |
+| 右クリックのメニュー | Markdown の `docs`、テキストの URL、`:terminal` の URL | それぞれの URL |
+| 右クリック | URL でない `see` | メニューに項目が出ず、なし |
+
+- GUI は、リンクを開く仕組みを持たない。開き方は、nvim の既定のメニューと init.lua のマッピングが決める。
+- `:terminal` の OSC 8 のリンクは、この方法では開けない。nvim は、OSC 8 の URL を、`hl_attr_define` の `url` で UI に送る。開き方は、[D69](#d69-osc-8-のリンクはinitlua-が-gui-に-url-を尋ねて開く) で決めた。
+
+### 採らなかった案
+
+- `mouse_on` と `mouse_off` を無視して、いつも送る。上の表のとおり、`mouse` を空にしてもマウスが効いてしまう。
+- GUI がクリックの回数を数え、`<2-LeftMouse>` を `nvim_input` で送る。nvim が `mousetime` で数えるので、要らない。
+- Shift を押した操作を送らず、GUI が文字を選ぶ。選んだ文字をコピーする仕組みも要る。nvim の Visual モードで足りる。
+
+## D69 OSC 8 のリンクは、init.lua が GUI に URL を尋ねて開く
+
+issue #158 で、`:terminal` の OSC 8 のリンクもクリックで開きたいと求められた。[D68](#リンクを開く) のとおり、`gx` は OSC 8 のリンク先を開けない。nvim は、リンク先を `hl_attr_define` の `url` で UI に送る。nvim 0.13.0 のヘルプには、`:terminal` のリンク先を Lua から読む方法が書かれていない。
+
+### Claude Code は nvim の中でも OSC 8 を出す
+
+2026-12-12 に、Claude Code 2.1.345 を nvim 0.13.0 の `:terminal` で起動し、8 秒の間に届いた `hl_attr_define` を見た。nvim は `--embed --clean -n -i NONE` で起動し、80x24 で attach した。
+
+- Claude Code の下の欄の `PR #159` の hl は、`url` に PR の URL を持っていた。
+- 環境変数 `FORCE_HYPERLINK=1` を付けても付けなくても、同じだった。各 1 回確かめた。
+
+### GUI は、尋ねられた URL を返すだけにする
+
+- GUI は、`url` を hl の表に覚える。nvim から `neovim_gui_url` の要求が届いたら、そのセルの `url` を返す。
+- いつ尋ね、返った URL をどうするかは、init.lua が決める。
+- GUI はすでに、nvim から届いた要求に、届いた順に返事をしている ([D33](#d33-gui-のチャンネルの種類は-msgpack-rpc-にする))。この判断で変わるのは返事の中身だけで、返事の順は変わらない。
+- GUI は、届いた順にメッセージを扱う。nvim の要求は、それより前に nvim が送った redraw の後に届く。そのため、GUI の答えには、nvim が要求の前に送った grid がすべて入る。
+
+### 尋ねる形を試す
+
+[spec.md のリンク](spec.md#リンク-r119) の init.lua で試した。`vim.ui.open` だけを、渡された URL を覚える関数に置き換えた。`python3 tools/measure.py link` の後半で測り直せる。
+
+- `measure.py` が GUI の代わりをした。`hl_attr_define` の `url` と、`grid_line` のセルの hl を覚え、`neovim_gui_url` に答えた。
+- nvim は `--embed --clean -n -i NONE` で起動し、80x24 で attach した。測った日と Mac は [D68](#リンクを開く) と同じである。
+- `:terminal` の `printf` は、`go `、リンク先が `https://example.com/osc` の `osc8link`、` back `、`https://example.com/t` を 1 行に出した。
+- 各 5 回で、5 回とも同じ結果だった。
+
+| Cmd+クリックした文字 | 前のモード | GUI の返事 | 後のモード | `vim.ui.open` に渡った値 |
+|---|---|---|---|---|
+| `osc8link` | `t` | `https://example.com/osc` | `t` | `https://example.com/osc` |
+| `osc8link` | `nt` | `https://example.com/osc` | `nt` | `https://example.com/osc` |
+| `back` | `t` | nil | `nt` | `back`。`gx` がファイル名として開こうとした |
+| `https://example.com/t` | `t` と `nt` | nil | `nt` | `https://example.com/t` |
+| Markdown の `[docs](https://neovim.io/doc/)` の `docs` | `n` | `https://neovim.io/doc/` | `n` | `https://neovim.io/doc/` |
+| テキストのバッファの `https://example.com/a?b=1` | `n` | nil | `n` | `https://example.com/a?b=1` |
+
+- terminal モードのまま開けたのは、GUI の返事で開いたときだけだった。
+- treesitter の `url` も `hl_attr_define` の `url` で届くので、Markdown のリンクも GUI の返事で開いた。
+- 例の初めの版は、`gx` に回すかを、モードが `n` かどうかで決めていた。`:terminal` のバッファの normal モードは `nt` なので、ただの URL を開けなかった。今の例は、モードが `t` かどうかで、`gx` の前に terminal モードを抜けるかを決める。
+
+### 採らなかった案
+
+- GUI が、Cmd+クリックで `url` のセルを自分で開く。init.lua は要らない。しかし、クリックの意味を GUI が決めることになる。init.lua で `<D-LeftMouse>` を対応付けても、GUI が先に開いてしまう。
+- GUI が、クリックのたびに、そのセルの `url` を User autocmd で nvim に渡す。どのクリックをリンクの操作とするかは、結局 init.lua が決める。尋ねる形なら、要るときだけ渡せばよい。
+- nvim が、`:terminal` のリンク先を Lua から読めるようになるのを待つ。いつ変わるかは、この GUI からは決められない。読めるようになれば、`neovim_gui_url` は要らなくなる。
+
 ## 出典
 
 - [winit PR #4374](https://github.com/rust-windowing/winit/pull/4374)
@@ -3377,6 +3648,11 @@ GUI は、この `replace` を直さない ([ルート表](spec.md#ルート表-
 - [Neovim runtime/doc/api-ui-events.txt](https://github.com/neovim/neovim/blob/master/runtime/doc/api-ui-events.txt)
 - [Ghostty src/config/Config.zig](https://github.com/ghostty-org/ghostty/blob/main/src/config/Config.zig)
 - [kitty kitty/options/definition.py](https://github.com/kovidgoyal/kitty/blob/master/kitty/options/definition.py)
+- [Neovim src/nvim/tui/tui.c](https://github.com/neovim/neovim/blob/master/src/nvim/tui/tui.c)
+- [Neovim src/nvim/ui.c](https://github.com/neovim/neovim/blob/master/src/nvim/ui.c)
+- [nvim-qt src/gui/shell.cpp](https://github.com/equalsraf/neovim-qt/blob/master/src/gui/shell.cpp)
+- [Neovide src/editor/mod.rs](https://github.com/neovide/neovide/blob/main/src/editor/mod.rs)
+- [Neovide src/window/mouse_manager.rs](https://github.com/neovide/neovide/blob/main/src/window/mouse_manager.rs)
 - [WezTerm config/src/font.rs](https://github.com/wezterm/wezterm/blob/main/config/src/font.rs)
 - [WezTerm wezterm-font/src/parser.rs](https://github.com/wezterm/wezterm/blob/main/wezterm-font/src/parser.rs)
 - [WezTerm wezterm-font/src/lib.rs](https://github.com/wezterm/wezterm/blob/main/wezterm-font/src/lib.rs)
