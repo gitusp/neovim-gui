@@ -530,13 +530,18 @@ def image_reply(data):
     return ("nvim_exec_autocmds", ["User", {"pattern": "NeovimGuiImage", "data": data, "modeline": False}])
 
 
+def open_request(pattern, paths):
+    return ("nvim_exec_lua", [OPEN.read_text(), [pattern, paths]])
+
+
 # The method and params that each kind of step sends, from the value written in the step.
 STEP_REQUESTS = {
     "input": lambda keys: ("nvim_input", [keys]),
     "command": lambda command: ("nvim_command", [command]),
     "lua": lambda code: ("nvim_exec_lua", [code, []]),
     "resize": lambda size: ("nvim_ui_try_resize", list(size)),
-    "open": lambda paths: ("nvim_exec_lua", [OPEN.read_text(), [paths]]),
+    "open": lambda paths: open_request("NeovimGuiOpen", paths),
+    "drop": lambda paths: open_request("NeovimGuiDrop", paths),
     "image_loaded": lambda r: image_reply({"id": r["id"], "width": float(r["width"]), "height": float(r["height"])}),
     "image_failed": lambda r: image_reply({"id": r["id"], "error": r["error"]}),
 }

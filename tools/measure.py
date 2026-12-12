@@ -334,7 +334,7 @@ def open_files(runs):
                     with golden.Nvim(["-u", str(inits[init])]) as nv:
                         gui_start(nv)
                         read_for(nv, wait)
-                        nv.request("nvim_exec_lua", OPEN_LUA, [paths])
+                        nv.request("nvim_exec_lua", OPEN_LUA, ["NeovimGuiOpen", paths])
                         read_for(nv, 0.5)
                         index = nv.wait_response(nv.request("nvim_exec_lua", OPEN_TABS, []))
                         entered, tabs, mode = nv.msgs[index][3]

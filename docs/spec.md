@@ -1464,7 +1464,7 @@ vim.api.nvim_create_autocmd("User", {
 - ファイルの URL を持たないドラッグ アンド ドロップは受け付けない。文字列、Web の URL、ファイルの約束 (`NSFilePromiseReceiver`) がこれに当たる。ファイルの約束を受け取るには、GUI がファイルを書くディレクトリを決めることになる ([D67](decisions.md#ファイルの-url-を持たないドラッグ))。
 - `performDragOperation:` は、ファイルの URL の `path` を、pasteboard の順に集める。`Drop(paths)` を 1 回送り、YES を返す。1 回のドロップの複数のファイルは、1 つの `Drop` になる。ファイルの URL を 1 つも読めなければ、何も送らずに NO を返す。
 - `Drop` を送った後、GUI は、`NSApplication` の `activate` でアプリを前面に出し、`makeKeyAndOrderFront:` でウィンドウを key にする (R8.7)。前面に出せば、ドロップの直後にキーを打てる。`activate` で前面に出るかは、まだ実機で確かめていない ([D67](decisions.md#前面に出す))。
-- `run_inactive` で動かすときは、ドロップの後に `activate` も `makeKeyAndOrderFront:` も呼ばない。AppKit テストの間、アプリを前面に出さないためである ([testing.md の AppKit テスト](testing.md#cratesapp-の-appkit-テスト))。
+- `run_inactive` で動かすときも、同じく呼ぶ。`run_inactive` のアプリは、activation policy が `Prohibited` なので、macOS が前面に出さない ([testing.md の AppKit テスト](testing.md#cratesapp-の-appkit-テスト))。
 - GUI は、ドロップの位置を nvim に渡さない。ドロップでは、nvim のカーソルも動かさない。
 - ドロップは、`Ui::mouse` に関係なく受け付ける。nvim のマウスの操作ではなく、ファイルを渡す操作だからである。
 - `Drop` は、`Open` と同じ `open.lua` を、pattern を `NeovimGuiDrop` にして実行する。`VimEnter` を待つ規則も同じである。
