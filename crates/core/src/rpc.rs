@@ -110,9 +110,8 @@ impl Decoder {
         })
     }
 
-    /// Drops the first `n` messages, or all of them when fewer are left.
+    /// Drops the first `n` messages. `n` is at most how many `messages` returns.
     pub fn release(&mut self, n: usize) {
-        let n = n.min(self.begins.len());
         let start = self.begins.get(n).copied().unwrap_or(self.value);
         self.buf.drain(..start);
         self.value -= start;
@@ -507,7 +506,7 @@ mod tests {
         let (front, rest) = fourth.split_at(2);
         decoder.push(front);
         assert_eq!(params(&decoder), [Some(2), Some(3)]);
-        decoder.release(5);
+        decoder.release(2);
         assert_eq!(params(&decoder), []);
         decoder.push(rest);
         assert_eq!(params(&decoder), [Some(4)]);

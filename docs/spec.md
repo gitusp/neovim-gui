@@ -1734,7 +1734,7 @@ pub mod mouse {
 - `Value` は、GUI が書く値である。`rpc::encode_value` は、`rpc::encode` と同じ規則で、各値を最も短い形で書く。`Value::Float` は、いつも float 64 の形で書く。テストは、これで nvim が送るバイト列を作る。
 - `Decoder` は、`push` されたバイト列を、`release` されるまで持つ。
 - `Decoder::messages` は、完成したメッセージのうち、`release` されていないものを届いた順に返す。バイト列がどこで切れて届いても、同じメッセージを返す。
-- `Decoder::release(n)` は、`messages` が返す先頭の `n` 個を手放す。`n` が残りの数より多ければ、すべてを手放す。
+- `Decoder::release(n)` は、`messages` が返す先頭の `n` 個を手放す。呼ぶ側は、`messages` が返す数より大きい `n` を渡さない。
 - `ValueRef` は、`Decoder` が持つバイト列の中の 1 つの値を指す。`as_int` などを呼んだときに、その場で読む。heap に値を作らない。
 - `ValueRef::as_str` は、UTF-8 として読めないバイトを U+FFFD に置き換える。読めるときは、バイト列を借りて返す。`Message` の `method` も同じである。
 - `ValueRef::as_int` は、i64 に収まり、`T` にも収まる整数だけを返す。i64 に収まらない uint64 は、整数として読まない。nvim の API の Integer は符号つきの 64 ビットなので、nvim はこの値を送らない。
