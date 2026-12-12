@@ -633,7 +633,7 @@ cargo test -p neovim-gui --test appkit
 		- 一時ディレクトリの `a.txt` と `b.txt` のファイルの URL を書くと、`draggingEntered:` は `NSDragOperationCopy` を返す。`performDragOperation:` は YES を返す。
 		- `performDragOperation:` の後に、pasteboard を `releaseGlobally` で手放す。
 		- `--cmd` で定義した `NeovimGuiDrop` の autocmd は、届いたパスのファイル名をつなげて、タイトルを `drop a.txt b.txt` にする (R8.5)。`NeovimGuiOpen` の autocmd は動かない。
-		- `run_inactive` の GUI は、ドロップの後に `activate` も `makeKeyAndOrderFront:` も呼ばない。テストは、ほかの条件と同じく `NSApp.isActive()` が false であることを確かめる。ウィンドウが key にならないので、`FocusGained` の autocmd もタイトルを変えない。
+		- GUI は、ドロップの後に `activate` と `makeKeyAndOrderFront:` を呼ぶ。`run_inactive` のアプリは `Prohibited` なので、前面に出ない。テストは、ほかの条件と同じく `NSApp.isActive()` が false であることを確かめる。ウィンドウも key にならないので、`FocusGained` の autocmd はタイトルを変えない。
 		- タイトルが `drop a.txt b.txt` になった後に、`:` を打つ。`Ui::cmdtype` が `:` になったときも、タイトルは `drop a.txt b.txt` のままである。nvim は要求を届いた順に扱うので、`:` が出たときには、ドロップで GUI が送ったものをすべて扱い終えている。その後に `<Esc>` で normal モードに戻る。
 	29. `NSApp` の `terminate:` で、nvim が `confirm qa` の問い合わせを出し、GUI は終わらない。問い合わせの種類は `-` で生のキーを受けるので、テストは `c` のキーを `sendEvent:` で送って取り消す。
 	30. `:set nomod` で変更をなくした後、`terminate:` で nvim が終わり、GUI が終了コード 0 で終わる。
