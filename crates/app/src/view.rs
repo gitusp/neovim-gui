@@ -1,13 +1,14 @@
 use neovim_gui_core::input::KeyDown;
 use neovim_gui_core::keys::{KeyEvent, Mods};
+use neovim_gui_core::mouse::Button;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject, Sel};
-use objc2::{ClassType, MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2::{AnyThread, ClassType, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
     NSApplication, NSDragOperation, NSDraggingDestination, NSDraggingInfo, NSEvent,
-    NSEventModifierFlags, NSPasteboardTypeFileURL, NSPasteboardURLReadingFileURLsOnlyKey,
-    NSResponder, NSTextInputClient, NSView, NSViewLayerContentsPlacement,
-    NSViewLayerContentsRedrawPolicy,
+    NSEventModifierFlags, NSEventPhase, NSPasteboardTypeFileURL,
+    NSPasteboardURLReadingFileURLsOnlyKey, NSResponder, NSTextInputClient, NSTrackingArea,
+    NSTrackingAreaOptions, NSView, NSViewLayerContentsPlacement, NSViewLayerContentsRedrawPolicy,
 };
 use objc2_core_graphics::{CGColorSpace, kCGColorSpaceSRGB};
 use objc2_foundation::{
@@ -17,6 +18,7 @@ use objc2_foundation::{
 use objc2_metal::MTLPixelFormat;
 use objc2_quartz_core::{CALayer, CAMetalLayer};
 
+use crate::session::Action;
 use crate::{run_effects, with_app};
 
 define_class!(
@@ -84,6 +86,91 @@ define_class!(
                 self.take_key(event);
             }
             ours
+        }
+
+        // SAFETY: the signature matches mouseDown:.
+        #[unsafe(method(mouseDown:))]
+        fn mouse_down(&self, event: &NSEvent) {
+            self.take_button(event, Action::Press, Button::Left);
+        }
+
+        // SAFETY: the signature matches mouseDragged:.
+        #[unsafe(method(mouseDragged:))]
+        fn mouse_dragged(&self, event: &NSEvent) {
+            self.take_button(event, Action::Drag, Button::Left);
+        }
+
+        // SAFETY: the signature matches mouseUp:.
+        #[unsafe(method(mouseUp:))]
+        fn mouse_up(&self, event: &NSEvent) {
+            self.take_button(event, Action::Release, Button::Left);
+        }
+
+        /// Never calls AppKit's default, which looks for the view's menu. The GUI has none
+        /// (spec.md 「ボタン」).
+        // SAFETY: the signature matches rightMouseDown:.
+        #[unsafe(method(rightMouseDown:))]
+        fn right_mouse_down(&self, event: &NSEvent) {
+            self.take_button(event, Action::Press, Button::Right);
+        }
+
+        // SAFETY: the signature matches rightMouseDragged:.
+        #[unsafe(method(rightMouseDragged:))]
+        fn right_mouse_dragged(&self, event: &NSEvent) {
+            self.take_button(event, Action::Drag, Button::Right);
+        }
+
+        // SAFETY: the signature matches rightMouseUp:.
+        #[unsafe(method(rightMouseUp:))]
+        fn right_mouse_up(&self, event: &NSEvent) {
+            self.take_button(event, Action::Release, Button::Right);
+        }
+
+        // SAFETY: the signature matches otherMouseDown:.
+        #[unsafe(method(otherMouseDown:))]
+        fn other_mouse_down(&self, event: &NSEvent) {
+            self.take_other(event, Action::Press);
+        }
+
+        // SAFETY: the signature matches otherMouseDragged:.
+        #[unsafe(method(otherMouseDragged:))]
+        fn other_mouse_dragged(&self, event: &NSEvent) {
+            self.take_other(event, Action::Drag);
+        }
+
+        // SAFETY: the signature matches otherMouseUp:.
+        #[unsafe(method(otherMouseUp:))]
+        fn other_mouse_up(&self, event: &NSEvent) {
+            self.take_other(event, Action::Release);
+        }
+
+        /// The tracking area sends this only while the window is key (spec.md 「ポインタの移動」).
+        // SAFETY: the signature matches mouseMoved:.
+        #[unsafe(method(mouseMoved:))]
+        fn mouse_moved(&self, event: &NSEvent) {
+            let point = self.point(event);
+            let mods = mods(event.modifierFlags());
+            with_app(|app| {
+                if let Some(cell) = app.pointer_cell(point) {
+                    app.session.moved(cell, mods);
+                }
+            });
+        }
+
+        /// Comes whether the window is key or not (spec.md 「ホイール」).
+        // SAFETY: the signature matches scrollWheel:.
+        #[unsafe(method(scrollWheel:))]
+        fn scroll_wheel(&self, event: &NSEvent) {
+            let point = self.point(event);
+            let deltas = (event.scrollingDeltaX(), event.scrollingDeltaY());
+            let precise = event.hasPreciseScrollingDeltas();
+            let began = event.phase() == NSEventPhase::Began;
+            let mods = mods(event.modifierFlags());
+            with_app(|app| {
+                if let Some(cell) = app.pointer_cell(point) {
+                    app.session.wheel(deltas, precise, began, cell, mods);
+                }
+            });
         }
     }
 
@@ -213,6 +300,21 @@ impl GridView {
         view.setLayerContentsPlacement(NSViewLayerContentsPlacement::TopLeft);
         // SAFETY: the static is AppKit's pasteboard type for a file URL.
         view.registerForDraggedTypes(&NSArray::from_slice(&[unsafe { NSPasteboardTypeFileURL }]));
+        let options = NSTrackingAreaOptions::MouseMoved
+            | NSTrackingAreaOptions::ActiveInKeyWindow
+            | NSTrackingAreaOptions::InVisibleRect;
+        let owner: &AnyObject = &view;
+        // SAFETY: the view owns the area and gets its mouseMoved:, and the area has no user info.
+        let area = unsafe {
+            NSTrackingArea::initWithRect_options_owner_userInfo(
+                NSTrackingArea::alloc(),
+                NSRect::ZERO,
+                options,
+                Some(owner),
+                None,
+            )
+        };
+        view.addTrackingArea(&area);
         view
     }
 
@@ -240,6 +342,35 @@ impl GridView {
         }
     }
 
+    /// The point of `event` in the view. Mouse events never reach the input context, so the input
+    /// method keeps its marked text (spec.md 「preedit があるとき」).
+    fn point(&self, event: &NSEvent) -> NSPoint {
+        self.convertPoint_fromView(event.locationInWindow(), None)
+    }
+
+    /// The …Down:, …Dragged:, and …Up: procedure (spec.md 「ボタン」).
+    fn take_button(&self, event: &NSEvent, action: Action, button: Button) {
+        let point = self.point(event);
+        let mods = mods(event.modifierFlags());
+        with_app(|app| {
+            if let Some(cell) = app.pointer_cell(point) {
+                app.session.button(action, button, cell, mods);
+            }
+        });
+    }
+
+    /// Buttons 2, 3, and 4 are the middle button and the two side buttons. The GUI sends no
+    /// other (spec.md 「ボタン」).
+    fn take_other(&self, event: &NSEvent, action: Action) {
+        let button = match event.buttonNumber() {
+            2 => Button::Middle,
+            3 => Button::X1,
+            4 => Button::X2,
+            _ => return,
+        };
+        self.take_button(event, action, button);
+    }
+
     /// The performDragOperation: procedure (R8.5, R8.7). The window becoming key calls the
     /// delegate, so it runs outside the App borrow. Under `run_inactive` the Prohibited policy
     /// keeps the app in the back.
@@ -257,7 +388,7 @@ impl GridView {
     }
 }
 
-/// The fields of a key event that core reads. Modifiers other than the four are ignored.
+/// The fields of a key event that core reads.
 fn key_event(
     keycode: u16,
     chars: Option<&NSString>,
@@ -269,12 +400,18 @@ fn key_event(
         keycode,
         chars: text(chars),
         chars_ignoring_mods: text(chars_ignoring_mods),
-        mods: Mods {
-            shift: flags.contains(NSEventModifierFlags::Shift),
-            ctrl: flags.contains(NSEventModifierFlags::Control),
-            alt: flags.contains(NSEventModifierFlags::Option),
-            cmd: flags.contains(NSEventModifierFlags::Command),
-        },
+        mods: mods(flags),
+    }
+}
+
+/// The four modifiers that keys and the mouse send. Others, such as Caps Lock, are ignored
+/// (spec.md 「修飾キー」).
+fn mods(flags: NSEventModifierFlags) -> Mods {
+    Mods {
+        shift: flags.contains(NSEventModifierFlags::Shift),
+        ctrl: flags.contains(NSEventModifierFlags::Control),
+        alt: flags.contains(NSEventModifierFlags::Option),
+        cmd: flags.contains(NSEventModifierFlags::Command),
     }
 }
 

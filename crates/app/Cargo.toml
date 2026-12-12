@@ -27,6 +27,7 @@ objc2-app-kit = { version = "0.3", default-features = false, features = [
 	"NSRunningApplication",
 	"NSTextInputClient",
 	"NSTextInputContext",
+	"NSTrackingArea",
 	"NSView",
 	"NSWindow",
 ] }
@@ -103,8 +104,14 @@ unicode-width = "0.2"
 
 [dev-dependencies]
 dispatch2 = { version = "0.3", default-features = false, features = ["objc2"] }
-objc2-app-kit = { version = "0.3", default-features = false, features = ["NSGraphicsContext"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+	"NSGraphicsContext",
+	"objc2-core-graphics",
+] }
 objc2-core-graphics = { version = "0.3", default-features = false, features = [
+	"CGEvent",
+	"CGEventSource",
+	"CGEventTypes",
 	"CGPDFContext",
 	"CGWindow",
 ] }

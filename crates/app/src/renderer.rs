@@ -128,6 +128,16 @@ struct Built {
     textures: HashMap<u32, Retained<ProtocolObject<dyn MTLTexture>>>,
 }
 
+/// What `mouse::cell` reads from the last frame built from a flush (spec.md 「位置」).
+pub struct Grid {
+    pub layout: scale::Layout,
+    pub size: (u16, u16),
+    /// The cell's width and height in pixels.
+    pub cell: (u32, u32),
+    /// The margin left of and above the grid, in whole pixels.
+    pub padding: f64,
+}
+
 pub struct Renderer {
     gpu: Gpu,
     layer: Retained<CAMetalLayer>,
@@ -135,6 +145,9 @@ pub struct Renderer {
     /// The last frame built from a flush. None from a change of font or scale until the next
     /// frame, because the atlas has changed.
     frame: Option<Built>,
+    /// The grid of the last frame built from a flush. It stays when the font or the scale
+    /// changes, since that frame stays on the screen until the next one.
+    grid: Option<Grid>,
     /// The default background, which fills the frame and the layer outside it (R4.6).
     background: u32,
     /// The last frame's commands, which must finish before the atlas reuses its pixels.
@@ -153,6 +166,7 @@ impl Renderer {
             layer,
             atlas,
             frame: None,
+            grid: None,
             background: 0,
             last: None,
         }
@@ -221,7 +235,17 @@ impl Renderer {
             anchor,
             textures,
         });
+        self.grid = Some(Grid {
+            layout,
+            size: ui.size(),
+            cell: metrics.cell,
+            padding: metrics.padding,
+        });
         self.present(overlay.as_deref());
+    }
+
+    pub fn grid(&self) -> Option<&Grid> {
+        self.grid.as_ref()
     }
 
     /// The rect in pixels that firstRectForCharacterRange reports over the last frame (spec.md
