@@ -26,7 +26,8 @@ pub struct Session {
     /// The size in the last `UiAttach` or `TryResize`, which the window and the font give.
     window: (u16, u16),
     /// Whether `follow_window` may send `window` again. It may once after each `UiAttach`,
-    /// `TryResize` of a new window size, `Input` and `SetFocus(true)` (spec.md R6.5, D30).
+    /// `TryResize` of a new window size, `Input`, `Drop` and `SetFocus(true)` (spec.md R6.5,
+    /// D30).
     may_resend: bool,
     flushed_size: Option<(u16, u16)>,
     /// Whether the last redraw notification ended with flush, so `ui` holds no half batch.
@@ -90,6 +91,13 @@ impl Session {
     pub fn send_keys(&mut self, keys: String) {
         self.may_resend = true;
         self.nvim.send(&Request::Input(keys));
+    }
+
+    /// Sends the paths of the files dropped on the window (R8.5). A drop is the person's action,
+    /// as a key is, so it also lets `follow_window` send the window's size once more (R6.5).
+    pub fn send_dropped(&mut self, paths: Vec<String>) {
+        self.may_resend = true;
+        self.nvim.send(&Request::Drop(paths));
     }
 
     /// Sends `SetFocus` when the window becomes key or stops being key (R6.2). Gaining focus lets

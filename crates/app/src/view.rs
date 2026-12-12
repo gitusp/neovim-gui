@@ -1,16 +1,18 @@
 use neovim_gui_core::input::KeyDown;
 use neovim_gui_core::keys::{KeyEvent, Mods};
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, NSObjectProtocol, Sel};
-use objc2::{MainThreadMarker, MainThreadOnly, define_class, msg_send};
+use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject, Sel};
+use objc2::{ClassType, MainThreadMarker, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
-    NSEvent, NSEventModifierFlags, NSResponder, NSTextInputClient, NSView,
-    NSViewLayerContentsPlacement, NSViewLayerContentsRedrawPolicy,
+    NSApplication, NSDragOperation, NSDraggingDestination, NSDraggingInfo, NSEvent,
+    NSEventModifierFlags, NSPasteboardTypeFileURL, NSPasteboardURLReadingFileURLsOnlyKey,
+    NSResponder, NSTextInputClient, NSView, NSViewLayerContentsPlacement,
+    NSViewLayerContentsRedrawPolicy,
 };
 use objc2_core_graphics::{CGColorSpace, kCGColorSpaceSRGB};
 use objc2_foundation::{
-    NSArray, NSAttributedString, NSAttributedStringKey, NSNotFound, NSPoint, NSRange,
-    NSRangePointer, NSRect, NSString, NSUInteger,
+    NSArray, NSAttributedString, NSAttributedStringKey, NSDictionary, NSNotFound, NSNumber,
+    NSPoint, NSRange, NSRangePointer, NSRect, NSString, NSUInteger, NSURL,
 };
 use objc2_metal::MTLPixelFormat;
 use objc2_quartz_core::{CALayer, CAMetalLayer};
@@ -174,6 +176,25 @@ define_class!(
             NOT_FOUND.location
         }
     }
+
+    /// Files dropped on the window, whose paths go to nvim (spec.md 「ドロップ」).
+    // SAFETY: each method's signature matches the protocol.
+    unsafe impl NSDraggingDestination for GridView {
+        #[unsafe(method(draggingEntered:))]
+        fn dragging_entered(&self, sender: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
+            drag_operation(sender)
+        }
+
+        #[unsafe(method(draggingUpdated:))]
+        fn dragging_updated(&self, sender: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
+            drag_operation(sender)
+        }
+
+        #[unsafe(method(performDragOperation:))]
+        fn perform_drag_operation(&self, sender: &ProtocolObject<dyn NSDraggingInfo>) -> bool {
+            self.take_files(sender)
+        }
+    }
 );
 
 /// `{NSNotFound, 0}`, which the protocol returns for a range that does not exist.
@@ -190,6 +211,8 @@ impl GridView {
         // layer's background fills the rest (R4.6, R4.7).
         view.setLayerContentsRedrawPolicy(NSViewLayerContentsRedrawPolicy::Never);
         view.setLayerContentsPlacement(NSViewLayerContentsPlacement::TopLeft);
+        // SAFETY: the static is AppKit's pasteboard type for a file URL.
+        view.registerForDraggedTypes(&NSArray::from_slice(&[unsafe { NSPasteboardTypeFileURL }]));
         view
     }
 
@@ -216,6 +239,24 @@ impl GridView {
             }
         }
     }
+
+    /// The performDragOperation: procedure (R8.5, R8.7). The window becoming key calls the
+    /// delegate, so it runs outside the App borrow.
+    fn take_files(&self, sender: &ProtocolObject<dyn NSDraggingInfo>) -> bool {
+        let paths = file_paths(sender);
+        if paths.is_empty() {
+            return false;
+        }
+        let window = with_app(|app| {
+            app.session.send_dropped(paths);
+            app.activate.then(|| app.window.clone())
+        });
+        if let Some(window) = window {
+            NSApplication::sharedApplication(self.mtm()).activate();
+            window.makeKeyAndOrderFront(None);
+        }
+        true
+    }
 }
 
 /// The fields of a key event that core reads. Modifiers other than the four are ignored.
@@ -236,6 +277,39 @@ fn key_event(
             alt: flags.contains(NSEventModifierFlags::Option),
             cmd: flags.contains(NSEventModifierFlags::Command),
         },
+    }
+}
+
+/// The paths of the file URLs on the dragging pasteboard, in its order (spec.md 「ドロップ」).
+fn file_paths(sender: &ProtocolObject<dyn NSDraggingInfo>) -> Vec<String> {
+    let classes = NSArray::from_slice(&[NSURL::class()]);
+    let yes = NSNumber::numberWithBool(true);
+    // SAFETY: the static is AppKit's reading option key.
+    let key = unsafe { NSPasteboardURLReadingFileURLsOnlyKey };
+    let options = NSDictionary::from_slices(&[key], &[yes.as_ref()]);
+    // SAFETY: NSURL reads from a pasteboard, and the option takes an NSNumber.
+    let objects = unsafe {
+        sender
+            .draggingPasteboard()
+            .readObjectsForClasses_options(&classes, Some(&options))
+    };
+    let Some(objects) = objects else {
+        return Vec::new();
+    };
+    objects
+        .iter()
+        .filter_map(|object| object.downcast::<NSURL>().ok())
+        .filter_map(|url| url.path())
+        .map(|path| path.to_string())
+        .collect()
+}
+
+/// Copy while the drag holds a file URL, and None for any other drag (R8.6).
+fn drag_operation(sender: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
+    if file_paths(sender).is_empty() {
+        NSDragOperation::None
+    } else {
+        NSDragOperation::Copy
     }
 }
 

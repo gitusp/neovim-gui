@@ -20,10 +20,14 @@ use dispatch2::run_on_main;
 use neovim_gui::with_ui;
 use neovim_gui_core::ui::Ui;
 use objc2::rc::Retained;
-use objc2::{ClassType, MainThreadMarker, msg_send, sel};
+use objc2::runtime::ProtocolObject;
+use objc2::{
+    ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel,
+};
 use objc2_app_kit::{
-    NSApplication, NSEvent, NSEventModifierFlags, NSEventType, NSView, NSWindow,
-    NSWindowDidBecomeKeyNotification, NSWindowDidResignKeyNotification,
+    NSApplication, NSDragOperation, NSDraggingDestination, NSDraggingInfo, NSEvent,
+    NSEventModifierFlags, NSEventType, NSPasteboard, NSPasteboardTypeString, NSPasteboardWriting,
+    NSView, NSWindow, NSWindowDidBecomeKeyNotification, NSWindowDidResignKeyNotification,
 };
 use objc2_core_foundation::{CFRetained, CFType, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{
@@ -32,15 +36,15 @@ use objc2_core_graphics::{
     kCGColorSpaceSRGB,
 };
 use objc2_foundation::{
-    NSAppleEventDescriptor, NSAppleEventSendOptions, NSAttributedString, NSDictionary, NSNotFound,
-    NSNotificationCenter, NSNumber, NSObjectProtocol, NSPoint, NSProcessInfo, NSRange, NSRect,
-    NSRegistrationDomain, NSString, NSUInteger, NSURL, NSUserDefaults,
+    NSAppleEventDescriptor, NSAppleEventSendOptions, NSArray, NSAttributedString, NSDictionary,
+    NSNotFound, NSNotificationCenter, NSNumber, NSObject, NSObjectProtocol, NSPoint, NSProcessInfo,
+    NSRange, NSRect, NSRegistrationDomain, NSString, NSUInteger, NSURL, NSUserDefaults,
 };
 
 const WAIT: Duration = Duration::from_secs(10);
 
-/// nvim takes at most 10 `-c`, so the <D-j> mapping and the NeovimGuiOpen autocmd come with
-/// `--cmd`.
+/// nvim takes at most 10 `-c`, so the <D-j> mapping and the NeovimGuiOpen and NeovimGuiDrop
+/// autocmds come with `--cmd`.
 const NVIM_ARGS: &[&str] = &[
     "--clean",
     "-n",
@@ -50,6 +54,8 @@ const NVIM_ARGS: &[&str] = &[
     "nnoremap <D-j> <Cmd>let j = jobstart(['sleep', '2']) <Bar> while jobwait([j], 1)[0] == -1 <Bar> endwhile <Bar> hi Normal guibg=#00fe00<CR>",
     "--cmd",
     "lua vim.api.nvim_create_autocmd('User', { pattern = 'NeovimGuiOpen', callback = function(ev) vim.o.title = true vim.o.titlestring = 'open ' .. table.concat(vim.tbl_map(vim.fs.basename, ev.data.paths), ' ') end })",
+    "--cmd",
+    "lua vim.api.nvim_create_autocmd('User', { pattern = 'NeovimGuiDrop', callback = function(ev) vim.o.title = true vim.o.titlestring = 'drop ' .. table.concat(vim.tbl_map(vim.fs.basename, ev.data.paths), ' ') end })",
     "--cmd",
     SCALE_LUA,
     "-c",
@@ -419,6 +425,18 @@ fn checks(image_dir: &Path) {
     wait("one Open brings both files to NeovimGuiOpen", |ui| {
         ui.title() == "open a.txt b.txt"
     });
+    drop_files(&files);
+    wait("one Drop brings both files to NeovimGuiDrop", |ui| {
+        ui.title() == "drop a.txt b.txt"
+    });
+    // nvim takes requests in order, so once : shows, all that the drop sent has run. Neither
+    // NeovimGuiOpen nor FocusGained changed the title after NeovimGuiDrop.
+    type_keys(":");
+    wait("the title that NeovimGuiDrop set stays", |ui| {
+        ui.cmdtype() == ":" && ui.title() == "drop a.txt b.txt"
+    });
+    press(ESC);
+    wait("<Esc> leaves the cmdline", |ui| ui.mode() == "normal");
     fs::remove_dir_all(&dir).unwrap();
 
     // A Block on a wide char covers both of its cells. Normal mode draws one, and so does insert
@@ -687,6 +705,77 @@ fn open_documents(files: &[PathBuf]) {
         // check.
         let _ = event.sendEventWithOptions_timeout_error(NSAppleEventSendOptions::NoReply, 10.0);
     });
+}
+
+define_class!(
+    /// The NSDraggingInfo that AppKit passes a drag destination, reduced to its pasteboard.
+    // SAFETY: NSObject has no subclassing requirements, and Drag does not implement Drop.
+    #[unsafe(super = NSObject)]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = Retained<NSPasteboard>]
+    struct Drag;
+
+    impl Drag {
+        // SAFETY: the signature matches draggingPasteboard.
+        #[unsafe(method_id(draggingPasteboard))]
+        fn dragging_pasteboard(&self) -> Retained<NSPasteboard> {
+            self.ivars().clone()
+        }
+    }
+
+    // SAFETY: NSObjectProtocol has no safety requirements.
+    unsafe impl NSObjectProtocol for Drag {}
+);
+
+// SAFETY: the view sends Drag only draggingPasteboard. Declaring the protocol in define_class!
+// would make Drag define all of its required methods.
+unsafe impl NSDraggingInfo for Drag {}
+
+impl Drag {
+    fn new(mtm: MainThreadMarker, pasteboard: Retained<NSPasteboard>) -> Retained<Drag> {
+        let this = Drag::alloc(mtm).set_ivars(pasteboard);
+        // SAFETY: NSObject's init has this signature.
+        unsafe { msg_send![super(this), init] }
+    }
+}
+
+/// Drags a string onto the view, then the files, through an NSDraggingInfo on a pasteboard of the
+/// test's own (R8.5, R8.6). The title that the caller waits for shows what reached nvim.
+fn drop_files(files: &[PathBuf]) {
+    let (string_only, entered, performed) = main_thread(|mtm| {
+        let view = grid_view(mtm);
+        let pasteboard = NSPasteboard::pasteboardWithUniqueName();
+        let drag = Drag::new(mtm, pasteboard.clone());
+        let info = ProtocolObject::from_ref(&*drag);
+        pasteboard.clearContents();
+        // SAFETY: the static is AppKit's pasteboard type for a string.
+        pasteboard.setString_forType(&NSString::from_str("a.txt"), unsafe {
+            NSPasteboardTypeString
+        });
+        let string_only = view.draggingEntered(info);
+        pasteboard.clearContents();
+        let urls: Vec<Retained<ProtocolObject<dyn NSPasteboardWriting>>> = files
+            .iter()
+            .map(|file| {
+                let url = NSURL::fileURLWithPath(&NSString::from_str(file.to_str().unwrap()));
+                ProtocolObject::from_retained(url)
+            })
+            .collect();
+        pasteboard.writeObjects(&NSArray::from_retained_slice(&urls));
+        let entered = view.draggingEntered(info);
+        let performed = view.performDragOperation(info);
+        // SAFETY: releaseGlobally takes no arguments and returns nothing. objc2-app-kit has no
+        // binding for it.
+        let () = unsafe { msg_send![&pasteboard, releaseGlobally] };
+        (string_only, entered, performed)
+    });
+    assert_eq!(
+        string_only,
+        NSDragOperation::None,
+        "a string alone is not a drop"
+    );
+    assert_eq!(entered, NSDragOperation::Copy, "file URLs are a drop");
+    assert!(performed, "performDragOperation: takes the file URLs");
 }
 
 /// Asks the app to quit, as the Dock's Quit does.
