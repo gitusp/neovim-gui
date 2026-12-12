@@ -272,11 +272,6 @@ define_class!(
             drag_operation(sender)
         }
 
-        #[unsafe(method(draggingUpdated:))]
-        fn dragging_updated(&self, sender: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
-            drag_operation(sender)
-        }
-
         #[unsafe(method(performDragOperation:))]
         fn perform_drag_operation(&self, sender: &ProtocolObject<dyn NSDraggingInfo>) -> bool {
             self.take_files(sender)

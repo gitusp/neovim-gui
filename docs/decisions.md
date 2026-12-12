@@ -3412,6 +3412,13 @@ GUI は、ドロップを受け付けたら、`NSApplication` の `activate` で
 - `activate` で GUI が前面に出るかも、まだ確かめていない。
 - どちらも、[testing.md の手動で確認すること](testing.md#手動で確認すること) に入れた。前面に出なければ、R8.7 を作る前に、この判断を見直す。
 
+### ドラッグの間に返す値
+
+ビューは、`draggingEntered:` だけで、受け付けるかどうかを返す。`draggingUpdated:` は持たない。
+
+- macOS 27.0 の SDK の `NSDragging.h` は、`draggingUpdated:` の宣言に、受け先が `draggingEntered:` に応えて `draggingUpdated:` に応えなければ、`draggingEntered:` の戻り値を使うと書いている。
+- `draggingUpdated:` が要るのは、ビューの中の位置で返す値を変える受け先である。GUI は、ドロップの位置を使わない。
+
 ### ドロップの位置
 
 GUI は、ドロップの位置を渡さない。issue の場面では、`:terminal` のウィンドウにカーソルがある。分割したウィンドウのどれに落としたかを、init.lua が知りたい場面が出てきたら、`data` に位置を足す。足しても、`data.paths` だけを読む autocmd は動き続ける。
