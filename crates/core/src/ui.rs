@@ -265,7 +265,9 @@ impl Ui {
         match name {
             "grid_resize" => {
                 let [_, cols, rows] = first(call)?;
-                self.grid.resize(cols.as_int()?, rows.as_int()?);
+                let (cols, rows) = (cols.as_int()?, rows.as_int()?);
+                let cells = vec![Cell::BLANK; usize::from(cols) * usize::from(rows)];
+                self.grid = Grid { cols, rows, cells };
             }
             "grid_clear" => self.grid.cells.fill(Cell::BLANK),
             "grid_line" => {
@@ -454,11 +456,6 @@ impl Grid {
             self.rows
         );
         &self.cells[usize::from(row) * usize::from(self.cols) + usize::from(col)]
-    }
-
-    fn resize(&mut self, cols: u16, rows: u16) {
-        let cells = vec![Cell::BLANK; usize::from(cols) * usize::from(rows)];
-        *self = Grid { cols, rows, cells };
     }
 
     fn line(&mut self, row: u16, col: u16, cells: Items<'_>) -> Option<()> {
