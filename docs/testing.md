@@ -519,6 +519,7 @@ events = [
 - 縦を使った後に横を使い、また縦を使う。使わなかった軸の足した値は残る。
 - トラックパッドの量の間に、マウスのホイールの量が来ても、足した値は変わらない。
 - `mouse` が false の `press` と `moved` は送らず、ボタンも覚えない。その後の同じボタンの `drag` と `release` も送らない。
+- 押したボタンの `press` が、`mouse` が false で来たら、送らずにそのボタンを忘れる。その後の同じボタンの `drag` と `release` も送らない。
 - `press` の後に `mouse` が false になっても、そのボタンの `drag` と `release` は送る。
 - 同じセルの `drag` と `moved` は送らない。`press`、`drag`、`release`、`moved` のどれの後でも、最後に送ったセルと比べる。
 - 2 つのボタンを押したまま、それぞれの `drag` と `release` を送る。
