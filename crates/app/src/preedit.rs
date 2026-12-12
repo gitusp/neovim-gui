@@ -76,9 +76,10 @@ impl RunCursor {
     }
 }
 
-/// The preedit at a run's scale g, from the left edge x0 of the cursor's span and over the run's
-/// two rows (spec.md 「並びの上の preedit」).
-struct Scaled {
+/// Where the preedit's cells lie, in pixels: from the left edge x0 of the cursor's cell at 1x, or
+/// of the cursor's span at the scale g of a run with a reserved row, over the run's two rows
+/// (spec.md 「preedit」, 「並びの上の preedit」).
+struct Placed {
     /// The preedit's cells, counted from 0.
     layout: Layout,
     /// x0 − s, where s is how far the preedit moves left.
@@ -89,30 +90,40 @@ struct Scaled {
     height: f32,
     /// The grid's right edge.
     right: f32,
+    percent: Option<u16>,
 }
 
-impl Scaled {
-    fn new(preedit: &Preedit, anchor: &Anchor, run: &RunCursor, metrics: &Metrics) -> Scaled {
-        let layout = layout(&preedit.text, preedit.selected_utf16.clone(), 0, u16::MAX);
+impl Placed {
+    fn new(preedit: &Preedit, anchor: &Anchor, metrics: &Metrics) -> Option<Placed> {
+        let (row, col) = anchor.cursor;
+        let (cols, rows) = anchor.size;
+        if row >= rows || col >= cols {
+            return None;
+        }
+        let run = anchor.run.filter(|run| run.reserved);
+        let cell = Cell::at(metrics, row, col).rect(false);
+        let [x0, top, _, height] = run.map_or(cell, |run| run.span(metrics));
+        let percent = run.map(|run| run.percent);
+        let layout = layout(&preedit.text, preedit.selected_utf16.clone());
         let n = layout
             .pieces
             .last()
-            .map_or(0, |piece| piece.col + piece.width);
-        let [x0, top, _, height] = run.span(metrics);
+            .map_or(0, |piece| u32::from(piece.col) + u32::from(piece.width));
         let x0 = f64::from(x0);
         let left = Cell::at(metrics, 0, 0).rect(false)[0];
-        let right = Cell::at(metrics, 0, anchor.size.0).rect(false)[0];
-        let step = f64::from(run.percent) * f64::from(metrics.cell.0) / 100.0;
+        let right = Cell::at(metrics, 0, cols).rect(false)[0];
+        let step = f64::from(percent.unwrap_or(100)) * f64::from(metrics.cell.0) / 100.0;
         let over = x0 + step * (f64::from(n) + 1.0) - f64::from(right);
         let shift = over.max(0.0).min(x0 - f64::from(left));
-        Scaled {
+        Some(Placed {
             layout,
             start: x0 - shift,
             step,
             top,
             height,
             right,
-        }
+            percent,
+        })
     }
 
     /// `at(c)`: the left edge of the preedit's cell c, rounded to a pixel.
@@ -120,7 +131,6 @@ impl Scaled {
         (self.start + self.step * f64::from(c)).round() as f32
     }
 
-    /// The span of `width` cells from cell `c`, over the run's two rows.
     fn span(&self, c: u16, width: u16) -> [f32; 4] {
         let c = u32::from(c);
         let (x0, x1) = (self.at(c), self.at(c + u32::from(width)));
@@ -134,7 +144,6 @@ impl Scaled {
 }
 
 /// One cell of the preedit: a character and the zero-width characters after it.
-#[derive(Debug, PartialEq)]
 struct Piece {
     col: u16,
     /// 1 or 2 cells.
@@ -149,19 +158,14 @@ impl Piece {
     }
 }
 
-#[derive(Debug, PartialEq)]
 struct Layout {
-    /// The pieces left of the grid's right edge.
     pieces: Vec<Piece>,
     cursor: Option<u16>,
 }
 
-/// Places `text` rightward from column `start` of a grid `cols` wide. If the preedit and the cell
-/// right of it, where the end cursor goes, pass the right edge, the preedit moves left until that
-/// cell is the last column, but not past column 0.
-fn layout(text: &str, selected_utf16: Range<usize>, start: u16, cols: u16) -> Layout {
+fn layout(text: &str, selected_utf16: Range<usize>) -> Layout {
     let mut pieces: Vec<Piece> = Vec::new();
-    let mut col = start;
+    let mut col = 0u16;
     let mut end = None;
     let mut utf16 = 0;
     for c in text.chars() {
@@ -184,48 +188,26 @@ fn layout(text: &str, selected_utf16: Range<usize>, start: u16, cols: u16) -> La
         }
         utf16 += c.len_utf16();
     }
-    let shift = col.saturating_add(1).saturating_sub(cols).min(start);
-    for piece in &mut pieces {
-        piece.col -= shift;
-    }
-    let cursor = end.unwrap_or(col) - shift;
     let selected = pieces.iter().any(|piece| piece.selected);
-    pieces.retain(|piece| u32::from(piece.col) + u32::from(piece.width) <= u32::from(cols));
     Layout {
         pieces,
-        cursor: (!selected && cursor < cols).then_some(cursor),
+        cursor: (!selected).then_some(end.unwrap_or(col)),
     }
-}
-
-/// `preedit` laid out from the cursor's cell of the frame that `anchor` came from, or None if that
-/// cell is outside the grid.
-fn place(preedit: &Preedit, anchor: &Anchor) -> Option<Layout> {
-    let (row, col) = anchor.cursor;
-    let (cols, rows) = anchor.size;
-    (row < rows && col < cols)
-        .then(|| layout(&preedit.text, preedit.selected_utf16.clone(), col, cols))
 }
 
 /// The rect, in pixels, that firstRectForCharacterRange reports over the frame that `anchor` came
 /// from: the preedit's first character, or the cursor without a preedit. On a run, the rect takes
 /// the run's scale and two rows (spec.md 「NSTextInputClient」, 「並びの上の preedit」).
 pub fn rect(preedit: Option<&Preedit>, anchor: &Anchor, metrics: &Metrics) -> [f32; 4] {
-    if let Some(run) = &anchor.run {
-        match preedit {
-            None => return run.span(metrics),
-            Some(preedit) if run.reserved => {
-                let scaled = Scaled::new(preedit, anchor, run, metrics);
-                let first = &scaled.layout.pieces[0];
-                return scaled.span(first.col, first.width);
-            }
-            Some(_) => {}
-        }
-    }
-    let (row, col) = anchor.cursor;
-    let first = preedit
-        .and_then(|preedit| place(preedit, anchor))
-        .and_then(|layout| layout.pieces.first().map(|piece| piece.col));
-    Cell::at(metrics, row, first.unwrap_or(col)).rect(false)
+    let Some(placed) = preedit.and_then(|preedit| Placed::new(preedit, anchor, metrics)) else {
+        let (row, col) = anchor.cursor;
+        let cell = Cell::at(metrics, row, col).rect(false);
+        return anchor.run.map_or(cell, |run| run.span(metrics));
+    };
+    placed.span(
+        0,
+        placed.percent.map_or(1, |_| placed.layout.pieces[0].width),
+    )
 }
 
 /// The preedit's instances over the frame that `anchor` came from, in the frame's order:
@@ -237,108 +219,55 @@ pub fn overlay(
     metrics: &Metrics,
     glyphs: &mut impl Glyphs,
 ) -> Vec<Instance> {
-    if let Some(run) = anchor.run.filter(|run| run.reserved) {
-        return overlay_scaled(preedit, anchor, &run, metrics, glyphs);
-    }
-    let Some(layout) = place(preedit, anchor) else {
+    let Some(placed) = Placed::new(preedit, anchor, metrics) else {
         return Vec::new();
     };
-    let row = anchor.cursor.0;
     let (fg, bg) = anchor.colors;
-    let regular = Style::regular(metrics);
+    let at = match placed.percent {
+        Some(percent) => metrics.run_lines(percent),
+        None => metrics.lines(),
+    };
+    let style = Style {
+        baseline: at.baseline,
+        percent: placed.percent.unwrap_or(100),
+        ..Style::regular(metrics)
+    };
+    let mut draw = |piece: &Piece, span, color, out: &mut Vec<Instance>| match placed.percent {
+        Some(_) => out.extend(glyph(glyphs, &piece.text, style, span, color)),
+        None => text(metrics, glyphs, &piece.text, style, span, color, out),
+    };
     let mut instances = Vec::new();
     let mut texts = Vec::new();
     let mut lines = Vec::new();
-    for piece in &layout.pieces {
-        let span = Cell::at(metrics, row, piece.col).rect(piece.width == 2);
+    for piece in &placed.layout.pieces {
+        let span = placed.span(piece.col, piece.width);
+        if !placed.fits(span) {
+            continue;
+        }
         let [x, y, width, _] = span;
         let (ink, paper) = piece.colors(anchor.colors);
         instances.push(Instance::solid(span, paper));
-        text(metrics, glyphs, &piece.text, regular, span, ink, &mut texts);
-        let underline = [
-            x,
-            y + metrics.underline as f32,
-            width,
-            metrics.thickness as f32,
-        ];
+        draw(piece, span, ink, &mut texts);
+        let underline = [x, y + at.underline as f32, width, at.thickness as f32];
         lines.push(Instance::solid(underline, ink));
     }
     instances.extend(texts);
     instances.extend(lines);
-    let Some(col) = layout.cursor.filter(|_| !anchor.busy) else {
+    let Some(col) = placed.layout.cursor.filter(|_| !anchor.busy) else {
         return instances;
     };
-    // Past the end, the cursor covers one grid cell and leaves its glyph unredrawn.
-    let piece = layout.pieces.iter().find(|piece| piece.col == col);
-    let wide = piece.is_some_and(|piece| piece.width == 2);
-    let span = Cell::at(metrics, row, col).rect(wide);
+    let piece = placed.layout.pieces.iter().find(|piece| piece.col == col);
+    let span = placed.span(col, piece.map_or(1, |piece| piece.width));
+    if !placed.fits(span) {
+        return instances;
+    }
     // The cursor swaps the preedit's colors.
     let cursor = cursor_rect(anchor.shape, span, metrics);
     instances.push(Instance::solid(cursor, fg));
     if anchor.shape == CursorShape::Block
         && let Some(piece) = piece
     {
-        text(
-            metrics,
-            glyphs,
-            &piece.text,
-            regular,
-            span,
-            bg,
-            &mut instances,
-        );
-    }
-    instances
-}
-
-/// The preedit at the scale of the run under the cursor, from the cursor's span and over the
-/// run's two rows (spec.md 「並びの上の preedit」).
-fn overlay_scaled(
-    preedit: &Preedit,
-    anchor: &Anchor,
-    run: &RunCursor,
-    metrics: &Metrics,
-    glyphs: &mut impl Glyphs,
-) -> Vec<Instance> {
-    let scaled = Scaled::new(preedit, anchor, run, metrics);
-    let (fg, bg) = anchor.colors;
-    let at = metrics.run_lines(run.percent);
-    let style = Style {
-        baseline: at.baseline,
-        percent: run.percent,
-        ..Style::regular(metrics)
-    };
-    let mut instances = Vec::new();
-    let mut texts = Vec::new();
-    let mut lines = Vec::new();
-    for piece in &scaled.layout.pieces {
-        let span = scaled.span(piece.col, piece.width);
-        if !scaled.fits(span) {
-            continue;
-        }
-        let [x, y, width, _] = span;
-        let (ink, paper) = piece.colors(anchor.colors);
-        instances.push(Instance::solid(span, paper));
-        texts.extend(glyph(glyphs, &piece.text, style, span, ink));
-        let underline = [x, y + at.underline as f32, width, at.thickness as f32];
-        lines.push(Instance::solid(underline, ink));
-    }
-    instances.extend(texts);
-    instances.extend(lines);
-    let Some(col) = scaled.layout.cursor.filter(|_| !anchor.busy) else {
-        return instances;
-    };
-    let piece = scaled.layout.pieces.iter().find(|piece| piece.col == col);
-    let span = scaled.span(col, piece.map_or(1, |piece| piece.width));
-    if !scaled.fits(span) {
-        return instances;
-    }
-    let cursor = cursor_rect(anchor.shape, span, metrics);
-    instances.push(Instance::solid(cursor, fg));
-    if anchor.shape == CursorShape::Block
-        && let Some(piece) = piece
-    {
-        instances.extend(glyph(glyphs, &piece.text, style, span, bg));
+        draw(piece, span, bg, &mut instances);
     }
     instances
 }
@@ -347,92 +276,6 @@ fn overlay_scaled(
 mod tests {
     use super::*;
     use crate::frame::{Drawn, Glyph, Kind, rgba};
-
-    fn piece(col: u16, width: u16, text: &str) -> Piece {
-        Piece {
-            col,
-            width,
-            text: text.to_owned(),
-            selected: false,
-        }
-    }
-
-    #[test]
-    fn wide_characters_take_two_cells() {
-        assert_eq!(
-            layout("▽かa", 3..3, 2, 80),
-            Layout {
-                pieces: vec![piece(2, 1, "▽"), piece(3, 2, "か"), piece(5, 1, "a")],
-                cursor: Some(6),
-            }
-        );
-    }
-
-    #[test]
-    fn zero_width_characters_join_the_cell_before_them() {
-        // か + combining dakuten, then a variation selector after a.
-        assert_eq!(
-            layout("か\u{3099}a\u{fe0f}", 0..0, 0, 80).pieces,
-            vec![piece(0, 2, "か\u{3099}"), piece(2, 1, "a\u{fe0f}")]
-        );
-        // With nothing before it, a zero-width character takes one cell.
-        assert_eq!(
-            layout("\u{3099}か", 0..0, 0, 80).pieces,
-            vec![piece(0, 1, "\u{3099}"), piece(1, 2, "か")]
-        );
-    }
-
-    #[test]
-    fn an_empty_range_puts_the_cursor_on_the_cell_that_starts_at_it() {
-        let cursor = |text, at| layout(text, at..at, 10, 80).cursor;
-        assert_eq!(cursor("▽かな", 0), Some(10));
-        assert_eq!(cursor("▽かな", 1), Some(11));
-        assert_eq!(cursor("▽かな", 2), Some(13));
-        // At the end, the cursor goes right of the preedit.
-        assert_eq!(cursor("▽かな", 3), Some(15));
-        // Inside a surrogate pair or before a zero-width character, it moves to the next cell.
-        assert_eq!(cursor("😀a", 1), Some(12));
-        assert_eq!(cursor("か\u{3099}a", 1), Some(12));
-    }
-
-    #[test]
-    fn a_preedit_that_passes_the_right_edge_moves_left_until_its_end_cursor_is_in_the_last_column()
-    {
-        // From the last column of a 10-column grid, as in issue #65.
-        let from_the_edge = layout("かな", 2..2, 9, 10);
-        assert_eq!(
-            from_the_edge.pieces,
-            vec![piece(5, 2, "か"), piece(7, 2, "な")]
-        );
-        assert_eq!(from_the_edge.cursor, Some(9));
-        assert_eq!(layout("かな", 1..1, 9, 10).cursor, Some(7));
-        // The preedit fits, and only its end cursor would pass the edge.
-        assert_eq!(
-            layout("かな", 2..2, 6, 10).pieces,
-            vec![piece(5, 2, "か"), piece(7, 2, "な")]
-        );
-        // With room for the end cursor, the preedit stays at the cursor's cell.
-        let fits = layout("かな", 2..2, 5, 10);
-        assert_eq!(fits.pieces, vec![piece(5, 2, "か"), piece(7, 2, "な")]);
-        assert_eq!(fits.cursor, Some(9));
-    }
-
-    #[test]
-    fn a_preedit_wider_than_the_grid_starts_at_column_0_and_drops_what_passes_the_right_edge() {
-        let letters: Vec<Piece> = ('a'..='i')
-            .zip(0..)
-            .map(|(c, col)| piece(col, 1, &c.to_string()))
-            .collect();
-        // か would span columns 9 and 10 of a 10-column grid.
-        let wide = layout("abcdefghiかd", 11..11, 7, 10);
-        assert_eq!(wide.pieces, letters);
-        assert_eq!(wide.cursor, None);
-        assert_eq!(layout("abcdefghiかd", 1..1, 7, 10).cursor, Some(1));
-        // One cell narrower than the grid, the preedit leaves the last column to its end cursor.
-        let narrower = layout("abcdefghi", 9..9, 7, 10);
-        assert_eq!(narrower.pieces, letters);
-        assert_eq!(narrower.cursor, Some(9));
-    }
 
     const METRICS: Metrics = Metrics {
         cell: (10, 20),
@@ -492,6 +335,114 @@ mod tests {
             .iter()
             .map(|i| (i.kind, i.rect, i.color))
             .collect()
+    }
+
+    #[test]
+    fn zero_width_characters_join_the_cell_before_them() {
+        struct Asked(Vec<String>);
+
+        impl Glyphs for Asked {
+            fn glyph(&mut self, text: &str, _: bool, _: bool, _: u16) -> Option<Glyph> {
+                self.0.push(text.to_owned());
+                None
+            }
+
+            fn drawn(&mut self, _shape: Drawn) -> Option<Glyph> {
+                None
+            }
+        }
+
+        let cells = |text: &str| {
+            let preedit = Preedit {
+                text: text.to_owned(),
+                selected_utf16: 0..0,
+            };
+            let mut asked = Asked(Vec::new());
+            let at = anchor((0, 0), CursorShape::Vertical(25));
+            let widths: Vec<f32> = overlay(&preedit, &at, &METRICS, &mut asked)
+                .iter()
+                .filter(|i| i.color == rgba(BG))
+                .map(|i| i.rect[2])
+                .collect();
+            (asked.0, widths)
+        };
+        // か + combining dakuten, then a variation selector after a.
+        assert_eq!(
+            cells("か\u{3099}a\u{fe0f}"),
+            (
+                vec!["か\u{3099}".to_owned(), "a\u{fe0f}".to_owned()],
+                vec![20.0, 10.0]
+            )
+        );
+        // With nothing before it, a zero-width character takes one cell.
+        assert_eq!(
+            cells("\u{3099}か"),
+            (
+                vec!["\u{3099}".to_owned(), "か".to_owned()],
+                vec![10.0, 20.0]
+            )
+        );
+    }
+
+    #[test]
+    fn an_empty_range_puts_the_cursor_on_the_cell_that_starts_at_it() {
+        let cursor = |text, at| {
+            let drawn = draw(text, at..at, &anchor((0, 0), CursorShape::Vertical(25)));
+            drawn.last().unwrap().1[0]
+        };
+        assert_eq!(cursor("▽かな", 0), 0.0);
+        assert_eq!(cursor("▽かな", 1), 10.0);
+        assert_eq!(cursor("▽かな", 2), 30.0);
+        // At the end, the cursor goes right of the preedit.
+        assert_eq!(cursor("▽かな", 3), 50.0);
+        // Inside a surrogate pair or before a zero-width character, it moves to the next cell.
+        assert_eq!(cursor("😀a", 1), 20.0);
+        assert_eq!(cursor("か\u{3099}a", 1), 20.0);
+    }
+
+    #[test]
+    fn a_preedit_that_passes_the_right_edge_moves_left_until_its_end_cursor_is_in_the_last_column()
+    {
+        let from = |col| {
+            let drawn = draw("かな", 2..2, &anchor((0, col), CursorShape::Block));
+            [drawn[0].1, drawn[1].1, drawn.last().unwrap().1]
+        };
+        let moved = [
+            [30.0, 0.0, 20.0, 20.0],
+            [50.0, 0.0, 20.0, 20.0],
+            [70.0, 0.0, 10.0, 20.0],
+        ];
+        // From the last column of the 8-column grid, as in issue #65.
+        assert_eq!(from(7), moved);
+        // The preedit fits, and only its end cursor would pass the edge.
+        assert_eq!(from(4), moved);
+        // With room for the end cursor, the preedit stays at the cursor's cell.
+        assert_eq!(from(3), moved);
+        assert_eq!(from(2)[0], [20.0, 0.0, 20.0, 20.0]);
+    }
+
+    #[test]
+    fn a_preedit_wider_than_the_grid_starts_at_column_0_and_drops_what_passes_the_right_edge() {
+        let at = anchor((0, 5), CursorShape::Block);
+        let wide = draw("abcdefgかd", 9..9, &at);
+        assert_eq!(wide.len(), 21);
+        let cells: Vec<f32> = wide[..7].iter().map(|(_, rect, _)| rect[0]).collect();
+        assert_eq!(cells, [0.0, 10.0, 20.0, 30.0, 40.0, 50.0, 60.0]);
+        assert_eq!(
+            draw("abcdefgかd", 1..1, &at)[21..],
+            [
+                (Kind::Solid, [10.0, 0.0, 10.0, 20.0], rgba(FG)),
+                (Kind::Mask, [12.0, 3.0, 6.0, 14.0], rgba(BG)),
+            ]
+        );
+        assert_eq!(draw("abcdefgかd", 7..7, &at), wide);
+        // One cell narrower than the grid, the preedit leaves the last column to its end cursor.
+        let narrower = draw("abcdefg", 7..7, &at);
+        assert_eq!(narrower[..21], wide);
+        assert_eq!(
+            narrower[21..],
+            [(Kind::Solid, [70.0, 0.0, 10.0, 20.0], rgba(FG))]
+        );
     }
 
     #[test]
