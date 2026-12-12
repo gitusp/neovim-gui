@@ -9,11 +9,11 @@
     python3 tools/measure.py open          # D42: what a request at launch finds, and nested
     python3 tools/measure.py drop          # D67: what a job in Terminal mode reads when init.lua pastes dropped paths
     python3 tools/measure.py mouse         # D68: what nvim does with nvim_input_mouse, and when it sends mouse_on and mouse_off
-    python3 tools/measure.py link          # D68: what a D- click mapped to gx and the default right-click menu open
+    python3 tools/measure.py link          # D68, D69: what gx, the right-click menu, and asking the GUI for a cell's url open
 
 Every nvim runs as `nvim --embed --clean -n -i NONE` through golden.py's Nvim, attaches an
 80x24 UI with ext_linegrid and rgb, and quits at the end of its run. open and drop give nvim `-u`
-with an init.lua that they write. mouse attaches 40x10. link replaces vim.ui.open so that nothing opens. Each run waits until the 1-minute load average is 3 or less, and prints
+with an init.lua that they write. mouse attaches 40x10. link replaces vim.ui.open so that nothing opens, and answers neovim_gui_url from the url in hl_attr_define as the GUI would. Each run waits until the 1-minute load average is 3 or less, and prints
 the load it started at. Standard library only.
 """
 
@@ -566,6 +566,102 @@ LINK_CASES = [
 ]
 
 
+# D69: the init.lua from spec.md's リンク, with vim.ui.open replaced.
+LINK_ASK = """vim.ui.open = function(url) vim.g.opened = (vim.g.opened or '') .. url .. ' '; return nil, nil end
+local function gui_channel()
+	for _, ui in ipairs(vim.api.nvim_list_uis()) do
+		local client = vim.api.nvim_get_chan_info(ui.chan).client
+		if client and client.name == "neovim-gui" then
+			return ui.chan
+		end
+	end
+end
+
+vim.keymap.set({ "n", "t" }, "<D-LeftMouse>", function()
+	local pos = vim.fn.getmousepos()
+	local chan = gui_channel()
+	local url = chan and vim.rpcrequest(chan, "neovim_gui_url", pos.screenrow - 1, pos.screencol - 1)
+	if url and url ~= vim.NIL then
+		vim.ui.open(url)
+		return
+	end
+	local keys = vim.api.nvim_get_mode().mode == "t" and "<C-\\\\><C-n><LeftMouse>gx" or "<LeftMouse>gx"
+	vim.api.nvim_feedkeys(vim.keycode(keys), "m", false)
+end)
+"""
+LINK_OSC = (r"""vim.cmd.terminal([[sh -c "printf 'go \033]8;;https://example.com/osc\033\\\\osc8link"""
+            r"""\033]8;;\033\\\\ back https://example.com/t\n'; sleep 30"]])""")
+LINK_ASK_CASES = [
+    ("D-click, OSC 8 link 'osc8link', Terminal mode", LINK_OSC, "i", 0, 5),
+    ("D-click, OSC 8 link 'osc8link', normal mode", LINK_OSC, "<C-\\><C-n>", 0, 5),
+    ("D-click, 'back' after the link, Terminal mode", LINK_OSC, "i", 0, 13),
+    ("D-click, plain URL after the link, Terminal mode", LINK_OSC, "i", 0, 20),
+    ("D-click, plain URL after the link, normal mode", LINK_OSC, "<C-\\><C-n>", 0, 20),
+    ("D-click, markdown link text 'docs'", LINK_MD, "", 0, 6),
+    ("D-click, URL in a text buffer", LINK_TXT, "", 0, 10),
+]
+
+
+class Cells:
+    """What the GUI keeps to answer neovim_gui_url: each cell's hl id, and the url of each hl id."""
+
+    def __init__(self):
+        self.hl, self.urls, self.seen, self.asked = {}, {}, 0, []
+
+    def feed(self, nv):
+        for msg in nv.msgs[self.seen:]:
+            if msg[0] == 0:
+                _, msgid, method, params = msg
+                url = self.urls.get(self.hl.get(tuple(params))) if method == "neovim_gui_url" else None
+                self.asked.append(url)
+                nv._send([1, msgid, None, url])
+            elif msg[0] == 2 and msg[1] == "redraw":
+                for event in msg[2]:
+                    if event[0] == "hl_attr_define":
+                        for hl_id, rgb, *_ in event[1:]:
+                            if "url" in rgb:
+                                self.urls[hl_id] = rgb["url"]
+                    elif event[0] == "grid_clear":
+                        self.hl.clear()
+                    elif event[0] == "grid_line":
+                        for _, row, col, cells, *_ in event[1:]:
+                            hl_id = 0
+                            for cell in cells:
+                                hl_id = cell[1] if len(cell) > 1 else hl_id
+                                for _ in range(cell[2] if len(cell) > 2 else 1):
+                                    self.hl[(row, col)] = hl_id
+                                    col += 1
+        self.seen = len(nv.msgs)
+
+
+def link_ask(runs):
+    print("spec.md's init.lua asks the GUI for the url under a D- click; [what the GUI answered, mode after, "
+          "what vim.ui.open got]:", flush=True)
+    for name, setup, keys, row, col in LINK_ASK_CASES:
+        results, loads = [], []
+        for _ in range(runs):
+            loads.append(wait_for_load())
+            cells = Cells()
+            with golden.Nvim([]) as nv:
+                gui_start(nv)
+                nv.wait_response(nv.request("nvim_exec_lua", LINK_ASK + setup, []))
+                read_for(nv, 0.8)
+                cells.feed(nv)
+                if keys:
+                    nv.wait_response(nv.request("nvim_input", keys))
+                    read_for(nv, 0.3)
+                    cells.feed(nv)
+                for action in ("press", "release"):
+                    nv.request("nvim_input_mouse", "left", action, "D-", 0, row, col)
+                end = time.monotonic() + 1.0
+                while time.monotonic() < end:
+                    read_for(nv, 0.05)
+                    cells.feed(nv)
+                state = nv.msgs[nv.wait_response(nv.request("nvim_exec_lua", LINK_STATE, []))][3]
+            results.append(str([cells.asked] + state))
+        tally(f"  {name}", results, loads)
+
+
 def grid_rows(msgs):
     rows = {}
     for msg in msgs:
@@ -612,6 +708,7 @@ def link(runs):
                 state = nv.msgs[nv.wait_response(nv.request("nvim_exec_lua", LINK_STATE, []))][3]
             results.append(str(state + (["no item"] if how == "right" and menu is None else [])))
         tally(f"  {name}", results, loads)
+    link_ask(runs)
 
 
 def main():
