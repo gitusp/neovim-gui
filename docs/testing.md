@@ -635,7 +635,6 @@ cargo test -p neovim-gui --test appkit
 		- 2026-12-12 に、Apple M2 Pro (Mac14,12)、macOS 27.0.1 で確かめた。人がこの Mac を使っている間に、元を渡さない event と、private の元の event を、10 ms ごとに 400 個ずつ作った。これを 3 回測った。
 		- 元を渡さない event は、各回 400 個のうち、46 個から 81 個が修飾キーを持ち、0 個から 35 個の量が 0 だった。private の元の event は、3 回とも、修飾キーを持たず、量も 0 にならなかった。
 	28. テストは、`NSDraggingInfo` に従う小さなオブジェクトを作り、ビューの `draggingEntered:` と `performDragOperation:` に渡す。オブジェクトの `draggingPasteboard` は、`pasteboardWithUniqueName` で作った pasteboard である。
-		- pasteboard に文字列だけを書くと、`draggingEntered:` は `NSDragOperationNone` を返す (R8.6)。
 		- 一時ディレクトリの `a.txt` と `b.txt` のファイルの URL を書くと、`draggingEntered:` は `NSDragOperationCopy` を返す。`performDragOperation:` は YES を返す。
 		- `performDragOperation:` の後に、pasteboard を `releaseGlobally` で手放す。
 		- `--cmd` で定義した `NeovimGuiDrop` の autocmd は、届いたパスのファイル名をつなげて、タイトルを `drop a.txt b.txt` にする (R8.5)。`NeovimGuiOpen` の autocmd は動かない。

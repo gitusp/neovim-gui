@@ -3430,6 +3430,14 @@ GUI は、ファイルの URL を持たないドラッグを受け付けない�
 - どのアプリのドラッグがファイルの約束になるかは、まだ確かめていない。
 - macOS のスクリーンショットのサムネイルのドラッグが、ファイルの URL を持つかも、まだ確かめていない。issue の場面に近いので、[testing.md の手動で確認すること](testing.md#手動で確認すること) に入れた。
 
+ビューは、ドラッグがファイルの URL を持つかを、`draggingEntered:` では調べない。調べるのは AppKit である。
+
+- Apple の Drag and Drop Programming Topics の「Dragging Destinations」は、受け先が `NSDraggingDestination` のメッセージを受け取るのは、ドラッグの pasteboard のデータの型に合う型を登録しているときだけだと書いている。ビューが登録する型は、`NSPasteboardTypeFileURL` だけである。
+- 2026-12-12 に、Apple M2 Pro (Mac14,12)、macOS 27.0.1 で、`pasteboardWithUniqueName` の pasteboard に 10 通りの中身を書いて確かめた。pasteboard の `types` が `public.file-url` を含むかと、[spec.md のドロップ](spec.md#ドロップ-r85r87) の読み方でファイルの URL を読めるかを比べた。各 1 回である。
+- 文字列だけ、Web の URL だけ、`file:` の URL の文字列を入れた `public.url` だけ、ファイルの約束の型だけ、`NSFilePromiseProvider` だけの 5 通りは、`public.file-url` を含まず、URL も読めなかった。
+- ファイルの URL が 1 つ、ファイルの URL が 2 つ、存在しないファイルの URL、`NSFilenamesPboardType` のパスだけの 4 通りは、`public.file-url` を含み、URL も読めた。
+- URL でないバイト列を `public.file-url` の型で書いた 1 通りだけは、`public.file-url` を含むのに、URL を読めなかった。このドラッグでは、ポインタに `+` が付く。`performDragOperation:` は、URL を読めないので、何も送らずに NO を返す。
+
 ## D68 マウスは、nvim が mouse_on を送っている間だけ送る
 
 GitHub issue #158 である。題はマウスのサポートで、本文はドロップの場面だった。[philosophy.md](philosophy.md#やらないこと) は、マウスの操作を作らないと決めていた。issue では、ドロップ ([D67](#d67-ドロップしたファイルは別の-user-autocmd-で-nvim-に渡す)) に加えて、クリック、ドラッグ、ホイールも扱うことにした。

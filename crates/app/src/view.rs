@@ -267,9 +267,11 @@ define_class!(
     /// Files dropped on the window, whose paths go to nvim (spec.md 「ドロップ」).
     // SAFETY: each method's signature matches the protocol.
     unsafe impl NSDraggingDestination for GridView {
+        /// AppKit sends this only for a drag that holds a file URL, the one type the view
+        /// registers (R8.6).
         #[unsafe(method(draggingEntered:))]
-        fn dragging_entered(&self, sender: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
-            drag_operation(sender)
+        fn dragging_entered(&self, _sender: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
+            NSDragOperation::Copy
         }
 
         #[unsafe(method(performDragOperation:))]
@@ -432,15 +434,6 @@ fn file_paths(sender: &ProtocolObject<dyn NSDraggingInfo>) -> Vec<String> {
         .filter_map(|url| url.path())
         .map(|path| path.to_string())
         .collect()
-}
-
-/// Copy while the drag holds a file URL, and None for any other drag (R8.6).
-fn drag_operation(sender: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
-    if file_paths(sender).is_empty() {
-        NSDragOperation::None
-    } else {
-        NSDragOperation::Copy
-    }
 }
 
 /// The text of the NSString or NSAttributedString that an input method passes.

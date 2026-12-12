@@ -1468,10 +1468,10 @@ vim.api.nvim_create_autocmd("User", {
 
 - ビューは、`registerForDraggedTypes:` で `NSPasteboardTypeFileURL` を登録する。
 - GUI は、ファイルの URL を、pasteboard の `readObjectsForClasses:options:` に `NSURL` と `NSPasteboardURLReadingFileURLsOnlyKey` を渡して読む。
-- `draggingEntered:` は、ファイルの URL を 1 つ以上読めれば `NSDragOperationCopy` を返し、読めなければ `NSDragOperationNone` を返す (R8.6)。
+- AppKit は、登録した型を pasteboard が持つドラッグだけを、ビューに届ける。`draggingEntered:` は、いつも `NSDragOperationCopy` を返す (R8.6)。
 - ビューは、`draggingUpdated:` を持たない。AppKit は、ドラッグがビューの上にある間、`draggingEntered:` の値を使う ([D67](decisions.md#ドラッグの間に返す値))。
 - ディレクトリも受け付ける。Finder から開くときと違い、ドロップのディレクトリは、宣言しなくても届く。
-- ファイルの URL を持たないドラッグ アンド ドロップは受け付けない。文字列、Web の URL、ファイルの約束 (`NSFilePromiseReceiver`) がこれに当たる。ファイルの約束を受け取るには、GUI がファイルを書くディレクトリを決めることになる ([D67](decisions.md#ファイルの-url-を持たないドラッグ))。
+- ファイルの URL を持たないドラッグ アンド ドロップは受け付けない。文字列、Web の URL、ファイルの約束 (`NSFilePromiseReceiver`) がこれに当たる。AppKit は、これらのドラッグをビューに届けない。ファイルの約束を受け取るには、GUI がファイルを書くディレクトリを決めることになる ([D67](decisions.md#ファイルの-url-を持たないドラッグ))。
 - `performDragOperation:` は、ファイルの URL の `path` を、pasteboard の順に集める。`Drop(paths)` を 1 回送り、YES を返す。1 回のドロップの複数のファイルは、1 つの `Drop` になる。ファイルの URL を 1 つも読めなければ、何も送らずに NO を返す。
 - `Drop` を送った後、GUI は、`NSApplication` の `activate` でアプリを前面に出し、`makeKeyAndOrderFront:` でウィンドウを key にする (R8.7)。前面に出せば、ドロップの直後にキーを打てる。`activate` で前面に出るかは、まだ実機で確かめていない ([D67](decisions.md#前面に出す))。
 - `run_inactive` で動かすときも、同じく呼ぶ。`run_inactive` のアプリは、activation policy が `Prohibited` なので、macOS が前面に出さない ([testing.md の AppKit テスト](testing.md#cratesapp-の-appkit-テスト))。

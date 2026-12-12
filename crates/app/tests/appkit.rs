@@ -26,8 +26,8 @@ use objc2::{
 };
 use objc2_app_kit::{
     NSApplication, NSDragOperation, NSDraggingDestination, NSDraggingInfo, NSEvent,
-    NSEventModifierFlags, NSEventType, NSPasteboard, NSPasteboardTypeString, NSPasteboardWriting,
-    NSView, NSWindow, NSWindowDidBecomeKeyNotification, NSWindowDidResignKeyNotification,
+    NSEventModifierFlags, NSEventType, NSPasteboard, NSPasteboardWriting, NSView, NSWindow,
+    NSWindowDidBecomeKeyNotification, NSWindowDidResignKeyNotification,
 };
 use objc2_core_foundation::{CFRetained, CFType, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{
@@ -828,20 +828,14 @@ impl Drag {
     }
 }
 
-/// Drags a string onto the view, then the files, through an NSDraggingInfo on a pasteboard of the
-/// test's own (R8.5, R8.6). The title that the caller waits for shows what reached nvim.
+/// Drags the files onto the view through an NSDraggingInfo on a pasteboard of the test's own
+/// (R8.5). The title that the caller waits for shows what reached nvim.
 fn drop_files(files: &[PathBuf]) {
-    let (string_only, entered, performed) = main_thread(|mtm| {
+    let (entered, performed) = main_thread(|mtm| {
         let view = grid_view(mtm);
         let pasteboard = NSPasteboard::pasteboardWithUniqueName();
         let drag = Drag::new(mtm, pasteboard.clone());
         let info = ProtocolObject::from_ref(&*drag);
-        pasteboard.clearContents();
-        // SAFETY: the static is AppKit's pasteboard type for a string.
-        pasteboard.setString_forType(&NSString::from_str("a.txt"), unsafe {
-            NSPasteboardTypeString
-        });
-        let string_only = view.draggingEntered(info);
         pasteboard.clearContents();
         let urls: Vec<Retained<ProtocolObject<dyn NSPasteboardWriting>>> = files
             .iter()
@@ -856,13 +850,8 @@ fn drop_files(files: &[PathBuf]) {
         // SAFETY: releaseGlobally takes no arguments and returns nothing. objc2-app-kit has no
         // binding for it.
         let () = unsafe { msg_send![&pasteboard, releaseGlobally] };
-        (string_only, entered, performed)
+        (entered, performed)
     });
-    assert_eq!(
-        string_only,
-        NSDragOperation::None,
-        "a string alone is not a drop"
-    );
     assert_eq!(entered, NSDragOperation::Copy, "file URLs are a drop");
     assert!(performed, "performDragOperation: takes the file URLs");
 }
