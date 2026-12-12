@@ -21,6 +21,8 @@ pub struct HlAttr {
     pub scale: Scale,
     /// Whether a plugin marked the cell as part of an image (spec.md 「画像の印」).
     pub image: bool,
+    /// Never drawn. Only the answer to `neovim_gui_url` reads it (spec.md 「リンク」).
+    pub url: Option<String>,
 }
 
 /// The scale marker that a plugin puts on a cell through the name of a highlight group (spec.md
@@ -52,6 +54,7 @@ const PLAIN: HlAttr = HlAttr {
     blend: 0,
     scale: Scale::None,
     image: false,
+    url: None,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -333,6 +336,7 @@ fn hl_attr(rgb_attr: Entries<'_>) -> Option<HlAttr> {
             "conceal" => attr.conceal = value.as_bool()?,
             "overline" => attr.overline = value.as_bool()?,
             "blend" => attr.blend = value.as_int()?,
+            "url" => attr.url = Some(value.as_str()?.into_owned()),
             _ => {}
         }
     }
