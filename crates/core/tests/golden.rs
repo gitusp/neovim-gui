@@ -567,7 +567,8 @@ fn replay(steps: &[Vec<u8>], last: usize, chunk: Option<usize>) -> Ui {
         for msg in decoder.messages() {
             ui.handle(&msg);
         }
-        decoder.release(decoder.messages().len());
+        let len = decoder.messages().len();
+        decoder.release(len);
     };
     for bytes in &steps[..=last] {
         match chunk {

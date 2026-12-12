@@ -384,7 +384,8 @@ mod tests {
                     return PathBuf::from(&*dir);
                 }
             }
-            decoder.release(decoder.messages().len());
+            let len = decoder.messages().len();
+            decoder.release(len);
         }
     }
 

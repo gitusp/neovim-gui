@@ -391,7 +391,8 @@ mod tests {
                 for msg in decoder.messages() {
                     over |= done(&msg);
                 }
-                decoder.release(decoder.messages().len());
+                let len = decoder.messages().len();
+                decoder.release(len);
             }
         }
 

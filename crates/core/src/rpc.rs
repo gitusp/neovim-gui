@@ -1,7 +1,6 @@
 mod msgpack;
 
 use std::borrow::Cow;
-use std::slice;
 
 pub use msgpack::{Entries, Items, Value, ValueRef};
 
@@ -105,11 +104,10 @@ impl Decoder {
     }
 
     /// The whole messages that are not released, in the order they came.
-    pub fn messages(&self) -> Messages<'_> {
-        Messages {
-            buf: &self.buf,
-            begins: self.begins.iter(),
-        }
+    pub fn messages(&self) -> impl DoubleEndedIterator<Item = Message<'_>> + ExactSizeIterator {
+        self.begins.iter().map(|&begin| {
+            Message::read(ValueRef(&self.buf[begin..])).expect("push keeps only messages")
+        })
     }
 
     /// Drops the first `n` messages, or all of them when fewer are left.
@@ -123,39 +121,6 @@ impl Decoder {
         self.begins.iter_mut().for_each(|begin| *begin -= start);
     }
 }
-
-pub struct Messages<'a> {
-    buf: &'a [u8],
-    begins: slice::Iter<'a, usize>,
-}
-
-impl<'a> Messages<'a> {
-    fn read(&self, begin: usize) -> Message<'a> {
-        Message::read(ValueRef(&self.buf[begin..])).expect("push keeps only messages")
-    }
-}
-
-impl<'a> Iterator for Messages<'a> {
-    type Item = Message<'a>;
-
-    fn next(&mut self) -> Option<Message<'a>> {
-        let &begin = self.begins.next()?;
-        Some(self.read(begin))
-    }
-
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        self.begins.size_hint()
-    }
-}
-
-impl DoubleEndedIterator for Messages<'_> {
-    fn next_back(&mut self) -> Option<Self::Item> {
-        let &begin = self.begins.next_back()?;
-        Some(self.read(begin))
-    }
-}
-
-impl ExactSizeIterator for Messages<'_> {}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Request {
@@ -393,7 +358,8 @@ mod tests {
         for piece in pieces {
             decoder.push(piece);
             messages.extend(decoder.messages().map(Read::from));
-            decoder.release(decoder.messages().len());
+            let len = decoder.messages().len();
+            decoder.release(len);
         }
         messages
     }

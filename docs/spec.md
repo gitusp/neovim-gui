@@ -1538,15 +1538,9 @@ pub mod rpc {
 	impl Decoder {
 		pub fn new() -> Decoder;
 		pub fn push(&mut self, bytes: &[u8]);
-		pub fn messages(&self) -> Messages<'_>;
+		pub fn messages(&self) -> impl DoubleEndedIterator<Item = Message<'_>> + ExactSizeIterator;
 		pub fn release(&mut self, n: usize);
 	}
-	pub struct Messages<'a>;
-	impl<'a> Iterator for Messages<'a> {
-		type Item = Message<'a>;
-	}
-	impl DoubleEndedIterator for Messages<'_> {}
-	impl ExactSizeIterator for Messages<'_> {}
 	pub enum Request {
 		SetClientInfo { cell_width: f64, cell_height: f64, commit: Option<&'static str> },
 		UiAttach { cols: u16, rows: u16 },
