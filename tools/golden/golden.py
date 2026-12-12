@@ -489,6 +489,10 @@ class Replay:
         numbers = [high * MARK_BASE + low for high, low in zip(digits[0::2], digits[1::2])]
         return numbers if numbers[2] < numbers[3] else "none"
 
+    def url(self, row, col):
+        """The probe form: the url of the cell's hl, or "none"."""
+        return self.hl.get(self.cells[row][col][1], {}).get("url", "none")
+
     def attr(self, row, col, name):
         rgb = self.hl.get(self.cells[row][col][1], {})
         if name in COLOR_FIELDS:
@@ -613,7 +617,7 @@ def check_probe(probe, replay):
     for field, got in whole.items():
         if field in probe and got != probe[field]:
             errors.append(f"{field}: probe {probe[field]!r}, nvim {got!r}")
-    for field in ("scale", "image", "piece"):
+    for field in ("scale", "image", "piece", "url"):
         if field in probe:
             got = getattr(replay, field)(probe["row"], probe["col"])
             if got != probe[field]:

@@ -109,7 +109,7 @@ bold = true
 	- `image` は真偽値を書き、`Ui::hl(row, col)` の [画像の印](spec.md#画像の印-r105-r106) と比べる。
 	- `piece` は、`Ui::cell(row, col)` の文字列を `image::piece` で読んだ結果を書く。読めれば `Piece` の `id`、`row`、`col`、`cols` の順の整数の配列、`None` なら `"none"` である。
 	- `mouse` と `mousemoveevent` は真偽値を書き、`Ui::mouse` と `Ui::mousemoveevent` と比べる。
-	- `url` は、`Ui::url(row, col)` の文字列か、`url` がないことを表す `"none"` を書く。
+	- `url` は、`Ui::hl(row, col)` の `url` の文字列か、`url` がないことを表す `"none"` を書く。
 	- `golden.py` は、記録したバイト列を再生した結果が probe と一致することも確かめる。再生器も、[spec.md の core の公開 API](spec.md#core-の公開-api) の規則で属性を読む。たとえば `underdouble` は `underline` として読む。`hl_attr_define` の `info` からは、倍率の印と画像の印を読む。セルの文字列は、[画像の印](spec.md#画像の印-r105-r106) の規則で読む。
 - `[[notification]]` は、その手順の `NN.msgpack` の各メッセージを `image::notification` で読んだ結果を、届いた順に書く。`None` になるメッセージは書かない。`expect` の要素は、`"load ID PATH"` か `"unload ID"` の文字列である。`[[notification]]` のない手順では、結果は空でなければならない。`golden.py` も、記録したバイト列を自分の読み手で読み、`expect` と一致することを確かめる。
 
@@ -198,7 +198,7 @@ linespace 0
 | `open` | `NeovimGuiOpen` の autocmd がないとき、画面は変わらない。autocmd を定義した後は、`'`、`"`、`$(…)`、`\|`、`%`、`#`、`*`、日本語、空白を含むパスが、変わらずに `data.paths` に届く。autocmd は届いたパスをバッファの行にする | R8.2, R8.4 |
 | `drop` | `NeovimGuiDrop` の autocmd がないとき、`drop` で画面は変わらない。`NeovimGuiOpen` と `NeovimGuiDrop` の autocmd を定義した後は、`drop` のパスは `NeovimGuiDrop` の autocmd にだけ届き、`open` のパスは `NeovimGuiOpen` の autocmd にだけ届く。各 autocmd は、自分の pattern と届いたパスをバッファの行にする。パスには、`open` と同じ文字を含める | R8.4, R8.5 |
 | `mouse` | 起動の後は、`mouse` が true、`mousemoveevent` が false である。100 行のバッファで、左ボタンの `press` と `release` でカーソルが動く。`wheel` の `down` で画面がスクロールする。`<S-D-LeftMouse>` に対応付けた Lua が、`S-D-` のクリックでバッファの行を書き換える。`:` の cmdline では `mouse` が false になり、`<Esc>` で true に戻る。`mouse=` で false になる。`mousemoveevent` を on にすると true になり、`<MouseMove>` に対応付けた Lua が `move` で動く | R11.1, R11.2, R11.4, R11.6 |
-| `link` | `:terminal` の `printf` が、OSC 8 のリンクを前後の文字と 1 行に出す。リンクの文字のセルの `url` はリンク先になり、前後の文字のセルは `"none"` になる | R11.9 |
+| `link` | `lua` の手順で、`url` が `https://example.com/osc` の extmark を置く。extmark のセルの `url` は、そのリンク先になる。次の手順で、`:terminal` の `printf` が、同じリンク先の OSC 8 のリンクを前後の文字と 1 行に出す。リンクの文字のセルの `url` はリンク先になり、前後の文字のセルは `"none"` になる。extmark を先に置くのは、記録を毎回同じにするためである ([D69](decisions.md#golden-の-link-シナリオはurl-の-hl-を先に作る)) | R11.9 |
 | `image_marker` | `lua` の手順で、`{bold = true}` の `NeovimGuiImage` を定義し、spec.md の Lua の `cell` で作った文字列を `virt_lines` に置く。印の付いたセルは、`image` が true、`scale` が `"none"` で、`piece` が文字列の 4 つの数になる。各数が 12543 のセルも読める。`NeovimGuiScale175` と `NeovimGuiImage` の両方を付けたセルも、`scale` は `"none"` になる。`NeovimGuiImageX` のセルは、`image` が false になる。結合文字が 7 つのセルと、c が C と等しいセルは、`piece` が `"none"` になる。`NeovimGuiImage` を link にすると、`image` は false になり、両方を付けたセルの `scale` は 175 になる。属性のない `NeovimGuiImage` でも、`image` は false になる | R10.5, R10.6, R10.10 |
 | `image_notify` | `NeovimGuiImage` の autocmd がないとき、`image_loaded` で画面は変わらない。autocmd を定義した後は、`image_loaded` と `image_failed` の `data` が、autocmd の書くバッファの行になる。`lua` の手順で、GUI のチャンネルに load と unload の通知を送る。`[[notification]]` は、`id` が 0 と 12543 の通知、相対パスの load、後ろに余分な引数のある通知を含む。範囲の外の `id`、整数でない `id`、文字列でない `path`、引数の足りない通知は、`None` になる | R10.3, R10.4 |
 

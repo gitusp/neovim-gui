@@ -1583,6 +1583,7 @@ pub mod ui {
 		pub blend: u8,
 		pub scale: Scale,
 		pub image: bool,
+		pub url: Option<String>,
 	}
 	pub enum Scale {
 		None,
@@ -1609,7 +1610,6 @@ pub mod ui {
 		pub fn busy(&self) -> bool;
 		pub fn mouse(&self) -> bool;
 		pub fn mousemoveevent(&self) -> bool;
-		pub fn url(&self, row: u16, col: u16) -> Option<&str>;
 		pub fn reply(&self, id: u32, method: &str, params: rpc::ValueRef<'_>) -> Vec<u8>;
 	}
 }
@@ -1764,6 +1764,7 @@ pub mod mouse {
 - `HlAttr` の真偽値は、`rgb_attr` にキーがなければ false である。`blend` は、キーがなければ 0 である。nvim は `blend` を 0 から 100 の整数で送る。
 - `HlAttr::scale` は、`info` から読んだ [倍率の印](#倍率の印-r91) である。`Enlarge` と `Shrink` の値は、倍率の 100 倍である。`Enlarge` は 101 から 200、`Shrink` は 50 から 99 である。印がなければ `None` である。
 - `HlAttr::image` は、`info` から読んだ [画像の印](#画像の印-r105-r106) である。true なら、`HlAttr::scale` は `None` である。
+- `HlAttr::url` は、`rgb_attr` の `url` の文字列である。キーがなければ `None` である。GUI は、`url` を描かず、[リンク](#リンク-r119) の `neovim_gui_url` への返事にだけ使う。
 - `underdouble`、`underdotted`、`underdashed` は、`underline` として読む。nvim の TUI も、下線の種類を受け付けない terminal では、普通の下線で描かせる ([D43](decisions.md#下線の種類))。
 - `standout` は、`reverse` として読む。nvim の TUI が使う Ghostty と xterm の terminfo は、`standout` を `reverse` と同じ SGR 7 にする ([D43](decisions.md#standout))。
 - `Ui::cursor` と `Ui::cell` の行と列は 0 から数える。
@@ -1774,7 +1775,6 @@ pub mod mouse {
 - `Ui::busy` は、`busy_start` の後は true、`busy_stop` の後は false を返す。初めは false である。
 - `Ui::mouse` は、`mouse_on` の後は true、`mouse_off` の後は false を返す。初めは false である。
 - `Ui::mousemoveevent` は、`option_set` で最後に届いた `mousemoveevent` の値を返す。初めは false である。
-- `Ui::url` は、セルの hl の `url` を返す。`url` を持たない hl のセルと、grid の外のセルでは `None` を返す。
 - `Ui::reply` は、msgid が `id` の要求への返事のバイト列を作る。`method` が `neovim_gui_url` なら、[リンク](#リンク-r119) の規則で返事をする。ほかの `method` には、`rpc::encode_error` で `neovim-gui does not handle requests` のエラーを返す。
 - `Input::key_down` は、経路が生なら `Done` に送る文字列を入れて返す。経路が IME なら `AskIme` を返す。preedit がないときの `<Esc>` は、ルート表で IME でも生として扱う (R3.14)。呼び出し側は `interpretKeyEvents` を呼び、届いた callback を `insert_text` などに渡し、最後に `finish_ime` を呼ぶ。
 - `Input::do_command` は selector を受け取らない。どの selector でも、`finish_ime` が元のキーを生のキーとして送る (R3.7)。

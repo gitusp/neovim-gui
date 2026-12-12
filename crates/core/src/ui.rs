@@ -1,7 +1,7 @@
 use std::borrow::Cow;
 use std::str;
 
-use crate::rpc::{Entries, Items, Message, ValueRef};
+use crate::rpc::{self, Entries, Items, Message, Value, ValueRef};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct HlAttr {
@@ -21,6 +21,8 @@ pub struct HlAttr {
     pub scale: Scale,
     /// Whether a plugin marked the cell as part of an image (spec.md 「画像の印」).
     pub image: bool,
+    /// Never drawn. Only the answer to `neovim_gui_url` reads it (spec.md 「リンク」).
+    pub url: Option<String>,
 }
 
 /// The scale marker that a plugin puts on a cell through the name of a highlight group (spec.md
@@ -52,6 +54,7 @@ const PLAIN: HlAttr = HlAttr {
     blend: 0,
     scale: Scale::None,
     image: false,
+    url: None,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -217,6 +220,31 @@ impl Ui {
         self.mousemoveevent
     }
 
+    /// The answer to nvim's request `id`: the url of a cell for `neovim_gui_url`, and an error for
+    /// any other method (spec.md 「メッセージの形」, 「リンク」).
+    pub fn reply(&self, id: u32, method: &str, params: ValueRef<'_>) -> Vec<u8> {
+        if method != "neovim_gui_url" {
+            return rpc::encode_error(id, "neovim-gui does not handle requests");
+        }
+        let Some((row, col)) = row_col(params) else {
+            return rpc::encode_error(id, "neovim_gui_url takes a row and a col");
+        };
+        // Ui::hl asserts on a cell outside the grid. A row or a col past u16 is outside any grid.
+        let (cols, rows) = self.size();
+        let inside = |n: u64, len: u16| u16::try_from(n).ok().filter(|&n| n < len);
+        let url = match (inside(row, rows), inside(col, cols)) {
+            (Some(row), Some(col)) => self.hl(row, col).url.clone(),
+            _ => None,
+        };
+        let answer = Value::Array(vec![
+            Value::Int(1),
+            Value::Int(i64::from(id)),
+            Value::Nil,
+            url.map_or(Value::Nil, Value::Str),
+        ]);
+        rpc::encode_value(&answer)
+    }
+
     /// Whether any hl enlarges, so the grid may hold a run (spec.md 「拡大の並び」).
     pub(crate) fn enlarges(&self) -> bool {
         self.hl
@@ -311,6 +339,17 @@ impl Ui {
     }
 }
 
+/// The row and the col of a `neovim_gui_url` request: exactly two integers, each 0 or more (spec.md
+/// 「リンク」).
+fn row_col(params: ValueRef<'_>) -> Option<(u64, u64)> {
+    let mut params = params.items()?;
+    let [row, col] = first(&mut params)?;
+    if params.next().is_some() {
+        return None;
+    }
+    Some((row.as_int()?, col.as_int()?))
+}
+
 fn hl_attr(rgb_attr: Entries<'_>) -> Option<HlAttr> {
     let mut attr = PLAIN;
     for (key, value) in rgb_attr {
@@ -333,6 +372,7 @@ fn hl_attr(rgb_attr: Entries<'_>) -> Option<HlAttr> {
             "conceal" => attr.conceal = value.as_bool()?,
             "overline" => attr.overline = value.as_bool()?,
             "blend" => attr.blend = value.as_int()?,
+            "url" => attr.url = Some(value.as_str()?.into_owned()),
             _ => {}
         }
     }
@@ -748,6 +788,150 @@ mod tests {
             let hl = ui.hl(0, col as u16);
             assert_eq!((hl.image, hl.scale), (*image, *scale), "{names:?}");
         }
+    }
+
+    /// What `ui` answers to nvim's request `id` for `method` with `params`, sent as nvim sends it.
+    fn reply(ui: &Ui, id: i64, method: &str, params: Vec<Value>) -> Vec<u8> {
+        let request = Value::Array(vec![int(0), int(id), str(method), Value::Array(params)]);
+        let mut decoder = Decoder::new();
+        decoder.push(&encode_value(&request));
+        let Some(Message::Request { id, method, params }) = decoder.messages().next() else {
+            panic!("{request:?} is not a request");
+        };
+        ui.reply(id, &method, params)
+    }
+
+    const EXAMPLE: &str = "https://example.com";
+
+    /// A 4x2 grid whose row 0 is `ab` with an hl whose url is EXAMPLE, then `cd` with hl 0.
+    fn linked() -> Ui {
+        let mut ui = Ui::new();
+        let url = Value::Map(vec![(str("url"), str(EXAMPLE))]);
+        let define = vec![int(1), url, Value::Map(vec![]), Value::Array(vec![])];
+        let cells = vec![
+            Value::Array(vec![str("a"), int(1)]),
+            Value::Array(vec![str("b")]),
+            Value::Array(vec![str("c"), int(0)]),
+            Value::Array(vec![str("d")]),
+        ];
+        handle(
+            &mut ui,
+            redraw(vec![
+                ("grid_resize", vec![int(1), int(4), int(2)]),
+                ("hl_attr_define", define),
+                grid_line(0, 0, cells),
+                ("flush", vec![]),
+            ]),
+        );
+        ui
+    }
+
+    /// `[1, id, nil, "https://example.com"]` for an id under 128.
+    fn example_answer(id: u8) -> Vec<u8> {
+        [&[0x94, 0x01, id, 0xc0, 0xa0 | 19][..], EXAMPLE.as_bytes()].concat()
+    }
+
+    /// `[1, id, nil, nil]` for an id under 128.
+    fn nil_answer(id: u8) -> [u8; 5] {
+        [0x94, 0x01, id, 0xc0, 0xc0]
+    }
+
+    #[test]
+    fn reply_answers_neovim_gui_url_with_the_url_of_the_cell_or_nil() {
+        let ui = linked();
+        let url = |id: i64, row: i64, col: i64| {
+            reply(&ui, id, "neovim_gui_url", vec![int(row), int(col)])
+        };
+        assert_eq!(url(1, 0, 0), example_answer(1));
+        assert_eq!(url(2, 0, 1), example_answer(2));
+        assert_eq!(url(3, 0, 2), nil_answer(3));
+        assert_eq!(url(4, 1, 0), nil_answer(4));
+        // msgid 300 is a uint 16.
+        let mut answer = vec![0x94, 0x01, 0xcd, 0x01, 0x2c, 0xc0, 0xa0 | 19];
+        answer.extend_from_slice(EXAMPLE.as_bytes());
+        assert_eq!(url(300, 0, 1), answer);
+    }
+
+    #[test]
+    fn reply_answers_nil_for_a_cell_outside_the_grid() {
+        let ui = linked();
+        let cells = [
+            (2, 0),
+            (0, 4),
+            (65_535, 0),
+            (0, 65_536),
+            (70_000, 70_000),
+            (i64::MAX, i64::MAX),
+        ];
+        for (row, col) in cells {
+            assert_eq!(
+                reply(&ui, 5, "neovim_gui_url", vec![int(row), int(col)]),
+                nil_answer(5),
+                "({row}, {col})"
+            );
+        }
+    }
+
+    #[test]
+    fn reply_answers_an_error_unless_neovim_gui_url_gets_two_integers_of_0_or_more() {
+        let ui = linked();
+        let error = [
+            &[0x94, 0x01, 0x06, 0xd9, 36][..],
+            b"neovim_gui_url takes a row and a col",
+            &[0xc0],
+        ]
+        .concat();
+        let cases = [
+            vec![Value::Float(0.0), int(0)],
+            vec![int(0), Value::Float(1.0)],
+            vec![str("0"), int(0)],
+            vec![int(0), str("1")],
+            vec![int(-1), int(0)],
+            vec![int(0), int(-1)],
+            vec![int(i64::MIN), int(0)],
+            vec![Value::Nil, int(0)],
+            vec![],
+            vec![int(0)],
+            vec![int(0), int(1), int(2)],
+        ];
+        for params in cases {
+            let what = format!("{params:?}");
+            assert_eq!(reply(&ui, 6, "neovim_gui_url", params), error, "{what}");
+        }
+    }
+
+    #[test]
+    fn reply_refuses_every_other_request() {
+        let ui = linked();
+        let refusal = [
+            &[0x94, 0x01, 0x08, 0xd9, 35][..],
+            b"neovim-gui does not handle requests",
+            &[0xc0],
+        ]
+        .concat();
+        for method in ["gui_query", "neovim_gui_url ", "Neovim_gui_url", ""] {
+            assert_eq!(
+                reply(&ui, 8, method, vec![int(0), int(1)]),
+                refusal,
+                "{method:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn reply_counts_every_grid_line_before_the_request_even_before_its_flush() {
+        let mut ui = linked();
+        let line = |cell: Value| redraw(vec![grid_line(0, 1, vec![cell])]);
+        handle(&mut ui, line(Value::Array(vec![str("x"), int(0)])));
+        assert_eq!(
+            reply(&ui, 9, "neovim_gui_url", vec![int(0), int(1)]),
+            nil_answer(9)
+        );
+        handle(&mut ui, line(Value::Array(vec![str("y"), int(1)])));
+        assert_eq!(
+            reply(&ui, 10, "neovim_gui_url", vec![int(0), int(1)]),
+            example_answer(10)
+        );
     }
 
     #[test]

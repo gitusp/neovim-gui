@@ -153,10 +153,9 @@ impl Nvim {
         self.last_id
     }
 
-    /// Answers nvim's request `id` with an error, so nvim stops waiting for it (spec.md
-    /// 「メッセージの形」).
-    pub fn refuse(&self, id: u32) {
-        let answer = rpc::encode_error(id, "neovim-gui does not handle requests");
+    /// Queues `answer`, which `Ui::reply` made for one of nvim's requests, for the writer thread
+    /// (spec.md 「スレッド」).
+    pub fn reply(&self, answer: Vec<u8>) {
         let _ = self.writer.send(answer);
     }
 }

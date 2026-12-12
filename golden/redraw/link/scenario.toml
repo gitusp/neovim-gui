@@ -1,0 +1,61 @@
+description = ":terminal の printf が、OSC 8 のリンクを前後の文字と 1 行に出す。リンクの文字のセルの url はリンク先になり、前後の文字のセルは none になる"
+requirements = ["R11.9"]
+size = [40, 6]
+args = ["--cmd", "set laststatus=0"]
+
+# The extmark makes the url's hl now. Made by :terminal, its hl_attr_define would come alone in one
+# recording and with the grid_line in another (decisions.md D69).
+[[step]]
+lua = '''
+vim.api.nvim_buf_set_lines(0, 0, -1, false, { "x" })
+vim.api.nvim_buf_set_extmark(0, vim.api.nvim_create_namespace("link"), 0, 0, { end_col = 1, url = "https://example.com/osc" })
+'''
+
+# cat keeps the job running, so nvim never writes [Process exited 0] after the line.
+[[step]]
+command = '''terminal printf 'go \033]8;;https://example.com/osc\033\\osc8link\033]8;;\033\\ back\n'; cat'''
+
+[[probe]]
+step = 1
+row = 0
+col = 0
+url = "https://example.com/osc"
+
+# "go " before the link
+[[probe]]
+step = 2
+row = 0
+col = 0
+url = "none"
+
+[[probe]]
+step = 2
+row = 0
+col = 2
+url = "none"
+
+# the first and the last cell of "osc8link"
+[[probe]]
+step = 2
+row = 0
+col = 3
+url = "https://example.com/osc"
+
+[[probe]]
+step = 2
+row = 0
+col = 10
+url = "https://example.com/osc"
+
+# " back" after the link
+[[probe]]
+step = 2
+row = 0
+col = 11
+url = "none"
+
+[[probe]]
+step = 2
+row = 0
+col = 12
+url = "none"

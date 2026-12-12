@@ -304,6 +304,8 @@ struct Probe {
     piece: Option<OrNone<[u16; 4]>>,
     mouse: Option<bool>,
     mousemoveevent: Option<bool>,
+    /// The cell's url, or "none" for a cell without one.
+    url: Option<String>,
 }
 
 /// The scale times 100 for an enlarge or shrink marker, "pad", or "none" (testing.md
@@ -363,6 +365,7 @@ enum Value {
     Blend(Option<u8>),
     Scale(String),
     Piece(Option<[u16; 4]>),
+    Url(Option<String>),
 }
 
 impl fmt::Display for Value {
@@ -376,6 +379,11 @@ impl fmt::Display for Value {
             Value::Blend(b) => write!(f, "{}", b.map_or("none".to_string(), |b| b.to_string())),
             Value::Scale(s) => write!(f, "{s}"),
             Value::Piece(p) => write!(f, "{}", p.map_or("none".to_string(), |p| format!("{p:?}"))),
+            Value::Url(u) => write!(
+                f,
+                "{}",
+                u.as_ref().map_or("none".to_string(), |u| format!("{u:?}"))
+            ),
         }
     }
 }
@@ -438,6 +446,11 @@ impl Probe {
                 .as_ref()
                 .map(|p| ("piece", Value::Piece(p.value()))),
         );
+        out.extend(
+            self.url
+                .as_ref()
+                .map(|u| ("url", Value::Url((u != "none").then(|| u.clone())))),
+        );
         out
     }
 
@@ -481,6 +494,7 @@ impl Probe {
                 let (row, col) = at();
                 Value::Piece(numbers(image::piece(ui.cell(row, col))))
             }
+            "url" => Value::Url(hl().url.clone()),
             _ => {
                 let (fg, bg, sp) = ui.default_colors();
                 Value::Colors(fg, bg, sp)
