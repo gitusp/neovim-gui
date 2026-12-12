@@ -2,6 +2,8 @@ use std::mem;
 
 use neovim_gui_core::image;
 use neovim_gui_core::input::{Effect, Input};
+use neovim_gui_core::keys::Mods;
+use neovim_gui_core::mouse::{Button, Event, Pointer, Scroll};
 use neovim_gui_core::rpc::{Decoder, Message, Request};
 use neovim_gui_core::ui::{Ui, flushes};
 
@@ -11,6 +13,14 @@ use crate::nvim::Nvim;
 /// The commit that built the .app. `tools/bundle.py` gives it to cargo, and `cargo build` alone
 /// leaves it out (spec.md 「GUI のビルド」).
 const COMMIT: Option<&str> = option_env!("NEOVIM_GUI_COMMIT");
+
+/// What a button did: AppKit's `…Down:`, `…Dragged:`, or `…Up:` (spec.md 「ボタン」).
+#[derive(Clone, Copy)]
+pub enum Action {
+    Press,
+    Drag,
+    Release,
+}
 
 pub struct Session {
     pub nvim: Nvim,
@@ -26,14 +36,16 @@ pub struct Session {
     /// The size in the last `UiAttach` or `TryResize`, which the window and the font give.
     window: (u16, u16),
     /// Whether `follow_window` may send `window` again. It may once after each `UiAttach`,
-    /// `TryResize` of a new window size, `Input`, `Drop` and `SetFocus(true)` (spec.md R6.5,
-    /// D30).
+    /// `TryResize` of a new window size, `Input`, `Mouse`, `Drop` and `SetFocus(true)` (spec.md
+    /// R6.5, D30).
     may_resend: bool,
     flushed_size: Option<(u16, u16)>,
     /// Whether the last redraw notification ended with flush, so `ui` holds no half batch.
     at_flush: bool,
     sent_cell_points: (f64, f64),
     pub images: Images,
+    pointer: Pointer,
+    scroll: Scroll,
 }
 
 impl Session {
@@ -60,6 +72,8 @@ impl Session {
             at_flush: false,
             sent_cell_points: cell,
             images: Images::new(loader),
+            pointer: Pointer::new(),
+            scroll: Scroll::new(),
         }
     }
 
@@ -98,6 +112,66 @@ impl Session {
     pub fn send_dropped(&mut self, paths: Vec<String>) {
         self.may_resend = true;
         self.nvim.send(&Request::Drop(paths));
+    }
+
+    /// Sends what `Pointer` makes of a button's press, drag, or release over `cell`, by the
+    /// `mouse_on` that nvim's last message left (spec.md 「送るとき」, 「ボタン」).
+    pub fn button(&mut self, action: Action, button: Button, cell: (u16, u16), mods: Mods) {
+        let event = match action {
+            Action::Press => self.pointer.press(button, cell, self.ui.mouse()),
+            Action::Drag => self.pointer.drag(button, cell),
+            Action::Release => self.pointer.release(button, cell),
+        };
+        if let Some(event) = event {
+            self.send_mouse(event, cell, mods);
+        }
+    }
+
+    /// Sends a move over `cell` when nvim asks for moves (spec.md 「ポインタの移動」).
+    pub fn moved(&mut self, cell: (u16, u16), mods: Mods) {
+        let ui = &self.ui;
+        if let Some(event) = self.pointer.moved(cell, ui.mouse(), ui.mousemoveevent()) {
+            self.send_mouse(event, cell, mods);
+        }
+    }
+
+    /// Sends the wheel events of one `scrollWheel:` over `cell` (spec.md 「ホイール」). A trackpad
+    /// moves `dx` and `dy` points, which count in cells of the size that client info gave.
+    /// Under `mouse_off` the amounts are dropped, not summed.
+    pub fn wheel(
+        &mut self,
+        (dx, dy): (f64, f64),
+        precise: bool,
+        began: bool,
+        cell: (u16, u16),
+        mods: Mods,
+    ) {
+        if !self.ui.mouse() {
+            return;
+        }
+        let (dx, dy) = if precise {
+            (dx / self.sent_cell_points.0, dy / self.sent_cell_points.1)
+        } else {
+            (dx, dy)
+        };
+        let Some((wheel, count)) = self.scroll.wheel(dx, dy, precise, began) else {
+            return;
+        };
+        for _ in 0..count {
+            self.send_mouse(Event::Wheel(wheel), cell, mods.clone());
+        }
+    }
+
+    /// Every mouse event is the person's action, as a key is, so it lets `follow_window` send the
+    /// window's size once more (R6.5, D68).
+    fn send_mouse(&mut self, event: Event, (row, col): (u16, u16), mods: Mods) {
+        self.may_resend = true;
+        self.nvim.send(&Request::Mouse {
+            event,
+            mods,
+            row,
+            col,
+        });
     }
 
     /// Sends `SetFocus` when the window becomes key or stops being key (R6.2). Gaining focus lets

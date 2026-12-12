@@ -364,6 +364,7 @@ class Replay:
         self.cmdtype = ""
         self.options = {}
         self.title = ""
+        self.mouse = False
 
     def feed(self, data):
         for msg in unpack_all(data):
@@ -425,8 +426,14 @@ class Replay:
         self.mode_idx = mode_idx
 
     def on_option_set(self, name, value):
-        if name in ("guifont", "linespace"):
+        if name in ("guifont", "linespace", "mousemoveevent"):
             self.options[name] = value
+
+    def on_mouse_on(self):
+        self.mouse = True
+
+    def on_mouse_off(self):
+        self.mouse = False
 
     def on_set_title(self, title):
         self.title = title
@@ -542,6 +549,7 @@ STEP_REQUESTS = {
     "resize": lambda size: ("nvim_ui_try_resize", list(size)),
     "open": lambda paths: open_request("NeovimGuiOpen", paths),
     "drop": lambda paths: open_request("NeovimGuiDrop", paths),
+    "mouse": lambda m: ("nvim_input_mouse", [m["button"], m["action"], m["modifier"], 0, m["row"], m["col"]]),
     "image_loaded": lambda r: image_reply({"id": r["id"], "width": float(r["width"]), "height": float(r["height"])}),
     "image_failed": lambda r: image_reply({"id": r["id"], "error": r["error"]}),
 }
@@ -600,7 +608,8 @@ def image_notification(msg):
 def check_probe(probe, replay):
     """Hand-written probes must match what nvim sent. Returns a list of mismatches."""
     errors = []
-    whole = {"title": replay.title, "cursor_shape": replay.cursor_shape(), "cursor_blend": replay.cursor_blend()}
+    whole = {"title": replay.title, "cursor_shape": replay.cursor_shape(), "cursor_blend": replay.cursor_blend(),
+             "mouse": replay.mouse, "mousemoveevent": replay.options.get("mousemoveevent", False)}
     for field, got in whole.items():
         if field in probe and got != probe[field]:
             errors.append(f"{field}: probe {probe[field]!r}, nvim {got!r}")

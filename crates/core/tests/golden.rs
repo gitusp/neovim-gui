@@ -14,6 +14,7 @@ use neovim_gui_core::font::{self, FontSpec};
 use neovim_gui_core::image::{self, Notification, Piece};
 use neovim_gui_core::input::{self, Effect, Input, KeyDown, Route};
 use neovim_gui_core::keys::{self, KeyEvent, Mods};
+use neovim_gui_core::mouse::{self, Button, Event, Pointer, Scroll, Wheel};
 use neovim_gui_core::rpc::{self, Decoder, Message, Request};
 use neovim_gui_core::scale::{self, Role};
 use neovim_gui_core::ui::{CursorShape, Scale, Ui};
@@ -176,8 +177,22 @@ enum ScenarioStep {
     Resize([u16; 2]),
     Open(Vec<String>),
     Drop(Vec<String>),
-    ImageLoaded { id: u16, width: f64, height: f64 },
-    ImageFailed { id: u16, error: String },
+    Mouse {
+        button: String,
+        action: String,
+        modifier: String,
+        row: u16,
+        col: u16,
+    },
+    ImageLoaded {
+        id: u16,
+        width: f64,
+        height: f64,
+    },
+    ImageFailed {
+        id: u16,
+        error: String,
+    },
 }
 
 impl ScenarioStep {
@@ -193,6 +208,18 @@ impl ScenarioStep {
             }),
             ScenarioStep::Open(paths) => Some(Request::Open(paths.clone())),
             ScenarioStep::Drop(paths) => Some(Request::Drop(paths.clone())),
+            ScenarioStep::Mouse {
+                button,
+                action,
+                modifier,
+                row,
+                col,
+            } => Some(Request::Mouse {
+                event: mouse_event(button, action),
+                mods: modifier_mods(modifier),
+                row: *row,
+                col: *col,
+            }),
             ScenarioStep::ImageLoaded { id, width, height } => Some(Request::ImageLoaded {
                 id: *id,
                 width: *width,
@@ -204,6 +231,43 @@ impl ScenarioStep {
             }),
         }
     }
+}
+
+/// The event that a `mouse` step names with the button and the action of spec.md's table
+/// (testing.md 「scenario.toml」).
+fn mouse_event(button_name: &str, action: &str) -> Event {
+    let wheels = [Wheel::Up, Wheel::Down, Wheel::Left, Wheel::Right];
+    match (button_name, action) {
+        ("wheel", _) => {
+            let wheel = wheels.into_iter().find(|&w| wheel_name(w) == action);
+            Event::Wheel(wheel.unwrap_or_else(|| panic!("unknown wheel action {action:?}")))
+        }
+        ("move", "") => Event::Move,
+        (name, "press") => Event::Press(button(name)),
+        (name, "drag") => Event::Drag(button(name)),
+        (name, "release") => Event::Release(button(name)),
+        _ => panic!("unknown mouse step {button_name:?} {action:?}"),
+    }
+}
+
+/// The modifiers of a `mouse` step, such as `S-D-` (testing.md 「NN.sent.msgpack」).
+fn modifier_mods(modifier: &str) -> Mods {
+    let mut rest = modifier;
+    let mut take = |prefix: &str| match rest.strip_prefix(prefix) {
+        Some(after) => {
+            rest = after;
+            true
+        }
+        None => false,
+    };
+    let mods = Mods {
+        alt: take("M-"),
+        ctrl: take("C-"),
+        shift: take("S-"),
+        cmd: take("D-"),
+    };
+    assert!(rest.is_empty(), "unknown modifier {modifier:?}");
+    mods
 }
 
 #[derive(Deserialize)]
@@ -238,6 +302,8 @@ struct Probe {
     scale: Option<ScaleProbe>,
     image: Option<bool>,
     piece: Option<OrNone<[u16; 4]>>,
+    mouse: Option<bool>,
+    mousemoveevent: Option<bool>,
 }
 
 /// The scale times 100 for an enlarge or shrink marker, "pad", or "none" (testing.md
@@ -333,6 +399,8 @@ impl Probe {
             ("conceal", self.conceal),
             ("overline", self.overline),
             ("image", self.image),
+            ("mouse", self.mouse),
+            ("mousemoveevent", self.mousemoveevent),
         ];
         let mut out = Vec::new();
         out.extend(
@@ -399,6 +467,8 @@ impl Probe {
             "conceal" => Value::Flag(hl().conceal),
             "overline" => Value::Flag(hl().overline),
             "image" => Value::Flag(hl().image),
+            "mouse" => Value::Flag(ui.mouse()),
+            "mousemoveevent" => Value::Flag(ui.mousemoveevent()),
             "title" => Value::Text(ui.title().to_string()),
             "cursor_shape" => Value::Text(match ui.cursor_shape() {
                 CursorShape::Block => "block".to_string(),
@@ -1146,104 +1216,107 @@ impl ScaleCase {
         lines.push(cursor_line(span));
         lines.join("\n")
     }
+}
 
-    /// The redraw that puts `rows` with `marks` on the grid: each mark letter is one hl whose info
-    /// names its group (testing.md 「scale.toml」).
-    fn ui(&self) -> Ui {
-        let str = |s: &str| rpc::Value::Str(s.to_owned());
-        let int = |n: i64| rpc::Value::Int(n);
-        let mut letters: Vec<char> = self.marks.iter().flat_map(|m| m.chars()).collect();
-        letters.sort_unstable();
-        letters.dedup();
-        letters.retain(|&letter| letter != '.');
-        let id = |letter: char| match letter {
-            '.' => 0,
-            _ => 1 + letters.iter().position(|&l| l == letter).unwrap() as i64,
-        };
-        let group = |letter: char| match letter {
-            'p' => "NeovimGuiScalePad".to_string(),
-            _ => {
-                let percent = self
-                    .scales
-                    .get(&letter.to_string())
-                    .unwrap_or_else(|| panic!("mark {letter:?} is neither p nor in scales"));
-                format!("NeovimGuiScale{percent:03}")
-            }
-        };
-        let mut events = Vec::new();
-        let rows: Vec<Vec<String>> = self
-            .rows
-            .iter()
-            .map(|row| {
-                row.chars()
-                    .flat_map(|c| match c.width() {
-                        Some(2) => vec![c.to_string(), String::new()],
-                        _ => vec![c.to_string()],
-                    })
-                    .collect()
-            })
-            .collect();
-        let cols = rows[0].len();
+/// The Ui that a redraw leaves with `rows` and `marks` on the grid and the cursor at `cursor`:
+/// each mark letter is one hl whose info names its group (testing.md 「scale.toml」).
+fn marked_grid(
+    rows: &[String],
+    marks: &[String],
+    scales: &BTreeMap<String, u16>,
+    cursor: [u16; 2],
+) -> Ui {
+    let str = |s: &str| rpc::Value::Str(s.to_owned());
+    let int = |n: i64| rpc::Value::Int(n);
+    let mut letters: Vec<char> = marks.iter().flat_map(|m| m.chars()).collect();
+    letters.sort_unstable();
+    letters.dedup();
+    letters.retain(|&letter| letter != '.');
+    let id = |letter: char| match letter {
+        '.' => 0,
+        _ => 1 + letters.iter().position(|&l| l == letter).unwrap() as i64,
+    };
+    let group = |letter: char| match letter {
+        'p' => "NeovimGuiScalePad".to_string(),
+        _ => {
+            let percent = scales
+                .get(&letter.to_string())
+                .unwrap_or_else(|| panic!("mark {letter:?} is neither p nor in scales"));
+            format!("NeovimGuiScale{percent:03}")
+        }
+    };
+    let mut events = Vec::new();
+    let rows: Vec<Vec<String>> = rows
+        .iter()
+        .map(|row| {
+            row.chars()
+                .flat_map(|c| match c.width() {
+                    Some(2) => vec![c.to_string(), String::new()],
+                    _ => vec![c.to_string()],
+                })
+                .collect()
+        })
+        .collect();
+    let cols = rows[0].len();
+    events.push((
+        "grid_resize",
+        vec![int(1), int(cols as i64), int(rows.len() as i64)],
+    ));
+    for &letter in &letters {
+        let info = rpc::Value::Array(vec![rpc::Value::Map(vec![
+            (str("kind"), str("syntax")),
+            (str("hi_name"), str(&group(letter))),
+        ])]);
+        let empty = rpc::Value::Map(vec![]);
         events.push((
-            "grid_resize",
-            vec![int(1), int(cols as i64), int(rows.len() as i64)],
+            "hl_attr_define",
+            vec![int(id(letter)), empty.clone(), empty, info],
         ));
-        for &letter in &letters {
-            let info = rpc::Value::Array(vec![rpc::Value::Map(vec![
-                (str("kind"), str("syntax")),
-                (str("hi_name"), str(&group(letter))),
-            ])]);
-            let empty = rpc::Value::Map(vec![]);
-            events.push((
-                "hl_attr_define",
-                vec![int(id(letter)), empty.clone(), empty, info],
-            ));
-        }
-        for (r, (cells, marks)) in rows.iter().zip(&self.marks).enumerate() {
-            let marks: Vec<char> = marks.chars().collect();
-            assert_eq!(
-                cells.len(),
-                cols,
-                "row {r} has {} cells, not {cols}",
-                cells.len()
-            );
-            assert_eq!(
-                marks.len(),
-                cols,
-                "marks of row {r} have {} cells, not {cols}",
-                marks.len()
-            );
-            let cells = cells
-                .iter()
-                .zip(marks)
-                .map(|(text, mark)| rpc::Value::Array(vec![str(text), int(id(mark))]))
-                .collect();
-            let line = vec![
-                int(1),
-                int(r as i64),
-                int(0),
-                rpc::Value::Array(cells),
-                rpc::Value::Bool(false),
-            ];
-            events.push(("grid_line", line));
-        }
-        let [row, col] = self.cursor;
-        events.push((
-            "grid_cursor_goto",
-            vec![int(1), int(row.into()), int(col.into())],
-        ));
-        events.push(("flush", vec![]));
-        let params = events
-            .into_iter()
-            .map(|(name, args)| rpc::Value::Array(vec![str(name), rpc::Value::Array(args)]))
-            .collect();
-        let redraw = rpc::Value::Array(vec![int(2), str("redraw"), rpc::Value::Array(params)]);
-        let mut ui = Ui::new();
-        for msg in decoder(&rpc::encode_value(&redraw)).messages() {
-            ui.handle(&msg);
-        }
-        ui
     }
+    for (r, (cells, marks)) in rows.iter().zip(marks).enumerate() {
+        let marks: Vec<char> = marks.chars().collect();
+        assert_eq!(
+            cells.len(),
+            cols,
+            "row {r} has {} cells, not {cols}",
+            cells.len()
+        );
+        assert_eq!(
+            marks.len(),
+            cols,
+            "marks of row {r} have {} cells, not {cols}",
+            marks.len()
+        );
+        let cells = cells
+            .iter()
+            .zip(marks)
+            .map(|(text, mark)| rpc::Value::Array(vec![str(text), int(id(mark))]))
+            .collect();
+        let line = vec![
+            int(1),
+            int(r as i64),
+            int(0),
+            rpc::Value::Array(cells),
+            rpc::Value::Bool(false),
+        ];
+        events.push(("grid_line", line));
+    }
+    let [row, col] = cursor;
+    events.push((
+        "grid_cursor_goto",
+        vec![int(1), int(row.into()), int(col.into())],
+    ));
+    events.push(("flush", vec![]));
+    let params = events
+        .into_iter()
+        .map(|(name, args)| rpc::Value::Array(vec![str(name), rpc::Value::Array(args)]))
+        .collect();
+    let redraw = rpc::Value::Array(vec![int(2), str("redraw"), rpc::Value::Array(params)]);
+    let mut ui = Ui::new();
+    for msg in decoder(&rpc::encode_value(&redraw)).messages() {
+        ui.handle(&msg);
+    }
+    ui
 }
 
 /// The layout in the form `ScaleCase::expected` writes.
@@ -1288,7 +1361,8 @@ fn scale() {
         .map(|c| {
             let expected = c.expected();
             case(c.name.clone(), expected, move || {
-                layout_text(&c.ui(), c.cell_width)
+                let ui = marked_grid(&c.rows, &c.marks, &c.scales, c.cursor);
+                layout_text(&ui, c.cell_width)
             })
         })
         .collect();
@@ -1326,4 +1400,201 @@ fn image() {
         })
         .collect();
     run("image", cases);
+}
+
+// ---------------------------------------------------------------- mouse
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MouseFile {
+    cell: Vec<CellCase>,
+    pointer: Vec<PointerCase>,
+    scroll: Vec<ScrollCase>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CellCase {
+    name: String,
+    #[serde(rename = "req")]
+    _req: IgnoredAny,
+    cell_size: [u32; 2],
+    #[serde(default)]
+    scales: BTreeMap<String, u16>,
+    rows: Vec<String>,
+    marks: Vec<String>,
+    points: Vec<PointSpec>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PointSpec {
+    at: [i64; 2],
+    expect: [u16; 2],
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PointerCase {
+    name: String,
+    #[serde(rename = "req")]
+    _req: IgnoredAny,
+    calls: Vec<PointerCall>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PointerCall {
+    call: String,
+    cell: [u16; 2],
+    #[serde(default)]
+    mouse: bool,
+    #[serde(default)]
+    mousemoveevent: bool,
+    expect: String,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScrollCase {
+    name: String,
+    #[serde(rename = "req")]
+    _req: IgnoredAny,
+    events: Vec<ScrollSpec>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ScrollSpec {
+    #[serde(default)]
+    dx: f64,
+    #[serde(default)]
+    dy: f64,
+    #[serde(default)]
+    precise: bool,
+    #[serde(default)]
+    began: bool,
+    expect: String,
+}
+
+const BUTTONS: [(&str, Button); 5] = [
+    ("left", Button::Left),
+    ("right", Button::Right),
+    ("middle", Button::Middle),
+    ("x1", Button::X1),
+    ("x2", Button::X2),
+];
+
+fn button(name: &str) -> Button {
+    let found = BUTTONS.iter().find(|(n, _)| *n == name);
+    found.unwrap_or_else(|| panic!("unknown button {name:?}")).1
+}
+
+fn button_name(button: Button) -> &'static str {
+    BUTTONS.iter().find(|(_, b)| *b == button).unwrap().0
+}
+
+fn wheel_name(wheel: Wheel) -> &'static str {
+    match wheel {
+        Wheel::Up => "up",
+        Wheel::Down => "down",
+        Wheel::Left => "left",
+        Wheel::Right => "right",
+    }
+}
+
+/// An event in the form that a `[[pointer]]` call writes it (testing.md 「mouse.toml」).
+fn pointer_text(event: Option<Event>) -> String {
+    match event {
+        None => "none".to_string(),
+        Some(Event::Press(b)) => format!("press {}", button_name(b)),
+        Some(Event::Drag(b)) => format!("drag {}", button_name(b)),
+        Some(Event::Release(b)) => format!("release {}", button_name(b)),
+        Some(Event::Move) => "move".to_string(),
+        Some(Event::Wheel(w)) => format!("wheel {}", wheel_name(w)),
+    }
+}
+
+fn wheel_text(wheel: Option<(Wheel, u32)>) -> String {
+    wheel.map_or("none".to_string(), |(w, n)| {
+        format!("{} {n}", wheel_name(w))
+    })
+}
+
+fn call_line(call: &PointerCall, got: &str) -> String {
+    format!("{} {:?} -> {got}", call.call, call.cell)
+}
+
+fn scroll_line(spec: &ScrollSpec, got: &str) -> String {
+    let ScrollSpec {
+        dx,
+        dy,
+        precise,
+        began,
+        ..
+    } = spec;
+    format!("dx {dx} dy {dy} precise {precise} began {began} -> {got}")
+}
+
+#[test]
+fn mouse() {
+    let file: MouseFile = load(&golden().join("mouse.toml"));
+    let mut cases = Vec::new();
+    for c in file.cell {
+        let line = |at: [i64; 2], cell: [u16; 2]| format!("at {at:?} -> {cell:?}");
+        let expected: Vec<String> = c.points.iter().map(|p| line(p.at, p.expect)).collect();
+        cases.push(case(c.name.clone(), expected.join("\n"), move || {
+            let ui = marked_grid(&c.rows, &c.marks, &c.scales, [0, 0]);
+            let [width, height] = c.cell_size;
+            let layout = scale::layout(&ui, width);
+            let lines: Vec<String> = c
+                .points
+                .iter()
+                .map(|p| {
+                    let [x, y] = p.at;
+                    let (row, col) = mouse::cell(&layout, ui.size(), (width, height), x, y);
+                    line(p.at, [row, col])
+                })
+                .collect();
+            lines.join("\n")
+        }));
+    }
+    for c in file.pointer {
+        let expected: Vec<String> = c.calls.iter().map(|k| call_line(k, &k.expect)).collect();
+        cases.push(case(c.name.clone(), expected.join("\n"), move || {
+            let mut pointer = Pointer::new();
+            let lines: Vec<String> = c
+                .calls
+                .iter()
+                .map(|k| {
+                    let cell = (k.cell[0], k.cell[1]);
+                    let got = match k.call.split_once(' ') {
+                        Some(("press", b)) => pointer.press(button(b), cell, k.mouse),
+                        Some(("drag", b)) => pointer.drag(button(b), cell),
+                        Some(("release", b)) => pointer.release(button(b), cell),
+                        None if k.call == "moved" => pointer.moved(cell, k.mouse, k.mousemoveevent),
+                        _ => panic!("unknown call {:?}", k.call),
+                    };
+                    call_line(k, &pointer_text(got))
+                })
+                .collect();
+            lines.join("\n")
+        }));
+    }
+    for c in file.scroll {
+        let expected: Vec<String> = c.events.iter().map(|e| scroll_line(e, &e.expect)).collect();
+        cases.push(case(c.name.clone(), expected.join("\n"), move || {
+            let mut scroll = Scroll::new();
+            let lines: Vec<String> = c
+                .events
+                .iter()
+                .map(|e| {
+                    let got = scroll.wheel(e.dx, e.dy, e.precise, e.began);
+                    scroll_line(e, &wheel_text(got))
+                })
+                .collect();
+            lines.join("\n")
+        }));
+    }
+    run("mouse", cases);
 }

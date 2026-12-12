@@ -31,8 +31,9 @@ use objc2_app_kit::{
 };
 use objc2_core_foundation::{CFRetained, CFType, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{
-    CGBitmapContextCreate, CGBitmapContextCreateImage, CGColorSpace, CGContext, CGImage,
-    CGImageAlphaInfo, CGImageByteOrderInfo, CGWindowImageOption, CGWindowListOption,
+    CGBitmapContextCreate, CGBitmapContextCreateImage, CGColorSpace, CGContext, CGEvent,
+    CGEventField, CGEventSource, CGEventSourceStateID, CGImage, CGImageAlphaInfo,
+    CGImageByteOrderInfo, CGScrollEventUnit, CGWindowImageOption, CGWindowListOption,
     kCGColorSpaceSRGB,
 };
 use objc2_foundation::{
@@ -43,8 +44,8 @@ use objc2_foundation::{
 
 const WAIT: Duration = Duration::from_secs(10);
 
-/// nvim takes at most 10 `-c`, so the <D-j> mapping and the NeovimGuiOpen and NeovimGuiDrop
-/// autocmds come with `--cmd`.
+/// nvim takes at most 10 `-c`, so the <D-j> and <ScrollWheelDown> mappings and the NeovimGuiOpen
+/// and NeovimGuiDrop autocmds come with `--cmd`.
 const NVIM_ARGS: &[&str] = &[
     "--clean",
     "-n",
@@ -58,6 +59,8 @@ const NVIM_ARGS: &[&str] = &[
     "lua vim.api.nvim_create_autocmd('User', { pattern = 'NeovimGuiDrop', callback = function(ev) vim.o.title = true vim.o.titlestring = 'drop ' .. table.concat(vim.tbl_map(vim.fs.basename, ev.data.paths), ' ') end })",
     "--cmd",
     SCALE_LUA,
+    "--cmd",
+    "lua local n = 0 vim.keymap.set('n', '<ScrollWheelDown>', function() n = n + 1 vim.o.title = true vim.o.titlestring = 'wheel ' .. n end)",
     "-c",
     "call setline(1, ['10', 'x', '██'])",
     "-c",
@@ -469,6 +472,7 @@ fn checks(image_dir: &Path) {
     scaled_heading(start.size);
     image_cells(start.size);
     fs::remove_dir_all(image_dir).unwrap();
+    mouse(start.size);
 
     // Quitting asks nvim first, and the GUI ends only when nvim does.
     terminate();
@@ -564,6 +568,91 @@ fn scaled_heading(cell: (f64, f64)) {
     press(cmd('e'));
     wait("a raw <D-e> leaves insert mode over the heading", |ui| {
         ui.mode() == "normal"
+    });
+}
+
+/// A click on the reserved row of the heading that `<D-h>` laid out goes to the char drawn there
+/// (R11.1, R11.3). Column 3 of the reserved row is over B's right half, and nvim puts the cursor
+/// on A for any cell of the reserved row. No click goes while nvim says mouse_off (R11.2). nvim
+/// takes requests in order, so such a click would have moved the cursor before mouse_on. A mouse
+/// wheel's 2.6 lines go as 3 events (R11.5). `cell` is the cell's size in points.
+fn mouse(cell: (f64, f64)) {
+    let center = |row: f64, col: f64| (6.0 + (col + 0.5) * cell.0, 6.0 + (row + 0.5) * cell.1);
+    press(char_key('0'));
+    wait("0 puts the cursor on A", |ui| ui.cursor() == (2, 0));
+    click(center(1.0, 3.0));
+    wait(
+        "a click on the reserved row over B puts the cursor on B",
+        |ui| ui.cursor() == (2, 2),
+    );
+
+    type_keys(":set mouse=");
+    press(RETURN);
+    wait("mouse= turns the mouse off", |ui| {
+        ui.mode() == "normal" && !ui.mouse()
+    });
+    click(center(2.0, 0.0));
+    type_keys(":set mouse=a");
+    press(RETURN);
+    wait("mouse=a turns the mouse on again", |ui| {
+        ui.mode() == "normal" && ui.mouse()
+    });
+    let cursor = main_thread(|_| with_ui(|ui| ui.cursor()));
+    assert_eq!(cursor, (2, 2), "a click under mouse_off moved the cursor");
+    println!("ok: a click under mouse_off leaves the cursor on B");
+
+    wheel_down();
+    wait("<ScrollWheelDown> runs once for each of 3 events", |ui| {
+        ui.title() == "wheel 3"
+    });
+}
+
+/// Passes a left click at `point`, in points from the view's top left, to the view's mouseDown:
+/// and mouseUp:, as AppKit does in the key window.
+fn click(point: (f64, f64)) {
+    main_thread(|mtm| {
+        let window = grid_window(mtm);
+        let view = grid_view(mtm);
+        let from_bottom = NSPoint::new(point.0, view.bounds().size.height - point.1);
+        let location = view.convertPoint_toView(from_bottom, None);
+        let event = |kind| {
+            NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+                kind,
+                location,
+                NONE,
+                NSProcessInfo::processInfo().systemUptime(),
+                window.windowNumber(),
+                None,
+                0,
+                1,
+                1.0,
+            )
+            .expect("AppKit makes a mouse event")
+        };
+        view.mouseDown(&event(NSEventType::LeftMouseDown));
+        view.mouseUp(&event(NSEventType::LeftMouseUp));
+    });
+}
+
+/// Passes a mouse wheel's event of 2.6 lines down to the view's scrollWheel:. CoreGraphics makes
+/// the event only with whole lines, so the fixed-point amount is set afterwards. The event comes
+/// from a private source, so the keyboard's state in other apps stays out of it.
+fn wheel_down() {
+    main_thread(|mtm| {
+        let source = CGEventSource::new(CGEventSourceStateID::Private)
+            .expect("CoreGraphics makes a private event source");
+        let lines =
+            CGEvent::new_scroll_wheel_event2(Some(&source), CGScrollEventUnit::Line, 1, -3, 0, 0)
+                .expect("CoreGraphics makes a scroll event");
+        let axis = CGEventField::ScrollWheelEventFixedPtDeltaAxis1;
+        CGEvent::set_double_value_field(Some(&lines), axis, -2.6);
+        let event = NSEvent::eventWithCGEvent(&lines).expect("AppKit reads the scroll event");
+        let delta = event.scrollingDeltaY();
+        assert!(
+            !event.hasPreciseScrollingDeltas() && (delta + 2.6).abs() < 0.01,
+            "a mouse wheel's event of 2.6 lines down, not {delta}"
+        );
+        grid_view(mtm).scrollWheel(&event);
     });
 }
 
@@ -1084,6 +1173,7 @@ fn char_key(c: char) -> Key {
         ':' => (0x29, ":", SHIFT),
         '$' => (0x15, "$", SHIFT),
         '0' => (0x1D, "0", NONE),
+        '=' => (0x18, "=", NONE),
         _ => panic!("no key for {c:?}"),
     };
     Key {

@@ -1,0 +1,395 @@
+# mouse::cell、mouse::Pointer、mouse::Scroll::wheel。期待値は spec.md の「位置」「ボタン」「ポインタの移動」「ホイール」から手で書いた。
+# [[cell]] の grid は scale.toml と同じ形で書く。marks の . は印なし、p は空きである。ほかの英小文字は scales の倍率の印である。
+# 並びの文字の区間は off(W) = floor((P × W × cell_width + 50) / 100) から求めた。
+
+[[cell]]
+name = "2 倍の見出しの空きセルと予約行は、描いた文字のセルになる"
+req = ["R11.3"]
+cell_size = [10, 20]
+scales = { a = 200 }
+rows = [
+	"x       ",
+	"        ",
+	"A B     ",
+]
+marks = [
+	"........",
+	"pppp....",
+	"apap....",
+]
+# A の区間は 0 から 20、B の区間は 20 から 40 である。
+points = [
+	{ at = [15, 50], expect = [2, 0] },
+	{ at = [25, 30], expect = [2, 2] },
+	{ at = [45, 50], expect = [2, 4] },
+	{ at = [-5, 90], expect = [2, 0] },
+	{ at = [5, 30], expect = [2, 0] },
+	{ at = [35, 50], expect = [2, 2] },
+	{ at = [5, 10], expect = [0, 0] },
+]
+
+[[cell]]
+name = "grid の外の位置は、いちばん近いセルになる"
+req = ["R11.3"]
+cell_size = [10, 20]
+rows = [
+	"abcd",
+	"efgh",
+	"ijkl",
+]
+marks = [
+	"....",
+	"....",
+	"....",
+]
+points = [
+	{ at = [0, 0], expect = [0, 0] },
+	{ at = [39, 59], expect = [2, 3] },
+	{ at = [9, 19], expect = [0, 0] },
+	{ at = [10, 20], expect = [1, 1] },
+	{ at = [-1, 25], expect = [1, 0] },
+	{ at = [40, 25], expect = [1, 3] },
+	{ at = [15, -1], expect = [0, 1] },
+	{ at = [15, 60], expect = [2, 1] },
+	{ at = [-100, -100], expect = [0, 0] },
+	{ at = [1000, 1000], expect = [2, 3] },
+]
+
+# n = round(1.5 × 3) = 5。A は列 0、B は列 2、C は列 3 にある。
+# A の区間は 0 から 15、B は 15 から 30、C は 30 から 45 である。
+[[cell]]
+name = "1.5 倍の文字の区間の左端は、セルの左端と揃わない"
+req = ["R11.3"]
+cell_size = [10, 20]
+scales = { a = 150 }
+rows = [
+	"        ",
+	"A BC    ",
+]
+marks = [
+	"ppppp...",
+	"apaap...",
+]
+points = [
+	{ at = [14, 30], expect = [1, 0] },
+	{ at = [15, 30], expect = [1, 2] },
+	{ at = [15, 10], expect = [1, 2] },
+	{ at = [29, 10], expect = [1, 2] },
+	{ at = [30, 30], expect = [1, 3] },
+	{ at = [44, 30], expect = [1, 3] },
+]
+
+# n = round(1.25 × 2) = 3。A は列 0、B は列 1 にあり、列 2 は空きである。
+# A の区間は 0 から 13、B は 13 から 25 である。並びは列 2 の右端の 30 まで続く。
+[[cell]]
+name = "最後の文字の区間より右の並びのセルは、行を文字の行にし、列を選んだセルの列のままにする"
+req = ["R11.3"]
+cell_size = [10, 20]
+scales = { a = 125 }
+rows = [
+	"      ",
+	"AB    ",
+]
+marks = [
+	"pppppp",
+	"aap...",
+]
+points = [
+	{ at = [12, 30], expect = [1, 0] },
+	{ at = [13, 30], expect = [1, 1] },
+	{ at = [24, 30], expect = [1, 1] },
+	{ at = [25, 30], expect = [1, 2] },
+	{ at = [29, 30], expect = [1, 2] },
+	{ at = [25, 10], expect = [1, 2] },
+	{ at = [5, 10], expect = [1, 0] },
+	{ at = [30, 10], expect = [0, 3] },
+]
+
+# float が A と B の空きセルを覆い、どちらの並びも 1 セルで短く切れる。
+# A の区間は 0 から 20 で、列 1 の重ねのセルにはみ出す。B の区間は 20 から 40 で、列 3 の重ねのセルにはみ出す。
+# 列 3 の予約行の空きセルは、足りない列にあるが、通常のセルである。
+[[cell]]
+name = "短く切れた並びの最後の文字がはみ出した列は、選んだセルのままになる"
+req = ["R11.3"]
+cell_size = [10, 20]
+scales = { a = 200 }
+rows = [
+	" |      ",
+	"A|B|    ",
+]
+marks = [
+	"p.pppppp",
+	"a.a.....",
+]
+points = [
+	{ at = [5, 30], expect = [1, 0] },
+	{ at = [15, 30], expect = [1, 1] },
+	{ at = [15, 10], expect = [0, 1] },
+	{ at = [25, 10], expect = [1, 2] },
+	{ at = [35, 30], expect = [1, 3] },
+	{ at = [35, 10], expect = [0, 3] },
+]
+
+# 補完のメニューの文字が、予約行の列 2 から 5 にある。並びの範囲は列 0 から 3 である。
+[[cell]]
+name = "予約行の範囲にある補完のメニューのセルは、選んだセルのままになる"
+req = ["R11.3"]
+cell_size = [10, 20]
+scales = { a = 200 }
+rows = [
+	"  menu    ",
+	"A B       ",
+]
+marks = [
+	"pp....pppp",
+	"apap......",
+]
+points = [
+	{ at = [15, 10], expect = [1, 0] },
+	{ at = [25, 10], expect = [0, 2] },
+	{ at = [35, 10], expect = [0, 3] },
+	{ at = [45, 10], expect = [0, 4] },
+	{ at = [25, 30], expect = [1, 2] },
+]
+
+[[cell]]
+name = "予約行のない並びでは、文字の行だけが並びになる"
+req = ["R11.3"]
+cell_size = [10, 20]
+scales = { a = 200 }
+rows = [
+	"hello     ",
+	"A B       ",
+]
+marks = [
+	"..........",
+	"apap......",
+]
+points = [
+	{ at = [15, 10], expect = [0, 1] },
+	{ at = [35, 10], expect = [0, 3] },
+	{ at = [15, 30], expect = [1, 0] },
+	{ at = [35, 30], expect = [1, 2] },
+]
+
+# あ の表示幅は 2 で、区間は 0 から 40 である。
+[[cell]]
+name = "2 倍の全角文字は、右半分と空きセルと予約行でも、左半分のセルになる"
+req = ["R11.3"]
+cell_size = [10, 20]
+scales = { a = 200 }
+rows = [
+	"      ",
+	"あ    ",
+]
+marks = [
+	"pppppp",
+	"aapp..",
+]
+points = [
+	{ at = [15, 30], expect = [1, 0] },
+	{ at = [35, 30], expect = [1, 0] },
+	{ at = [35, 10], expect = [1, 0] },
+	{ at = [45, 30], expect = [1, 4] },
+]
+
+[[pointer]]
+name = "押したボタンのドラッグは、セルが変わるたびに送る"
+req = ["R11.2", "R11.4"]
+calls = [
+	{ call = "press left", cell = [1, 1], mouse = true, expect = "press left" },
+	{ call = "drag left", cell = [1, 1], expect = "none" },
+	{ call = "drag left", cell = [1, 2], expect = "drag left" },
+	{ call = "release right", cell = [1, 2], expect = "none" },
+	{ call = "drag left", cell = [2, 2], expect = "drag left" },
+	{ call = "release left", cell = [2, 2], expect = "release left" },
+	{ call = "moved", cell = [2, 3], mouse = true, mousemoveevent = false, expect = "none" },
+]
+
+# 送らなかった press と moved のセルは、最後に送ったセルにならない。
+[[pointer]]
+name = "mouse が false の press と moved は送らず、ボタンも覚えない"
+req = ["R11.2"]
+calls = [
+	{ call = "press left", cell = [0, 0], mouse = false, expect = "none" },
+	{ call = "drag left", cell = [0, 1], expect = "none" },
+	{ call = "release left", cell = [0, 1], expect = "none" },
+	{ call = "moved", cell = [0, 0], mouse = false, mousemoveevent = true, expect = "none" },
+	{ call = "moved", cell = [0, 0], mouse = true, mousemoveevent = true, expect = "move" },
+]
+
+# 最後の moved が送られるので、押したボタンは残っていない。
+[[pointer]]
+name = "押したボタンの press が mouse が false で来たら、送らずにそのボタンを忘れる"
+req = ["R11.2"]
+calls = [
+	{ call = "press left", cell = [1, 1], mouse = true, expect = "press left" },
+	{ call = "press left", cell = [1, 2], mouse = false, expect = "none" },
+	{ call = "drag left", cell = [1, 3], expect = "none" },
+	{ call = "release left", cell = [1, 3], expect = "none" },
+	{ call = "moved", cell = [1, 4], mouse = true, mousemoveevent = true, expect = "move" },
+]
+
+# 2 つ目の press で、mouse が false になったことが分かる。release は、最後に送ったセルと違っても送る。
+[[pointer]]
+name = "press の後に mouse が false になっても、そのボタンの drag と release は送る"
+req = ["R11.2"]
+calls = [
+	{ call = "press right", cell = [0, 0], mouse = true, expect = "press right" },
+	{ call = "press left", cell = [0, 1], mouse = false, expect = "none" },
+	{ call = "drag right", cell = [0, 1], expect = "drag right" },
+	{ call = "release right", cell = [0, 2], expect = "release right" },
+]
+
+[[pointer]]
+name = "press、drag、release、moved のどれの後でも、同じセルの drag と moved は送らない"
+req = ["R11.2", "R11.4"]
+calls = [
+	{ call = "press middle", cell = [2, 2], mouse = true, expect = "press middle" },
+	{ call = "drag middle", cell = [2, 2], expect = "none" },
+	{ call = "drag middle", cell = [2, 3], expect = "drag middle" },
+	{ call = "drag middle", cell = [2, 3], expect = "none" },
+	{ call = "release middle", cell = [2, 4], expect = "release middle" },
+	{ call = "moved", cell = [2, 4], mouse = true, mousemoveevent = true, expect = "none" },
+	{ call = "moved", cell = [3, 4], mouse = true, mousemoveevent = true, expect = "move" },
+	{ call = "moved", cell = [3, 4], mouse = true, mousemoveevent = true, expect = "none" },
+	{ call = "press x1", cell = [3, 4], mouse = true, expect = "press x1" },
+	{ call = "drag x1", cell = [3, 4], expect = "none" },
+	{ call = "release x1", cell = [3, 4], expect = "release x1" },
+]
+
+[[pointer]]
+name = "2 つのボタンを押したまま、それぞれの drag と release を送る"
+req = ["R11.2"]
+calls = [
+	{ call = "press left", cell = [0, 0], mouse = true, expect = "press left" },
+	{ call = "press right", cell = [0, 1], mouse = true, expect = "press right" },
+	{ call = "drag left", cell = [0, 2], expect = "drag left" },
+	{ call = "drag right", cell = [0, 3], expect = "drag right" },
+	{ call = "release left", cell = [0, 3], expect = "release left" },
+	{ call = "drag right", cell = [1, 3], expect = "drag right" },
+	{ call = "drag left", cell = [1, 4], expect = "none" },
+	{ call = "release right", cell = [1, 3], expect = "release right" },
+	{ call = "release right", cell = [1, 3], expect = "none" },
+]
+
+# 2 つ目の press の後も、release は 1 回で足りる。
+[[pointer]]
+name = "押したボタンの press がまた来たら、新しい press として送る"
+req = ["R11.2"]
+calls = [
+	{ call = "press x2", cell = [1, 1], mouse = true, expect = "press x2" },
+	{ call = "press x2", cell = [1, 1], mouse = true, expect = "press x2" },
+	{ call = "drag x2", cell = [1, 2], expect = "drag x2" },
+	{ call = "release x2", cell = [1, 2], expect = "release x2" },
+	{ call = "release x2", cell = [1, 2], expect = "none" },
+]
+
+[[pointer]]
+name = "押したボタンがある間と、mousemoveevent が false の間は、moved を送らない"
+req = ["R11.4"]
+calls = [
+	{ call = "moved", cell = [0, 0], mouse = true, mousemoveevent = false, expect = "none" },
+	{ call = "moved", cell = [0, 0], mouse = true, mousemoveevent = true, expect = "move" },
+	{ call = "press left", cell = [0, 1], mouse = true, expect = "press left" },
+	{ call = "moved", cell = [0, 2], mouse = true, mousemoveevent = true, expect = "none" },
+	{ call = "release left", cell = [0, 2], expect = "release left" },
+	{ call = "moved", cell = [0, 3], mouse = true, mousemoveevent = true, expect = "move" },
+]
+
+[[scroll]]
+name = "トラックパッドの量は、セル 1 つ分ごとに 1 回になる"
+req = ["R11.5"]
+events = [
+	{ dy = -0.4, precise = true, began = true, expect = "none" },
+	{ dy = -0.7, precise = true, expect = "down 1" },
+	{ dx = 0.2, dy = -1.0, precise = true, expect = "down 1" },
+]
+
+[[scroll]]
+name = "マウスのホイールの量は、四捨五入した回数で、0 になるときは 1 回になる"
+req = ["R11.5"]
+events = [
+	{ dy = 0.3, expect = "up 1" },
+	{ dy = -1.0, expect = "down 1" },
+	{ dy = 2.6, expect = "up 3" },
+	{ dy = -1.5, expect = "down 2" },
+	{ dx = -2.6, expect = "right 3" },
+	{ dx = 0.3, expect = "left 1" },
+	{ dx = 1.0, dy = 1.0, expect = "up 1" },
+	{ expect = "none" },
+]
+
+[[scroll]]
+name = "トラックパッドの量は足していき、整数部分の回数を送って、残りを次に足す"
+req = ["R11.5"]
+events = [
+	{ dy = 0.75, precise = true, began = true, expect = "none" },
+	{ dy = 0.75, precise = true, expect = "up 1" },
+	{ dy = 2.5, precise = true, expect = "up 3" },
+	{ dy = 0.5, precise = true, expect = "none" },
+	{ dy = 0.25, precise = true, expect = "none" },
+	{ dy = 0.25, precise = true, expect = "up 1" },
+	{ precise = true, expect = "none" },
+]
+
+# 0 に戻さなければ、3 つ目と 4 つ目の後の足した値は 0 と −0.25 になり、どちらも送らない。
+[[scroll]]
+name = "足した値と符号の違う量が来たら、その軸の足した値を 0 に戻してから足す"
+req = ["R11.5"]
+events = [
+	{ dy = 0.75, precise = true, began = true, expect = "none" },
+	{ dy = -0.5, precise = true, expect = "none" },
+	{ dy = -0.25, precise = true, expect = "none" },
+	{ dy = -0.25, precise = true, expect = "down 1" },
+	{ dy = 0.75, precise = true, expect = "none" },
+	{ dy = -0.25, precise = true, expect = "none" },
+	{ dy = -0.75, precise = true, expect = "down 1" },
+]
+
+# 戻さなければ、3 つ目で縦の足した値が 1.25 になり、4 つ目で横の足した値が 1.25 になる。
+[[scroll]]
+name = "began で、両方の軸の足した値が 0 に戻る"
+req = ["R11.5"]
+events = [
+	{ dy = 0.75, precise = true, began = true, expect = "none" },
+	{ dx = 0.75, precise = true, expect = "none" },
+	{ dy = 0.5, precise = true, began = true, expect = "none" },
+	{ dx = 0.5, precise = true, expect = "none" },
+	{ dy = 0.5, precise = true, expect = "up 1" },
+	{ dx = 0.5, precise = true, expect = "left 1" },
+]
+
+# 1 つ目の横の量を足していれば、2 つ目で横の足した値が 1.25 になり、left 1 を送る。
+[[scroll]]
+name = "縦と横の絶対値が同じなら縦を使い、使わなかった軸の量は捨てる"
+req = ["R11.5"]
+events = [
+	{ dx = 0.75, dy = -0.75, precise = true, began = true, expect = "none" },
+	{ dx = 0.5, precise = true, expect = "none" },
+	{ dy = -0.25, precise = true, expect = "down 1" },
+]
+
+# 2 つ目と 3 つ目は横を使い、縦の足した値は 0.75 のまま残る。捨てた縦の量を足していれば、5 つ目は送らない。
+# 横の足した値も、4 つ目と 5 つ目で縦を使う間、0.25 のまま残る。
+[[scroll]]
+name = "縦を使った後に横を使い、また縦を使うと、使わなかった軸の足した値は残る"
+req = ["R11.5"]
+events = [
+	{ dy = 0.75, precise = true, began = true, expect = "none" },
+	{ dx = 0.75, dy = -0.5, precise = true, expect = "none" },
+	{ dx = 0.5, dy = 0.125, precise = true, expect = "left 1" },
+	{ dy = 0.125, precise = true, expect = "none" },
+	{ dy = 0.125, precise = true, expect = "up 1" },
+	{ dx = 0.75, precise = true, expect = "left 1" },
+]
+
+# ホイールの量で足した値を 0 に戻していれば、3 つ目は送らない。
+[[scroll]]
+name = "トラックパッドの量の間に、マウスのホイールの量が来ても、足した値は変わらない"
+req = ["R11.5"]
+events = [
+	{ dy = 0.75, precise = true, began = true, expect = "none" },
+	{ dy = -2.0, expect = "down 2" },
+	{ dy = 0.25, precise = true, expect = "up 1" },
+]

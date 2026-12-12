@@ -18,6 +18,7 @@ use std::{env, mem, process, thread};
 use dispatch2::DispatchQueue;
 use neovim_gui_core::font::grid_size;
 use neovim_gui_core::input::Effect;
+use neovim_gui_core::mouse;
 use neovim_gui_core::rpc::Request;
 use neovim_gui_core::ui::Ui;
 use objc2::rc::Retained;
@@ -164,6 +165,20 @@ impl App {
         // The cell's y is from the top, and the view's y axis points up.
         let bottom = self.view.bounds().size.height - y - height;
         NSRect::new(NSPoint::new(x, bottom), NSSize::new(width, height))
+    }
+
+    /// The cell under `point`, a point in the view, in the last frame drawn, or None before the
+    /// first frame (spec.md 「位置」). The view's y axis points up, and rows count from the top.
+    fn pointer_cell(&self, point: NSPoint) -> Option<(u16, u16)> {
+        let Drawing::Ready(renderer) = &self.drawing else {
+            return None;
+        };
+        let grid = renderer.grid()?;
+        let scale = self.window.backingScaleFactor();
+        let top = self.view.bounds().size.height - point.y;
+        let pixels = |points: f64| (points * scale).floor() as i64 - grid.padding as i64;
+        let (x, y) = (pixels(point.x), pixels(top));
+        Some(mouse::cell(&grid.layout, grid.size, grid.cell, x, y))
     }
 
     /// Closing the window and quitting both run `confirm qa`, so nvim asks about unsaved changes
