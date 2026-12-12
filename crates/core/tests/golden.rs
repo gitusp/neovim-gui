@@ -1583,14 +1583,15 @@ fn mouse() {
                 .iter()
                 .map(|k| {
                     let cell = (k.cell[0], k.cell[1]);
-                    let got = match k.call.split_once(' ') {
-                        Some(("press", b)) => pointer.press(button(b), cell, k.mouse),
-                        Some(("drag", b)) => pointer.drag(button(b), cell),
-                        Some(("release", b)) => pointer.release(button(b), cell),
-                        None if k.call == "moved" => pointer.moved(cell, k.mouse, k.mousemoveevent),
+                    let event = match k.call.split_once(' ') {
+                        Some(("press", b)) => Event::Press(button(b)),
+                        Some(("drag", b)) => Event::Drag(button(b)),
+                        Some(("release", b)) => Event::Release(button(b)),
+                        None if k.call == "moved" => Event::Move,
                         _ => panic!("unknown call {:?}", k.call),
                     };
-                    call_line(k, &pointer_text(got))
+                    let sent = pointer.sends(event, cell, k.mouse, k.mousemoveevent);
+                    call_line(k, &pointer_text(sent.then_some(event)))
                 })
                 .collect();
             lines.join("\n")

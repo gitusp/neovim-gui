@@ -1720,10 +1720,7 @@ pub mod mouse {
 	pub struct Pointer;
 	impl Pointer {
 		pub fn new() -> Pointer;
-		pub fn press(&mut self, button: Button, cell: (u16, u16), mouse: bool) -> Option<Event>;
-		pub fn drag(&mut self, button: Button, cell: (u16, u16)) -> Option<Event>;
-		pub fn release(&mut self, button: Button, cell: (u16, u16)) -> Option<Event>;
-		pub fn moved(&mut self, cell: (u16, u16), mouse: bool, mousemoveevent: bool) -> Option<Event>;
+		pub fn sends(&mut self, event: Event, cell: (u16, u16), mouse: bool, mousemoveevent: bool) -> bool;
 	}
 	pub struct Scroll;
 	impl Scroll {
@@ -1797,6 +1794,6 @@ pub mod mouse {
 - `image::piece` は、[画像の印](#画像の印-r105-r106) の文字列を読む。規則に合わない文字列には `None` を返す。`row` は r、`col` は c、`cols` は C である。
 - `image` は、AppKit、Metal、CoreText を使わないので、ゴールデンテストで確かめられる。
 - `mouse::cell` は、[位置](#位置-r113) の規則で、ポインタの位置をセルの `(row, col)` にする。`layout` は最後に描いたフレームの並びで、`size` はそのフレームの grid の `(cols, rows)` である。`cell` は、セルの幅と高さのピクセル数である。幅は、`layout` を作ったときの `cell_width` と同じにする。`x` と `y` は、セル `(0, 0)` の左上からのピクセル数で、負の値もとる。
-- `mouse::Pointer` は、[ボタン](#ボタン-r111-r117-r118) と [ポインタの移動](#ポインタの移動-r114) の規則で、送る `Event` を返す。送らないときは `None` を返す。返した `Event` は、渡した `cell` の位置で送る。`mouse` と `mousemoveevent` には、`Ui::mouse` と `Ui::mousemoveevent` を渡す。
+- `mouse::Pointer::sends` は、[ボタン](#ボタン-r111-r117-r118) と [ポインタの移動](#ポインタの移動-r114) の規則で、`cell` の位置の `event` を送るかどうかを返す。`mouse` と `mousemoveevent` には、`Ui::mouse` と `Ui::mousemoveevent` を渡す。`event` には、`Press`、`Drag`、`Release`、`Move` を渡す。`Wheel` を送るかどうかは、[ホイール](#ホイール-r115) の規則で決まるので、`Wheel` は渡さない。
 - `mouse::Scroll::wheel` は、1 回の `scrollWheel:` の量を受け取り、送る `Wheel` の向きと回数を返す。送るものがなければ `None` を返す。返す回数は 1 以上である。`precise` が true なら、`dx` と `dy` は、セルの幅と高さを 1 とした量である。false なら、行の数である。`began` は、`phase` が `began` かどうかである。規則は [ホイール](#ホイール-r115) にある。
 - `mouse` は、AppKit、Metal、CoreText を使わないので、ゴールデンテストで確かめられる。

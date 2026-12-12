@@ -480,10 +480,10 @@ calls = [
 ]
 ```
 
-- `[[pointer]]` は、1 つの `Pointer::new` に、`calls` を順に渡す。
+- `[[pointer]]` は、1 つの `Pointer::new` に、`calls` を順に `sends` で渡す。
 - `call` は、`"press B"`、`"drag B"`、`"release B"`、`"moved"` のどれかである。`B` は、`left`、`right`、`middle`、`x1`、`x2` のどれかである。
 - `mouse` と `mousemoveevent` を省くと false である。`press` は `mouse` を、`moved` は両方を使う。
-- `expect` は、`"none"` か、返る `Event` を `call` と同じ書き方で書いた文字列である。`Move` は `"move"` と書く。
+- `expect` は、`sends` が false を返すなら `"none"` である。true を返すなら、渡した `Event` を `call` と同じ書き方で書いた文字列である。`Move` は `"move"` と書く。
 
 ```toml
 [[scroll]]
