@@ -458,13 +458,7 @@ impl Grid {
     }
 
     fn resize(&mut self, cols: u16, rows: u16) {
-        let mut cells = vec![Cell::BLANK; usize::from(cols) * usize::from(rows)];
-        let keep = usize::from(cols.min(self.cols));
-        for r in 0..usize::from(rows.min(self.rows)) {
-            let old = r * usize::from(self.cols);
-            let new = r * usize::from(cols);
-            cells[new..new + keep].copy_from_slice(&self.cells[old..old + keep]);
-        }
+        let cells = vec![Cell::BLANK; usize::from(cols) * usize::from(rows)];
         *self = Grid { cols, rows, cells };
     }
 
@@ -650,18 +644,13 @@ mod tests {
     }
 
     #[test]
-    fn grid_resize_keeps_the_cells_inside_both_sizes_and_blanks_the_rest() {
+    fn grid_resize_blanks_every_cell_of_the_new_size() {
         let mut ui = letters();
         handle(
             &mut ui,
             redraw(vec![("grid_resize", vec![int(1), int(3), int(4)])]),
         );
-        assert_eq!(rows(&ui), ["abc", "efg", "ijk", "   "]);
-        handle(
-            &mut ui,
-            redraw(vec![("grid_resize", vec![int(1), int(5), int(2)])]),
-        );
-        assert_eq!(rows(&ui), ["abc  ", "efg  "]);
+        assert_eq!(rows(&ui), ["   ", "   ", "   ", "   "]);
     }
 
     #[test]

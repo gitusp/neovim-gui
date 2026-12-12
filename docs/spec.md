@@ -142,7 +142,7 @@ nvim は `[2, "redraw", [[name, args…], …]]` の形で通知を送る。1 �
 
 | イベント | GUI の動作 |
 |---|---|
-| `grid_resize grid width height` | grid の大きさを変える。範囲内のセルは残し、新しいセルは空白にする。 |
+| `grid_resize grid width height` | grid の大きさを変える。すべてのセルを空白と hl 0 にする。 |
 | `grid_clear grid` | すべてのセルを空白と hl 0 にする。 |
 | `grid_line grid row col_start cells wrap` | `cells` の各要素 `[text, hl_id?, repeat?]` を `col_start` から順に書く。`hl_id` がなければ、同じイベント内の直前のセルの値を使う。`repeat` がなければ 1。`wrap` は無視する。 |
 | `grid_scroll grid top bot left right rows cols` | 範囲 `[top, bot) × [left, right)` の中身を `rows` 行だけ動かす。`rows > 0` なら上へ、`rows < 0` なら下へ動かす。空いたセルは変えない。nvim が後で `grid_line` を送る。 |
@@ -158,6 +158,12 @@ nvim は `[2, "redraw", [[name, args…], …]]` の形で通知を送る。1 �
 | `flush` | `Ui::handle` が true を返す。GUI は、手元の最後の `flush` を描く ([スレッド](#スレッド-r25-r26))。 |
 
 grid の番号は `ext_multigrid` を使わないので常に 1 である。ほかのイベントは無視する。
+
+`grid_resize` は、前の中身を残さない。nvim は、`grid_resize` の後、次の `flush` までに、すべてのセルを送り直すからである。nvim の TUI も、`grid_resize` で前の中身を捨てる (v0.13.0 の `src/nvim/tui/ugrid.c` の `ugrid_resize`)。
+
+- 2026-12-12 に、Apple M2 Pro (Mac14,12)、macOS 27.0.1、Homebrew の nvim 0.13.0 で確かめた。nvim は `golden.py` の `Nvim` で `--embed --clean -n -i NONE` で起動し、GUI と同じ要求で attach した。
+- golden の 24 個のシナリオの記録と、80x24 で attach した nvim の出力を読んだ。この nvim には、`nvim_ui_try_resize`、`:set columns`、`:set lines`、`cmdheight`、タブ、分割で、大きさと配置を変えさせた。`grid_resize` は、合わせて 89 回届いた。どの回も、次の `flush` のときに、`grid_clear` も `grid_line` も書いていないセルはなかった。2 回測り、どちらも同じだった。
+- more プロンプトの間に `nvim_ui_try_resize` を送ると、`grid_clear` は届かなかった。このときも、`grid_line` が、次の `flush` までにすべてのセルを書いた。40x10 から、50x12、30x8、40x11、60x10 に変えた。各 3 回測り、12 回とも同じだった。
 
 `grid_line` と `grid_scroll` のうち、grid の外を指す部分は無視する。`grid_line` の行が grid の外なら、何も書かない。右の端を越えるセルは書かない。`grid_scroll` は、範囲のうち grid の中の部分だけを動かす。
 
