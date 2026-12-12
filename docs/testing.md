@@ -563,6 +563,7 @@ cargo test -p neovim-gui
 - 起動していない GUI でファイルを開いたときの順も、別のテストで確かめる。nvim は `-c` で、pattern が `NeovimGuiOpen` の User autocmd を定義する。autocmd は `data.paths` をバッファの行にする。テストは、`Session::start` の直後に `Open` で 2 つのパスを送る。nvim はこの要求を `-c` より前に実行するので、`open.lua` が `VimEnter` まで待たなければ、そのときには autocmd がなく、何も起こらない。行 0 と行 1 が 2 つのパスになる (R8.3、[D42](decisions.md#initlua-より先に届く要求))。
 - `call rpcnotify(0, 'bye') | qa!` を送ると、`bye` の通知が `Output::Exited` より先に届く。nvim が終わる前に書いたバイト列は、終了の知らせより先に main に届く。
 - 起動引数に `--badflag` を足すと、nvim は stdout に何も書かずに終わる。`Output::Exited` は shell の終了コード 1 を伝える。その後には何も届かない。
+- reader が待ち始める前に終わったプロセスは、別のテストで確かめる。`nvim::spawn` を通すと、shell はこの順では終わらない。テストは、`printf bye; exit 7` を実行する `/bin/sh` を、stdout を pipe にして起動する。プロセスが終わった後、`wait` する前に、pipe と pid を `read_until_exit` に渡す。`bye` が届き、エラーは返らない。その後の `wait` は終了コード 7 を返す ([D28](decisions.md#待ち始める前に終わったプロセス))。
 - `crates/app/tests/login_shell.rs` は、GUI を `run_inactive` で子プロセスとして起動する。`run_inactive` は main スレッドで動くので、子プロセスはテスト自身の実行ファイルである。`SHELL=/bin/zsh` とし、`HOME` と `ZDOTDIR` を一時ディレクトリにする。GUI の標準エラーは、一時ディレクトリのファイルに書かせる。`.zprofile` と nvim の起動引数を変えて、次の 4 つを確かめる。どれも、GUI が 10 秒以内に終わらなければ失敗とする。GUI は、nvim が返事をする前に終わると終了コード 1 で終わるので、終了コード 0 は nvim が動いたことも示す。
 	- `.zprofile` が `echo 'ようこそ'` を実行し、nvim は `-c qa!` で終わる。GUI は終了コード 0 で終わる。`echo` の行は、GUI の標準エラーに出る ([D34](decisions.md#d34-nvim-との-pipe-は-shell-の-fd-3-と-fd-4-で渡す))。
 	- `.zprofile` が `read -r _` を実行し、nvim は `-c qa!` で終わる。GUI は終了コード 0 で終わる ([D34](decisions.md#d34-nvim-との-pipe-は-shell-の-fd-3-と-fd-4-で渡す))。
