@@ -629,6 +629,11 @@ cargo test -p neovim-gui --test appkit
 	25. `0` で、カーソルを行 2、列 0 の `A` に置く。ビューの `mouseDown:` と `mouseUp:` に、`mouseEventWithType:…` で作った左ボタンの `NSEvent` を渡す。`locationInWindow` は、予約行の列 3 のセルの中央である。列 3 は、`B` の右半分の上である。`Ui::cursor` は、行 2、列 2 の `B` になる (R11.1, R11.3)。予約行のセルをそのまま送ると、nvim はカーソルを行の先頭の `A` に置くので、この条件は満たされない。nvim は、`--clean` の既定の `mouse=nvi` で動く。
 	26. `:set mouse=` を打ち、`Ui::mouse` が false になるのを待つ。行 2 の列 0 のセルの中央で、同じようにクリックする。その後に `:set mouse=a` を打ち、`Ui::mouse` が true に戻っても、`Ui::cursor` は `B` のままである (R11.2)。
 	27. `CGEventCreateScrollWheelEvent2` で、行の単位で縦に −3 の量の event を作る。この関数は整数の量しか受け取らないので、`CGEventSetDoubleValueField` で `kCGScrollWheelEventFixedPtDeltaAxis1` を −2.6 にする。`NSEvent` の `eventWithCGEvent:` で、`hasPreciseScrollingDeltas` が false で `scrollingDeltaY` が約 −2.6 の event になる。それをビューの `scrollWheel:` に渡す。`--cmd` で定義した `<ScrollWheelDown>` の対応付けは、呼ばれた回数をタイトルに書く。タイトルは `wheel 3` になる (R11.5)。
+		- event の元には、`kCGEventSourceStatePrivate` で作った `CGEventSource` を渡す。
+		- 元を渡さない event は、そのときのキーボードの状態を持つ。テスト中にほかのアプリで修飾キーを押していると、event もその修飾キーを持つ。そのとき GUI は、`<S-ScrollWheelDown>` などを送るので、`<ScrollWheelDown>` の対応付けは動かない。
+		- 元を渡さない event は、量が 0 になることもある。そのとき GUI は何も送らない。
+		- 2026-12-12 に、Apple M2 Pro (Mac14,12)、macOS 27.0.1 で確かめた。人がこの Mac を使っている間に、元を渡さない event と、private の元の event を、10 ms ごとに 400 個ずつ作った。これを 3 回測った。
+		- 元を渡さない event は、各回 400 個のうち、46 個から 81 個が修飾キーを持ち、0 個から 35 個の量が 0 だった。private の元の event は、3 回とも、修飾キーを持たず、量も 0 にならなかった。
 	28. テストは、`NSDraggingInfo` に従う小さなオブジェクトを作り、ビューの `draggingEntered:` と `performDragOperation:` に渡す。オブジェクトの `draggingPasteboard` は、`pasteboardWithUniqueName` で作った pasteboard である。
 		- pasteboard に文字列だけを書くと、`draggingEntered:` は `NSDragOperationNone` を返す (R8.6)。
 		- 一時ディレクトリの `a.txt` と `b.txt` のファイルの URL を書くと、`draggingEntered:` は `NSDragOperationCopy` を返す。`performDragOperation:` は YES を返す。
