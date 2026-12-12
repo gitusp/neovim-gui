@@ -467,16 +467,16 @@ points = [
 
 ```toml
 [[pointer]]
-name = "押したボタンのドラッグは、セルが変わるたびに送る"
+name = "押したボタンのドラッグは、届くたびに送る"
 req = ["R11.2", "R11.4"]
 calls = [
-	{ call = "press left", cell = [1, 1], mouse = true, expect = "press left" },
-	{ call = "drag left", cell = [1, 1], expect = "none" },
-	{ call = "drag left", cell = [1, 2], expect = "drag left" },
-	{ call = "release right", cell = [1, 2], expect = "none" },
-	{ call = "drag left", cell = [2, 2], expect = "drag left" },
-	{ call = "release left", cell = [2, 2], expect = "release left" },
-	{ call = "moved", cell = [2, 3], mouse = true, mousemoveevent = false, expect = "none" },
+	{ call = "press left", mouse = true, expect = "press left" },
+	{ call = "drag left", expect = "drag left" },
+	{ call = "drag left", expect = "drag left" },
+	{ call = "release right", expect = "none" },
+	{ call = "drag left", expect = "drag left" },
+	{ call = "release left", expect = "release left" },
+	{ call = "moved", mouse = true, mousemoveevent = false, expect = "none" },
 ]
 ```
 
@@ -521,7 +521,7 @@ events = [
 - `mouse` が false の `press` と `moved` は送らず、ボタンも覚えない。その後の同じボタンの `drag` と `release` も送らない。
 - 押したボタンの `press` が、`mouse` が false で来たら、送らずにそのボタンを忘れる。その後の同じボタンの `drag` と `release` も送らない。
 - `press` の後に `mouse` が false になっても、そのボタンの `drag` と `release` は送る。
-- 同じセルの `drag` と `moved` は送らない。`press`、`drag`、`release`、`moved` のどれの後でも、最後に送ったセルと比べる。
+- `press`、`drag`、`release`、`moved` のどれの後でも、`drag` と `moved` を送る。
 - 2 つのボタンを押したまま、それぞれの `drag` と `release` を送る。
 - 押したボタンの `press` がまた来たら、新しい `press` として送る。
 - `mousemoveevent` が false の `moved` は送らない。押したボタンがあっても、`moved` は送る。

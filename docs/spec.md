@@ -437,11 +437,11 @@ GUI は、マウスの操作を `nvim_input_mouse` で nvim に送る。操作�
 | `otherMouseDown:`、`otherMouseDragged:`、`otherMouseUp:` | `buttonNumber` が 2 なら `Middle`、3 なら `X1`、4 なら `X2`。ほかの番号は送らない |
 
 - `…Down:` は `Press`、`…Dragged:` は `Drag`、`…Up:` は `Release` である。
-- 送るかどうかは、`crates/core` の `mouse::Pointer` が決める ([core の公開 API](#core-の公開-api))。`Pointer` は、`Press` を送ったボタンと、最後に送った操作のセルを覚える。
+- 送るかどうかは、`crates/core` の `mouse::Pointer` が決める ([core の公開 API](#core-の公開-api))。`Pointer` は、`Press` を送ったボタンを覚える。
 - `Press` は、`Ui::mouse` が true のときだけ送る。送ったら、そのボタンを押したボタンとして覚える。押したボタンの `Press` がまた届いたら、前の `Release` が届かなかったものとして、そのボタンを忘れてから、新しい `Press` として扱う。このとき `Ui::mouse` が false なら、新しい `Press` も送らないので、そのボタンは押したボタンでなくなる。
 - `Drag` と `Release` は、押したボタンのものだけを送る。`Ui::mouse` が false になっても送る。nvim は、押したボタンを離す操作をいつも受け取る。`Release` を送ったら、そのボタンを忘れる。
 - 2 つのボタンを同時に押したときは、ボタンごとに覚える。
-- `Drag` は、ポインタの下のセルが、`Pointer` が最後に送った操作のセルと違うときだけ送る。nvim は、位置をセルの単位でしか受け取らないからである。
+- GUI は、`Drag` を、前の操作と同じセルでも送る。nvim 0.13.0 は、前の `Press`、`Drag`、`Release`、`Move` と同じセルの `Drag` と `Move` を捨てる。GUI は、最後に送ったセルを覚えない ([D68](decisions.md#同じセルの-drag-と-move))。
 - GUI は、クリックの回数を数えない。`Press` と `Release` を、操作のたびに送る。nvim は、`mousetime` の間に同じ位置で続いたクリックを、ダブルクリックとトリプルクリックにする ([D68](decisions.md#nvim-が決めること))。
 - ビューは、`acceptsFirstMouse:` で NO を返す。AppKit の既定の値である。key でないウィンドウのクリックは、ウィンドウを key にするだけで、`mouseDown:` に届かない。ほかのアプリから戻るときのクリックで、カーソルが動かない。そのクリックの `mouseUp:` が届いても、`Press` を送っていないので、`Pointer` は `Release` を送らない。
 - `rightMouseDown:` では、AppKit の既定の動作を呼ばない。既定の動作は、ビューのメニューを探す。GUI はメニューを持たない ([ウィンドウとアプリ](#ウィンドウとアプリ-r55-r6))。
@@ -449,7 +449,7 @@ GUI は、マウスの操作を `nvim_input_mouse` で nvim に送る。操作�
 
 ### ポインタの移動 (R11.4)
 
-- ボタンを押さずにポインタを動かした操作は、`Ui::mousemoveevent` と `Ui::mouse` が true のときだけ、`Move` として送る。ポインタの下のセルが、`Pointer` が最後に送った操作のセルと違うときだけ送る。
+- ボタンを押さずにポインタを動かした操作は、`Ui::mousemoveevent` と `Ui::mouse` が true のときだけ、`Move` として送る。同じセルの中の移動も送る。捨てるのは nvim である ([ボタン](#ボタン-r111-r117-r118))。
 - `Move` は、押したボタンがあっても送る。ボタンを押している間は、AppKit は `mouseMoved:` を届けず、`…Dragged:` を届ける。押したボタンがあるのに `mouseMoved:` が届くのは、そのボタンの `…Up:` が届かなかったときである ([D68](decisions.md#送るかどうかを-core-で決める))。
 - ビューは、`mouseMoved`、`activeInKeyWindow`、`inVisibleRect` を指定した `NSTrackingArea` を持つ。ウィンドウが key のときだけ、`mouseMoved:` が届く。
 - nvim 0.13.0 は、`mousemoveevent` が off でも、`Move` を `<MouseMove>` として扱う。`:help 'mousemoveevent'` は、ポインタの移動が保留中のマッピングを打ち切ることがあると書いている。nvim 0.13.0 でも、`Move` は保留中のマッピングを打ち切った。GUI がいつも `Move` を送ると、`mousemoveevent` を off にしても、マッピングが打ち切られる ([D68](decisions.md#nvim-が決めること))。
@@ -1720,7 +1720,7 @@ pub mod mouse {
 	pub struct Pointer;
 	impl Pointer {
 		pub fn new() -> Pointer;
-		pub fn sends(&mut self, event: Event, cell: (u16, u16), mouse: bool, mousemoveevent: bool) -> bool;
+		pub fn sends(&mut self, event: Event, mouse: bool, mousemoveevent: bool) -> bool;
 	}
 	pub struct Scroll;
 	impl Scroll {
@@ -1794,6 +1794,6 @@ pub mod mouse {
 - `image::piece` は、[画像の印](#画像の印-r105-r106) の文字列を読む。規則に合わない文字列には `None` を返す。`row` は r、`col` は c、`cols` は C である。
 - `image` は、AppKit、Metal、CoreText を使わないので、ゴールデンテストで確かめられる。
 - `mouse::cell` は、[位置](#位置-r113) の規則で、ポインタの位置をセルの `(row, col)` にする。`layout` は最後に描いたフレームの並びで、`size` はそのフレームの grid の `(cols, rows)` である。`cell` は、セルの幅と高さのピクセル数である。幅は、`layout` を作ったときの `cell_width` と同じにする。`x` と `y` は、セル `(0, 0)` の左上からのピクセル数で、負の値もとる。
-- `mouse::Pointer::sends` は、[ボタン](#ボタン-r111-r117-r118) と [ポインタの移動](#ポインタの移動-r114) の規則で、`cell` の位置の `event` を送るかどうかを返す。`mouse` と `mousemoveevent` には、`Ui::mouse` と `Ui::mousemoveevent` を渡す。`event` には、`Press`、`Drag`、`Release`、`Move` を渡す。`Wheel` を送るかどうかは、[ホイール](#ホイール-r115) の規則で決まるので、`Wheel` は渡さない。
+- `mouse::Pointer::sends` は、[ボタン](#ボタン-r111-r117-r118) と [ポインタの移動](#ポインタの移動-r114) の規則で、`event` を送るかどうかを返す。`mouse` と `mousemoveevent` には、`Ui::mouse` と `Ui::mousemoveevent` を渡す。`event` には、`Press`、`Drag`、`Release`、`Move` を渡す。`Wheel` を送るかどうかは、[ホイール](#ホイール-r115) の規則で決まるので、`Wheel` は渡さない。
 - `mouse::Scroll::wheel` は、1 回の `scrollWheel:` の量を受け取り、送る `Wheel` の向きと回数を返す。送るものがなければ `None` を返す。返す回数は 1 以上である。`precise` が true なら、`dx` と `dy` は、セルの幅と高さを 1 とした量である。false なら、行の数である。`began` は、`phase` が `began` かどうかである。規則は [ホイール](#ホイール-r115) にある。
 - `mouse` は、AppKit、Metal、CoreText を使わないので、ゴールデンテストで確かめられる。

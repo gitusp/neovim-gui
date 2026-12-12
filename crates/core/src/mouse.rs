@@ -62,8 +62,6 @@ pub fn cell(layout: &Layout, size: (u16, u16), cell: (u32, u32), x: i64, y: i64)
 pub struct Pointer {
     /// Whether each button's Press went out with no Release since, indexed by `Button`.
     pressed: [bool; 5],
-    /// The cell of the last event that this sent.
-    last: Option<(u16, u16)>,
 }
 
 impl Pointer {
@@ -71,33 +69,23 @@ impl Pointer {
         Pointer::default()
     }
 
-    /// Whether `event` over `cell` goes to nvim, by nvim's `mouse_on` and `mousemoveevent`.
-    pub fn sends(
-        &mut self,
-        event: Event,
-        cell: (u16, u16),
-        mouse: bool,
-        mousemoveevent: bool,
-    ) -> bool {
-        let moved = self.last != Some(cell);
-        let send = match event {
+    /// Whether `event` goes to nvim, by nvim's `mouse_on` and `mousemoveevent`. nvim itself drops
+    /// a drag or a move on the cell of the event before it.
+    pub fn sends(&mut self, event: Event, mouse: bool, mousemoveevent: bool) -> bool {
+        match event {
             // A Press of a held button means its Release never came, so the button is forgotten
             // first. The new Press goes only while nvim says `mouse_on`.
             Event::Press(button) => {
                 self.pressed[button as usize] = mouse;
                 mouse
             }
-            Event::Drag(button) => self.pressed[button as usize] && moved,
+            Event::Drag(button) => self.pressed[button as usize],
             // Goes for a held button even after `mouse_off`, since nvim always takes a held
             // button's release.
             Event::Release(button) => std::mem::take(&mut self.pressed[button as usize]),
-            Event::Move => mouse && mousemoveevent && moved,
+            Event::Move => mouse && mousemoveevent,
             Event::Wheel(_) => mouse,
-        };
-        if send {
-            self.last = Some(cell);
         }
-        send
     }
 }
 

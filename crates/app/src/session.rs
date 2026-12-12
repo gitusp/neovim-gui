@@ -111,10 +111,7 @@ impl Session {
     /// 「ボタン」, 「ポインタの移動」).
     pub fn mouse(&mut self, event: Event, cell: (u16, u16), mods: Mods) {
         let ui = &self.ui;
-        if self
-            .pointer
-            .sends(event, cell, ui.mouse(), ui.mousemoveevent())
-        {
+        if self.pointer.sends(event, ui.mouse(), ui.mousemoveevent()) {
             self.send_mouse(event, cell, mods);
         }
     }

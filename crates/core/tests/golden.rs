@@ -1461,7 +1461,6 @@ struct PointerCase {
 #[serde(deny_unknown_fields)]
 struct PointerCall {
     call: String,
-    cell: [u16; 2],
     #[serde(default)]
     mouse: bool,
     #[serde(default)]
@@ -1537,7 +1536,7 @@ fn wheel_text(wheel: Option<(Wheel, u32)>) -> String {
 }
 
 fn call_line(call: &PointerCall, got: &str) -> String {
-    format!("{} {:?} -> {got}", call.call, call.cell)
+    format!("{} -> {got}", call.call)
 }
 
 fn scroll_line(spec: &ScrollSpec, got: &str) -> String {
@@ -1582,7 +1581,6 @@ fn mouse() {
                 .calls
                 .iter()
                 .map(|k| {
-                    let cell = (k.cell[0], k.cell[1]);
                     let event = match k.call.split_once(' ') {
                         Some(("press", b)) => Event::Press(button(b)),
                         Some(("drag", b)) => Event::Drag(button(b)),
@@ -1590,7 +1588,7 @@ fn mouse() {
                         None if k.call == "moved" => Event::Move,
                         _ => panic!("unknown call {:?}", k.call),
                     };
-                    let sent = pointer.sends(event, cell, k.mouse, k.mousemoveevent);
+                    let sent = pointer.sends(event, k.mouse, k.mousemoveevent);
                     call_line(k, &pointer_text(sent.then_some(event)))
                 })
                 .collect();

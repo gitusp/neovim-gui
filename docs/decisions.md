@@ -3544,12 +3544,39 @@ terminal モードには、ほかのモードからも入れて確かめた。�
 
 ### 送るかどうかを core で決める
 
-押したボタン、最後に送ったセル、ホイールの足した値は、`crates/core` の `mouse::Pointer` と `mouse::Scroll` が持つ。`crates/app` が持つと、送るかどうかの規則を、ゴールデンテストで確かめられないからである。
+押したボタンとホイールの足した値は、`crates/core` の `mouse::Pointer` と `mouse::Scroll` が持つ。`crates/app` が持つと、送るかどうかの規則を、ゴールデンテストで確かめられないからである。
 
 - `Pointer` は、`Press` を送ったボタンについてだけ、`Drag` と `Release` を送る。`mouse_off` が届いた後も、そのボタンを離すまで送る。nvim は、押したボタンを離す操作をいつも受け取る。
 - AppKit は、key でないウィンドウのクリックを `mouseDown:` に渡さない。そのクリックの `Release` も、`Press` を送っていないので送らない。
 - `Pointer` は、押したボタンがあっても `Move` を送る。Apple の Cocoa Event Handling Guide の「Handling Mouse Events」は、mouse-moved のイベントは mouse-down から次の mouse-up までの間には起こらないと書いている。押したボタンがあるのに `mouseMoved:` が届くのは、そのボタンの `…Up:` が届かなかったときだけである。そこで `Move` を止めると、そのボタンをもう 1 回押して離すまで、`Move` を送れなくなる。
 - ホイールの量は、`Ui::mouse` が false の間は `Scroll` に渡さない。`mouse_on` が届いた後に、前の量で余分にスクロールしないためである。
+
+### 同じセルの Drag と Move
+
+GUI は、`Drag` と `Move` を、前の操作と同じセルでも送る。同じセルの `Drag` と `Move` は、nvim が捨てる。[philosophy.md の原則](philosophy.md#原則) の 1 に合わせる。
+
+2026-12-12 に、[mouse が空でも nvim は動く](#mouse-が空でも-nvim-は動く) と同じ条件で確かめた。`python3 tools/measure.py mouse` で測り直せる。
+
+- `mouse=a` と `mousemoveevent` にして、マッピングが動いた回数を数えた。各 5 回で、5 回とも同じ結果だった。
+- 右、中、4 番目、5 番目のボタンの `press` は、`<Nop>` に対応付けた。既定では、右ボタンの `press` が nvim のメニューを出すからである。
+
+| 送った操作 | 数えたマッピング | 動いた回数 |
+|---|---|---|
+| (3, 5) で左ボタンの `press`、(3, 5) の `drag` を 3 回 | `<LeftDrag>` | 0 |
+| (3, 5) で左ボタンの `press`、(3, 6)、(3, 6)、(3, 7) の `drag` | `<LeftDrag>` | 2 |
+| (4, 4) の `move` を 3 回 | `<MouseMove>` | 1 |
+| (4, 4)、(4, 5)、(4, 4) の `move` | `<MouseMove>` | 3 |
+| (4, 4) のクリック、(4, 4) の `move` | `<MouseMove>` | 0 |
+| (4, 4) の `wheel` の `down`、(4, 4) の `move` | `<MouseMove>` | 1 |
+| 右、中、4 番目、5 番目のボタンのそれぞれで、(3, 5) で `press`、(3, 5)、(3, 5)、(3, 6) の `drag` | `<RightDrag>`、`<MiddleDrag>`、`<X1Drag>`、`<X2Drag>` | どれも 1 |
+
+- nvim は、前の `press`、`drag`、`release`、`move` と同じセルの `drag` と `move` を捨てた。`wheel` のセルは、前のセルにならなかった。
+- 捨てた操作は、保留中のマッピングを打ち切らなかった。normal モードに `ab` のマッピングを作り、(4, 4) の `move`、`a`、(4, 4) の `move`、`b` の順に送ると、マッピングが動いた。2 つ目の `move` を (4, 5) にすると、`a` が append として動いた。(4, 4) のクリック、`a`、(4, 4) の `drag`、`b` の順でも、マッピングが動いた。どれも各 5 回で、5 回とも同じ結果だった。
+- nvim 0.13.0 のソースでは、`src/nvim/os/input.c` の `check_multiclick` が捨てる。362 行目から 369 行目で、ドラッグの操作のセルが前のセルと同じなら、`skip_event` を true にする。`src/nvim/keycodes.c` の 162 行目の表では、`<MouseMove>` もドラッグの操作である。
+- 同じ関数は、358 行目から 360 行目で、ホイールの操作を、前のセルを書き換える前に抜ける。
+- `nvim_input_mouse` は、`input_enqueue_mouse` から `check_multiclick` を呼ぶ。`skip_event` が true なら、入力に何も足さない。
+- 前の `Pointer` は、送った `Press`、`Drag`、`Release`、`Move` のセルを覚え、同じセルの `Drag` と `Move` を送らなかった。GUI が送らなかった操作は、どれも nvim が捨てる操作である。そのため、`Pointer` は最後に送ったセルを覚えない。
+- GUI が送る要求は増える。`Drag` は `…Dragged:` のたびに、`Move` は `mouseMoved:` のたびに送る。
 
 ### ホイールの換算
 
@@ -3569,7 +3596,9 @@ terminal モードには、ほかのモードからも入れて確かめた。�
 [D30](#d30-nvim-が自分で変えた大きさはウィンドウの大きさで戻す) の送り直す回数は、人の操作のたびに 0 に戻す。`Mouse` と `Drop` も人の操作なので、`Input` と同じく 0 に戻す ([spec.md の nvim が変えた大きさを戻す](spec.md#nvim-が変えた大きさを戻す-r65))。
 
 - マウスで選んだバッファや、ドロップで開いたファイルの modeline が大きさを変えても、GUI は送り直す。
-- `Move` も 0 に戻す。`Move` は、`mousemoveevent` が on のときに、セルが変わるたびに 1 回だけ送る。`VimResized` の autocmd との送り合いは、ポインタが別のセルに移った回数しか続かない。
+- `Move` も 0 に戻す。`Move` は、`mousemoveevent` が on のときに、`mouseMoved:` のたびに送る。`Drag` も、`…Dragged:` のたびに送る。
+- GUI は、nvim が捨てる同じセルの `Drag` と `Move` でも、0 に戻す ([同じセルの Drag と Move](#同じセルの-drag-と-move))。前は、セルが変わったときだけ 0 に戻した。
+- `VimResized` の autocmd との送り合いは、ポインタが動いている間だけ続く。ポインタが止まれば、送り合いも止まる。
 
 ### リンクを開く
 
