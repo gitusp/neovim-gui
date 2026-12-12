@@ -80,8 +80,9 @@ impl RunCursor {
 /// of the cursor's span at the scale g of a run with a reserved row, over the run's two rows
 /// (spec.md 「preedit」, 「並びの上の preedit」).
 struct Placed {
-    /// The preedit's cells, counted from 0.
-    layout: Layout,
+    /// The preedit's cells, counted from 0, and the cell of its cursor (`layout`).
+    pieces: Vec<Piece>,
+    cursor: Option<u16>,
     /// x0 − s, where s is how far the preedit moves left.
     start: f64,
     /// g × cell_width.
@@ -104,9 +105,8 @@ impl Placed {
         let cell = Cell::at(metrics, row, col).rect(false);
         let [x0, top, _, height] = run.map_or(cell, |run| run.span(metrics));
         let percent = run.map(|run| run.percent);
-        let layout = layout(&preedit.text, preedit.selected_utf16.clone());
-        let n = layout
-            .pieces
+        let (pieces, cursor) = layout(&preedit.text, preedit.selected_utf16.clone());
+        let n = pieces
             .last()
             .map_or(0, |piece| u32::from(piece.col) + u32::from(piece.width));
         let x0 = f64::from(x0);
@@ -116,7 +116,8 @@ impl Placed {
         let over = x0 + step * (f64::from(n) + 1.0) - f64::from(right);
         let shift = over.max(0.0).min(x0 - f64::from(left));
         Some(Placed {
-            layout,
+            pieces,
+            cursor,
             start: x0 - shift,
             step,
             top,
@@ -158,12 +159,8 @@ impl Piece {
     }
 }
 
-struct Layout {
-    pieces: Vec<Piece>,
-    cursor: Option<u16>,
-}
-
-fn layout(text: &str, selected_utf16: Range<usize>) -> Layout {
+/// The preedit's cells and, unless one of them is selected, the cell of its cursor.
+fn layout(text: &str, selected_utf16: Range<usize>) -> (Vec<Piece>, Option<u16>) {
     let mut pieces: Vec<Piece> = Vec::new();
     let mut col = 0u16;
     let mut end = None;
@@ -189,10 +186,7 @@ fn layout(text: &str, selected_utf16: Range<usize>) -> Layout {
         utf16 += c.len_utf16();
     }
     let selected = pieces.iter().any(|piece| piece.selected);
-    Layout {
-        pieces,
-        cursor: (!selected).then_some(end.unwrap_or(col)),
-    }
+    (pieces, (!selected).then_some(end.unwrap_or(col)))
 }
 
 /// The rect, in pixels, that firstRectForCharacterRange reports over the frame that `anchor` came
@@ -204,10 +198,7 @@ pub fn rect(preedit: Option<&Preedit>, anchor: &Anchor, metrics: &Metrics) -> [f
         let cell = Cell::at(metrics, row, col).rect(false);
         return anchor.run.map_or(cell, |run| run.span(metrics));
     };
-    placed.span(
-        0,
-        placed.percent.map_or(1, |_| placed.layout.pieces[0].width),
-    )
+    placed.span(0, placed.percent.map_or(1, |_| placed.pieces[0].width))
 }
 
 /// The preedit's instances over the frame that `anchor` came from, in the frame's order:
@@ -239,7 +230,7 @@ pub fn overlay(
     let mut instances = Vec::new();
     let mut texts = Vec::new();
     let mut lines = Vec::new();
-    for piece in &placed.layout.pieces {
+    for piece in &placed.pieces {
         let span = placed.span(piece.col, piece.width);
         if !placed.fits(span) {
             continue;
@@ -253,10 +244,10 @@ pub fn overlay(
     }
     instances.extend(texts);
     instances.extend(lines);
-    let Some(col) = placed.layout.cursor.filter(|_| !anchor.busy) else {
+    let Some(col) = placed.cursor.filter(|_| !anchor.busy) else {
         return instances;
     };
-    let piece = placed.layout.pieces.iter().find(|piece| piece.col == col);
+    let piece = placed.pieces.iter().find(|piece| piece.col == col);
     let span = placed.span(col, piece.map_or(1, |piece| piece.width));
     if !placed.fits(span) {
         return instances;
