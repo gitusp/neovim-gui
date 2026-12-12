@@ -9,7 +9,7 @@ use std::thread;
 use neovim_gui_core::image::Notification;
 use neovim_gui_core::rpc::Request;
 
-use objc2::rc::Retained;
+use objc2::rc::{Retained, autoreleasepool};
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2_core_foundation::{CFRetained, CFType, CGAffineTransform, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{
@@ -279,19 +279,23 @@ pub fn spawn(mut on_loaded: impl FnMut(Loaded) + Send + 'static) -> Loader {
     thread::spawn(move || {
         let mut gpu = None;
         for Job { id, ticket, path } in queue {
-            let (device, queue) = gpu.get_or_insert_with(|| {
-                let device = MTLCreateSystemDefaultDevice().expect("the Mac has a Metal device");
-                let queue = device
-                    .newCommandQueue()
-                    .expect("Metal makes a command queue");
-                (device, queue)
-            });
-            let result = read(&path).and_then(|decoded| {
-                let texture = texture(device, queue, &decoded)
-                    .ok_or("Metal cannot make a texture of the image")?;
-                Ok(Image {
-                    texture,
-                    natural: decoded.natural,
+            // A thread from thread::spawn has no autorelease pool (decisions.md D70).
+            let result = autoreleasepool(|_| {
+                let (device, queue) = gpu.get_or_insert_with(|| {
+                    let device =
+                        MTLCreateSystemDefaultDevice().expect("the Mac has a Metal device");
+                    let queue = device
+                        .newCommandQueue()
+                        .expect("Metal makes a command queue");
+                    (device, queue)
+                });
+                read(&path).and_then(|decoded| {
+                    let texture = texture(device, queue, &decoded)
+                        .ok_or("Metal cannot make a texture of the image")?;
+                    Ok(Image {
+                        texture,
+                        natural: decoded.natural,
+                    })
                 })
             });
             on_loaded(Loaded { id, ticket, result });

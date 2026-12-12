@@ -43,6 +43,7 @@ main は `flush` のたびには描かない。nvim は、`jobwait()` で待つ�
 - 画像のスレッドは、最初の画像を読む前に、`MTLCreateSystemDefaultDevice` で Metal の device を得て、自分の command queue を作る。
 - GPU スレッドも、同じ関数で device を得る。この関数は、同じプロセスの中では同じ device のオブジェクトを返す。そのため、画像のテクスチャは、描画と同じ device のものになる。単体テストが、これを確かめる。
 - 画像のスレッドは、mip level を作るコマンドが終わるのを待ってから、テクスチャを main に渡す。渡した後は、そのテクスチャに触れない。
+- 画像のスレッドは、1 つの load を autorelease pool の中で扱う。`thread::spawn` で作ったスレッドには pool がない。pool がないと、Metal と Foundation が autorelease したオブジェクトは解放されない ([D70](decisions.md#d70-画像のスレッドはload-ごとに-autorelease-pool-を空にする))。
 
 状態を書き換えるのは main だけである。reader とバイト列を受け渡すところだけにロックを使う。
 
@@ -261,7 +262,7 @@ enum CursorShape {
 
 ```lua
 local chan = ...
-local group = vim.api.nvim_create_augroup("neovim_gui", {})
+local group = vim.api.nvim_create_augroup("neovim_gui_cmdtype", {})
 local stack = {}
 vim.api.nvim_create_autocmd("CmdlineEnter", {
 	group = group,
@@ -279,6 +280,7 @@ vim.api.nvim_create_autocmd("CmdlineLeave", {
 })
 ```
 
+- フックの autocmd は、`neovim_gui_cmdtype` のグループに入れる。`nvim_create_augroup` は、同じ名前のグループにある autocmd を消す。init.lua は、`NeovimGuiOpen` の autocmd を `neovim_gui` のグループに入れることがある。フックが `neovim_gui` のグループを作ると、attach の前に init.lua が入れた autocmd が消える。nvim 0.13.0 で、`neovim_gui` のグループの User autocmd が、フックの後に 1 つから 0 になった (1 回)。
 - 通知は、同じ操作の `mode_change` より前に届く。`:`、`/`、`?`、`<C-o>:`、`input()` で確認した。
 - `<C-r>=` のように cmdline の中で別の cmdline に入ると、通知は内側の種類を送り、出ると外側の種類に戻す。
 - nvim は、コマンドを実行する前に `CmdlineLeave` を起こす。フックはそこで種類を空文字列にして知らせる。`mode_change` は、nvim が次に `flush` するまで届かない。その間、モード名は cmdline のままで、種類は空文字列である ([D7](decisions.md#cmdline-を出てから-mode_change-が届くまで))。
@@ -1187,6 +1189,7 @@ unload を受け取ったら、GUI はその `id` の画像を手放す。
 - 読み込み中の `id` の unload では、GUI は読み終えた画像を捨て、返事をしない。
 - GUI が持たず、読み込み中でもない `id` の unload は、無視する。
 - unload の後は、同じ `id` をまた load できる。
+- GUI は、持つ画像の数も、テクスチャの大きさの合計も制限しない。どの画像をいつ手放すかは、プラグインが決める。16384 × 16384 の画像のテクスチャは、mip level を含めて 1,376 MiB である ([D63](decisions.md#d63-画素を描く-bitmap-はcoregraphics-に確保させる))。
 
 `id` の画像は、load の後は変わらない ([D59](decisions.md#d59-gui-はimageio-が読む画像のファイルだけを読む))。
 
