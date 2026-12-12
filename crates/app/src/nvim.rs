@@ -384,7 +384,8 @@ mod tests {
                     return PathBuf::from(&*dir);
                 }
             }
-            decoder.release(decoder.messages().len());
+            let len = decoder.messages().len();
+            decoder.release(len);
         }
     }
 
@@ -441,6 +442,33 @@ mod tests {
             Some(RecvTimeoutError::Disconnected),
             "nothing follows Exited"
         );
+    }
+
+    /// kevent refuses a process that has already ended, and the reader takes that as the exit
+    /// (D28 「待ち始める前に終わったプロセス」). A test cannot make the shell that `spawn` starts
+    /// end that early, so this hands such a process to `read_until_exit` itself.
+    #[test]
+    fn a_process_that_ended_before_the_reader_waits_gives_its_bytes_and_then_its_status() {
+        let (mut stdout, child_stdout) = io::pipe().unwrap();
+        let (mut ended, child_stderr) = io::pipe().unwrap();
+        let mut child = Command::new("/bin/sh")
+            .args(["-c", "printf bye; exit 7"])
+            .stdout(child_stdout)
+            .stderr(child_stderr)
+            .spawn()
+            .unwrap();
+        // The child has the only other end of `ended` and closes it by ending. Nothing has reaped
+        // the child.
+        ended.read_to_end(&mut Vec::new()).unwrap();
+        let mut bytes = Vec::new();
+        read_until_exit(&mut stdout, child.id(), &mut |output| {
+            if let Output::Bytes(read) = output {
+                bytes.extend(read);
+            }
+        })
+        .unwrap();
+        assert_eq!(bytes, b"bye");
+        assert_eq!(child.wait().unwrap().code(), Some(7));
     }
 
     #[test]

@@ -467,23 +467,23 @@ points = [
 
 ```toml
 [[pointer]]
-name = "押したボタンのドラッグは、セルが変わるたびに送る"
+name = "押したボタンのドラッグは、届くたびに送る"
 req = ["R11.2", "R11.4"]
 calls = [
-	{ call = "press left", cell = [1, 1], mouse = true, expect = "press left" },
-	{ call = "drag left", cell = [1, 1], expect = "none" },
-	{ call = "drag left", cell = [1, 2], expect = "drag left" },
-	{ call = "release right", cell = [1, 2], expect = "none" },
-	{ call = "drag left", cell = [2, 2], expect = "drag left" },
-	{ call = "release left", cell = [2, 2], expect = "release left" },
-	{ call = "moved", cell = [2, 3], mouse = true, mousemoveevent = false, expect = "none" },
+	{ call = "press left", mouse = true, expect = "press left" },
+	{ call = "drag left", expect = "drag left" },
+	{ call = "drag left", expect = "drag left" },
+	{ call = "release right", expect = "none" },
+	{ call = "drag left", expect = "drag left" },
+	{ call = "release left", expect = "release left" },
+	{ call = "moved", mouse = true, mousemoveevent = false, expect = "none" },
 ]
 ```
 
-- `[[pointer]]` は、1 つの `Pointer::new` に、`calls` を順に渡す。
+- `[[pointer]]` は、1 つの `Pointer::new` に、`calls` を順に `sends` で渡す。
 - `call` は、`"press B"`、`"drag B"`、`"release B"`、`"moved"` のどれかである。`B` は、`left`、`right`、`middle`、`x1`、`x2` のどれかである。
 - `mouse` と `mousemoveevent` を省くと false である。`press` は `mouse` を、`moved` は両方を使う。
-- `expect` は、`"none"` か、返る `Event` を `call` と同じ書き方で書いた文字列である。`Move` は `"move"` と書く。
+- `expect` は、`sends` が false を返すなら `"none"` である。true を返すなら、渡した `Event` を `call` と同じ書き方で書いた文字列である。`Move` は `"move"` と書く。
 
 ```toml
 [[scroll]]
@@ -521,10 +521,10 @@ events = [
 - `mouse` が false の `press` と `moved` は送らず、ボタンも覚えない。その後の同じボタンの `drag` と `release` も送らない。
 - 押したボタンの `press` が、`mouse` が false で来たら、送らずにそのボタンを忘れる。その後の同じボタンの `drag` と `release` も送らない。
 - `press` の後に `mouse` が false になっても、そのボタンの `drag` と `release` は送る。
-- 同じセルの `drag` と `moved` は送らない。`press`、`drag`、`release`、`moved` のどれの後でも、最後に送ったセルと比べる。
+- `press`、`drag`、`release`、`moved` のどれの後でも、`drag` と `moved` を送る。
 - 2 つのボタンを押したまま、それぞれの `drag` と `release` を送る。
 - 押したボタンの `press` がまた来たら、新しい `press` として送る。
-- 押したボタンがある間の `moved` は送らない。`mousemoveevent` が false の `moved` も送らない。
+- `mousemoveevent` が false の `moved` は送らない。押したボタンがあっても、`moved` は送る。
 
 ## crates/app の接続テスト
 
@@ -563,6 +563,7 @@ cargo test -p neovim-gui
 - 起動していない GUI でファイルを開いたときの順も、別のテストで確かめる。nvim は `-c` で、pattern が `NeovimGuiOpen` の User autocmd を定義する。autocmd は `data.paths` をバッファの行にする。テストは、`Session::start` の直後に `Open` で 2 つのパスを送る。nvim はこの要求を `-c` より前に実行するので、`open.lua` が `VimEnter` まで待たなければ、そのときには autocmd がなく、何も起こらない。行 0 と行 1 が 2 つのパスになる (R8.3、[D42](decisions.md#initlua-より先に届く要求))。
 - `call rpcnotify(0, 'bye') | qa!` を送ると、`bye` の通知が `Output::Exited` より先に届く。nvim が終わる前に書いたバイト列は、終了の知らせより先に main に届く。
 - 起動引数に `--badflag` を足すと、nvim は stdout に何も書かずに終わる。`Output::Exited` は shell の終了コード 1 を伝える。その後には何も届かない。
+- reader が待ち始める前に終わったプロセスは、別のテストで確かめる。`nvim::spawn` を通すと、shell はこの順では終わらない。テストは、`printf bye; exit 7` を実行する `/bin/sh` を、stdout を pipe にして起動する。プロセスが終わった後、`wait` する前に、pipe と pid を `read_until_exit` に渡す。`bye` が届き、エラーは返らない。その後の `wait` は終了コード 7 を返す ([D28](decisions.md#待ち始める前に終わったプロセス))。
 - `crates/app/tests/login_shell.rs` は、GUI を `run_inactive` で子プロセスとして起動する。`run_inactive` は main スレッドで動くので、子プロセスはテスト自身の実行ファイルである。`SHELL=/bin/zsh` とし、`HOME` と `ZDOTDIR` を一時ディレクトリにする。GUI の標準エラーは、一時ディレクトリのファイルに書かせる。`.zprofile` と nvim の起動引数を変えて、次の 4 つを確かめる。どれも、GUI が 10 秒以内に終わらなければ失敗とする。GUI は、nvim が返事をする前に終わると終了コード 1 で終わるので、終了コード 0 は nvim が動いたことも示す。
 	- `.zprofile` が `echo 'ようこそ'` を実行し、nvim は `-c qa!` で終わる。GUI は終了コード 0 で終わる。`echo` の行は、GUI の標準エラーに出る ([D34](decisions.md#d34-nvim-との-pipe-は-shell-の-fd-3-と-fd-4-で渡す))。
 	- `.zprofile` が `read -r _` を実行し、nvim は `-c qa!` で終わる。GUI は終了コード 0 で終わる ([D34](decisions.md#d34-nvim-との-pipe-は-shell-の-fd-3-と-fd-4-で渡す))。
@@ -634,15 +635,23 @@ cargo test -p neovim-gui --test appkit
 		- 元を渡さない event は、量が 0 になることもある。そのとき GUI は何も送らない。
 		- 2026-12-12 に、Apple M2 Pro (Mac14,12)、macOS 27.0.1 で確かめた。人がこの Mac を使っている間に、元を渡さない event と、private の元の event を、10 ms ごとに 400 個ずつ作った。これを 3 回測った。
 		- 元を渡さない event は、各回 400 個のうち、46 個から 81 個が修飾キーを持ち、0 個から 35 個の量が 0 だった。private の元の event は、3 回とも、修飾キーを持たず、量も 0 にならなかった。
-	28. テストは、`NSDraggingInfo` に従う小さなオブジェクトを作り、ビューの `draggingEntered:` と `performDragOperation:` に渡す。オブジェクトの `draggingPasteboard` は、`pasteboardWithUniqueName` で作った pasteboard である。
-		- pasteboard に文字列だけを書くと、`draggingEntered:` は `NSDragOperationNone` を返す (R8.6)。
+	28. ビューの `mouseMoved:` に、`mouseEventWithType:…` で作った `NSEvent` を 4 つ渡す。`locationInWindow` は、行 3 の列 5、列 5、列 6、列 6 のセルの中央である。行 3 は `tail` の行である。その後に Cmd+m を送る。`--cmd` で定義した `<MouseMove>` と `<LeftDrag>` の対応付けは、呼ばれた回数を数える。`<D-m>` の対応付けは、2 つの回数をタイトルに書く。タイトルは `move 0 drag 0` になる (R11.4)。`mousemoveevent` は、`--clean` の既定の off である。nvim は入力を届いた順に扱うので、`<D-m>` が動くときには、その前に GUI が送った操作をすべて扱い終えている。
+	29. `:set mousemoveevent` を打ち、`Ui::mousemoveevent` が true になるのを待つ。同じ 4 つの `NSEvent` を `mouseMoved:` に渡し、Cmd+m を送る。タイトルは `move 2 drag 0` になる (R11.4)。`<MouseMove>` は、セルが変わるたびに 1 回動く。同じセルの 2 つ目の `Move` は、nvim が捨てる ([D68](decisions.md#同じセルの-drag-と-move))。
+	30. 行 3 の列 1 のセルの中央の `NSEvent` を、`mouseDown:` に渡す。`Ui::cursor` は、行 3、列 1 になる。その後に、`mouseDragged:` に `NSEvent` を 4 つ渡す。`locationInWindow` は、行 3 の列 1、列 2、列 2、列 1 のセルの中央である。続けて、列 1 のセルの中央の `NSEvent` を `mouseUp:` に渡し、Cmd+m を送る。タイトルは `move 2 drag 2` になる (R11.1, R11.4)。`<LeftDrag>` は、押したセルの後、セルが変わるたびに 1 回動く。`Ui::cursor` は、行 3、列 1 のままである。
+		- テストは、`Ui::cursor` が変わるのを待ってから、ドラッグを渡す。nvim は、押す操作を扱うときに、それまでに受け取った最後の操作の位置を使うからである。
+		- ドラッグは、押したセルに戻ってから離す。nvim は、ほかのセルで離す操作で、押したセルから離したセルまでを選ぶからである。対応付けがドラッグを受けていても選ぶ。visual モードでは、`<D-m>` の対応付けは動かない。
+		- 2026-12-12 に、Apple M2 Pro (Mac14,12)、macOS 27.0.1、nvim 0.13.0 で確かめた。nvim は `--embed --clean -n -i NONE` で起動し、40x10 で attach した。`mouse=a` と `mousemoveevent` にし、normal モードの `<LeftDrag>` を、呼ばれた回数を数える対応付けにした。操作は `nvim_input_mouse` で送った。各 5 回である。
+		- (3, 5) の `press` の 0.2 秒後に、(3, 5)、(3, 6)、(3, 6)、(3, 7) の `drag` と (3, 7) の `release` を、返事を待たずに続けて送った。5 回とも、visual モードになり、カーソルは (3, 7) に移った。
+		- `drag` を (3, 5)、(3, 6)、(3, 6)、(3, 5) に、`release` を (3, 5) に変えた。5 回とも、normal モードのままで、カーソルは (3, 5) に残った。対応付けは、どちらも 5 回とも 2 回動いた。
+		- `press` と (3, 5)、(3, 6)、(3, 6)、(3, 7) の `drag` を、返事を待たずに続けて送った。これを 2 度測った。カーソルは、1 度目は 5 回のうち 4 回、2 度目は 5 回とも、(3, 6) に移った。残りの 1 回は (3, 5) に移った。
+	31. テストは、`NSDraggingInfo` に従う小さなオブジェクトを作り、ビューの `draggingEntered:` と `performDragOperation:` に渡す。オブジェクトの `draggingPasteboard` は、`pasteboardWithUniqueName` で作った pasteboard である。
 		- 一時ディレクトリの `a.txt` と `b.txt` のファイルの URL を書くと、`draggingEntered:` は `NSDragOperationCopy` を返す。`performDragOperation:` は YES を返す。
 		- `performDragOperation:` の後に、pasteboard を `releaseGlobally` で手放す。
 		- `--cmd` で定義した `NeovimGuiDrop` の autocmd は、届いたパスのファイル名をつなげて、タイトルを `drop a.txt b.txt` にする (R8.5)。`NeovimGuiOpen` の autocmd は動かない。
 		- GUI は、ドロップの後に `activate` と `makeKeyAndOrderFront:` を呼ぶ。`run_inactive` のアプリは `Prohibited` なので、前面に出ない。テストは、ほかの条件と同じく `NSApp.isActive()` が false であることを確かめる。ウィンドウも key にならないので、`FocusGained` の autocmd はタイトルを変えない。
 		- タイトルが `drop a.txt b.txt` になった後に、`:` を打つ。`Ui::cmdtype` が `:` になったときも、タイトルは `drop a.txt b.txt` のままである。nvim は要求を届いた順に扱うので、`:` が出たときには、ドロップで GUI が送ったものをすべて扱い終えている。その後に `<Esc>` で normal モードに戻る。
-	29. `NSApp` の `terminate:` で、nvim が `confirm qa` の問い合わせを出し、GUI は終わらない。問い合わせの種類は `-` で生のキーを受けるので、テストは `c` のキーを `sendEvent:` で送って取り消す。
-	30. `:set nomod` で変更をなくした後、`terminate:` で nvim が終わり、GUI が終了コード 0 で終わる。
+	32. `NSApp` の `terminate:` で、nvim が `confirm qa` の問い合わせを出し、GUI は終わらない。問い合わせの種類は `-` で生のキーを受けるので、テストは `c` のキーを `sendEvent:` で送って取り消す。
+	33. `:set nomod` で変更をなくした後、`terminate:` で nvim が終わり、GUI が終了コード 0 で終わる。
 - 最後の条件より前に GUI が終わると、`atexit` の処理が終了コードを 1 にする。条件を満たさなかったときも、終了コードは 1 である。
 
 ## 手動で確認すること

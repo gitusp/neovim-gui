@@ -194,83 +194,78 @@ points = [
 ]
 
 [[pointer]]
-name = "押したボタンのドラッグは、セルが変わるたびに送る"
+name = "押したボタンのドラッグは、届くたびに送る"
 req = ["R11.2", "R11.4"]
 calls = [
-	{ call = "press left", cell = [1, 1], mouse = true, expect = "press left" },
-	{ call = "drag left", cell = [1, 1], expect = "none" },
-	{ call = "drag left", cell = [1, 2], expect = "drag left" },
-	{ call = "release right", cell = [1, 2], expect = "none" },
-	{ call = "drag left", cell = [2, 2], expect = "drag left" },
-	{ call = "release left", cell = [2, 2], expect = "release left" },
-	{ call = "moved", cell = [2, 3], mouse = true, mousemoveevent = false, expect = "none" },
+	{ call = "press left", mouse = true, expect = "press left" },
+	{ call = "drag left", expect = "drag left" },
+	{ call = "drag left", expect = "drag left" },
+	{ call = "release right", expect = "none" },
+	{ call = "drag left", expect = "drag left" },
+	{ call = "release left", expect = "release left" },
+	{ call = "moved", mouse = true, mousemoveevent = false, expect = "none" },
 ]
 
-# 送らなかった press と moved のセルは、最後に送ったセルにならない。
 [[pointer]]
 name = "mouse が false の press と moved は送らず、ボタンも覚えない"
 req = ["R11.2"]
 calls = [
-	{ call = "press left", cell = [0, 0], mouse = false, expect = "none" },
-	{ call = "drag left", cell = [0, 1], expect = "none" },
-	{ call = "release left", cell = [0, 1], expect = "none" },
-	{ call = "moved", cell = [0, 0], mouse = false, mousemoveevent = true, expect = "none" },
-	{ call = "moved", cell = [0, 0], mouse = true, mousemoveevent = true, expect = "move" },
+	{ call = "press left", mouse = false, expect = "none" },
+	{ call = "drag left", expect = "none" },
+	{ call = "release left", expect = "none" },
+	{ call = "moved", mouse = false, mousemoveevent = true, expect = "none" },
+	{ call = "moved", mouse = true, mousemoveevent = true, expect = "move" },
 ]
 
-# 最後の moved が送られるので、押したボタンは残っていない。
 [[pointer]]
 name = "押したボタンの press が mouse が false で来たら、送らずにそのボタンを忘れる"
 req = ["R11.2"]
 calls = [
-	{ call = "press left", cell = [1, 1], mouse = true, expect = "press left" },
-	{ call = "press left", cell = [1, 2], mouse = false, expect = "none" },
-	{ call = "drag left", cell = [1, 3], expect = "none" },
-	{ call = "release left", cell = [1, 3], expect = "none" },
-	{ call = "moved", cell = [1, 4], mouse = true, mousemoveevent = true, expect = "move" },
+	{ call = "press left", mouse = true, expect = "press left" },
+	{ call = "press left", mouse = false, expect = "none" },
+	{ call = "drag left", expect = "none" },
+	{ call = "release left", expect = "none" },
 ]
 
-# 2 つ目の press で、mouse が false になったことが分かる。release は、最後に送ったセルと違っても送る。
+# 2 つ目の press で、mouse が false になったことが分かる。
 [[pointer]]
 name = "press の後に mouse が false になっても、そのボタンの drag と release は送る"
 req = ["R11.2"]
 calls = [
-	{ call = "press right", cell = [0, 0], mouse = true, expect = "press right" },
-	{ call = "press left", cell = [0, 1], mouse = false, expect = "none" },
-	{ call = "drag right", cell = [0, 1], expect = "drag right" },
-	{ call = "release right", cell = [0, 2], expect = "release right" },
+	{ call = "press right", mouse = true, expect = "press right" },
+	{ call = "press left", mouse = false, expect = "none" },
+	{ call = "drag right", expect = "drag right" },
+	{ call = "release right", expect = "release right" },
 ]
 
 [[pointer]]
-name = "press、drag、release、moved のどれの後でも、同じセルの drag と moved は送らない"
+name = "press、drag、release、moved のどれの後でも、drag と moved を送る"
 req = ["R11.2", "R11.4"]
 calls = [
-	{ call = "press middle", cell = [2, 2], mouse = true, expect = "press middle" },
-	{ call = "drag middle", cell = [2, 2], expect = "none" },
-	{ call = "drag middle", cell = [2, 3], expect = "drag middle" },
-	{ call = "drag middle", cell = [2, 3], expect = "none" },
-	{ call = "release middle", cell = [2, 4], expect = "release middle" },
-	{ call = "moved", cell = [2, 4], mouse = true, mousemoveevent = true, expect = "none" },
-	{ call = "moved", cell = [3, 4], mouse = true, mousemoveevent = true, expect = "move" },
-	{ call = "moved", cell = [3, 4], mouse = true, mousemoveevent = true, expect = "none" },
-	{ call = "press x1", cell = [3, 4], mouse = true, expect = "press x1" },
-	{ call = "drag x1", cell = [3, 4], expect = "none" },
-	{ call = "release x1", cell = [3, 4], expect = "release x1" },
+	{ call = "press middle", mouse = true, expect = "press middle" },
+	{ call = "drag middle", expect = "drag middle" },
+	{ call = "drag middle", expect = "drag middle" },
+	{ call = "release middle", expect = "release middle" },
+	{ call = "moved", mouse = true, mousemoveevent = true, expect = "move" },
+	{ call = "moved", mouse = true, mousemoveevent = true, expect = "move" },
+	{ call = "press x1", mouse = true, expect = "press x1" },
+	{ call = "drag x1", expect = "drag x1" },
+	{ call = "release x1", expect = "release x1" },
 ]
 
 [[pointer]]
 name = "2 つのボタンを押したまま、それぞれの drag と release を送る"
 req = ["R11.2"]
 calls = [
-	{ call = "press left", cell = [0, 0], mouse = true, expect = "press left" },
-	{ call = "press right", cell = [0, 1], mouse = true, expect = "press right" },
-	{ call = "drag left", cell = [0, 2], expect = "drag left" },
-	{ call = "drag right", cell = [0, 3], expect = "drag right" },
-	{ call = "release left", cell = [0, 3], expect = "release left" },
-	{ call = "drag right", cell = [1, 3], expect = "drag right" },
-	{ call = "drag left", cell = [1, 4], expect = "none" },
-	{ call = "release right", cell = [1, 3], expect = "release right" },
-	{ call = "release right", cell = [1, 3], expect = "none" },
+	{ call = "press left", mouse = true, expect = "press left" },
+	{ call = "press right", mouse = true, expect = "press right" },
+	{ call = "drag left", expect = "drag left" },
+	{ call = "drag right", expect = "drag right" },
+	{ call = "release left", expect = "release left" },
+	{ call = "drag right", expect = "drag right" },
+	{ call = "drag left", expect = "none" },
+	{ call = "release right", expect = "release right" },
+	{ call = "release right", expect = "none" },
 ]
 
 # 2 つ目の press の後も、release は 1 回で足りる。
@@ -278,23 +273,23 @@ calls = [
 name = "押したボタンの press がまた来たら、新しい press として送る"
 req = ["R11.2"]
 calls = [
-	{ call = "press x2", cell = [1, 1], mouse = true, expect = "press x2" },
-	{ call = "press x2", cell = [1, 1], mouse = true, expect = "press x2" },
-	{ call = "drag x2", cell = [1, 2], expect = "drag x2" },
-	{ call = "release x2", cell = [1, 2], expect = "release x2" },
-	{ call = "release x2", cell = [1, 2], expect = "none" },
+	{ call = "press x2", mouse = true, expect = "press x2" },
+	{ call = "press x2", mouse = true, expect = "press x2" },
+	{ call = "drag x2", expect = "drag x2" },
+	{ call = "release x2", expect = "release x2" },
+	{ call = "release x2", expect = "none" },
 ]
 
 [[pointer]]
-name = "押したボタンがある間と、mousemoveevent が false の間は、moved を送らない"
+name = "mousemoveevent が false の間は moved を送らず、押したボタンがあっても moved を送る"
 req = ["R11.4"]
 calls = [
-	{ call = "moved", cell = [0, 0], mouse = true, mousemoveevent = false, expect = "none" },
-	{ call = "moved", cell = [0, 0], mouse = true, mousemoveevent = true, expect = "move" },
-	{ call = "press left", cell = [0, 1], mouse = true, expect = "press left" },
-	{ call = "moved", cell = [0, 2], mouse = true, mousemoveevent = true, expect = "none" },
-	{ call = "release left", cell = [0, 2], expect = "release left" },
-	{ call = "moved", cell = [0, 3], mouse = true, mousemoveevent = true, expect = "move" },
+	{ call = "moved", mouse = true, mousemoveevent = false, expect = "none" },
+	{ call = "moved", mouse = true, mousemoveevent = true, expect = "move" },
+	{ call = "press left", mouse = true, expect = "press left" },
+	{ call = "moved", mouse = true, mousemoveevent = true, expect = "move" },
+	{ call = "release left", expect = "release left" },
+	{ call = "moved", mouse = true, mousemoveevent = true, expect = "move" },
 ]
 
 [[scroll]]

@@ -26,8 +26,8 @@ use objc2::{
 };
 use objc2_app_kit::{
     NSApplication, NSDragOperation, NSDraggingDestination, NSDraggingInfo, NSEvent,
-    NSEventModifierFlags, NSEventType, NSPasteboard, NSPasteboardTypeString, NSPasteboardWriting,
-    NSView, NSWindow, NSWindowDidBecomeKeyNotification, NSWindowDidResignKeyNotification,
+    NSEventModifierFlags, NSEventType, NSPasteboard, NSPasteboardWriting, NSView, NSWindow,
+    NSWindowDidBecomeKeyNotification, NSWindowDidResignKeyNotification,
 };
 use objc2_core_foundation::{CFRetained, CFType, CGPoint, CGRect, CGSize};
 use objc2_core_graphics::{
@@ -61,6 +61,8 @@ const NVIM_ARGS: &[&str] = &[
     SCALE_LUA,
     "--cmd",
     "lua local n = 0 vim.keymap.set('n', '<ScrollWheelDown>', function() n = n + 1 vim.o.title = true vim.o.titlestring = 'wheel ' .. n end)",
+    "--cmd",
+    MOUSE_LUA,
     "-c",
     "call setline(1, ['10', 'x', '██'])",
     "-c",
@@ -101,6 +103,14 @@ const SCALE_LUA: &str = "lua vim.keymap.set('n', '<D-h>', function() \
     end \
     vim.cmd('normal! gg0') \
 end)";
+
+/// `<MouseMove>` and `<LeftDrag>` count their runs, and `<D-m>` writes both counts to the title.
+const MOUSE_LUA: &str = "lua local n = { move = 0, drag = 0 } \
+    vim.keymap.set('n', '<MouseMove>', function() n.move = n.move + 1 end) \
+    vim.keymap.set('n', '<LeftDrag>', function() n.drag = n.drag + 1 end) \
+    vim.keymap.set('n', '<D-m>', function() \
+        vim.o.titlestring = 'move ' .. n.move .. ' drag ' .. n.drag \
+    end)";
 
 const IMAGE_LUA: &str = "lua local function gui() \
     for _, ui in ipairs(vim.api.nvim_list_uis()) do \
@@ -575,7 +585,9 @@ fn scaled_heading(cell: (f64, f64)) {
 /// (R11.1, R11.3). Column 3 of the reserved row is over B's right half, and nvim puts the cursor
 /// on A for any cell of the reserved row. No click goes while nvim says mouse_off (R11.2). nvim
 /// takes requests in order, so such a click would have moved the cursor before mouse_on. A mouse
-/// wheel's 2.6 lines go as 3 events (R11.5). `cell` is the cell's size in points.
+/// wheel's 2.6 lines go as 3 events (R11.5). `mouseMoved:` runs `<MouseMove>` only under
+/// `mousemoveevent`, once for each change of cell (R11.4), and `mouseDragged:` runs `<LeftDrag>`
+/// once for each change of cell after the press (R11.1). `cell` is the cell's size in points.
 fn mouse(cell: (f64, f64)) {
     let center = |row: f64, col: f64| (6.0 + (col + 0.5) * cell.0, 6.0 + (row + 0.5) * cell.1);
     press(char_key('0'));
@@ -605,20 +617,69 @@ fn mouse(cell: (f64, f64)) {
     wait("<ScrollWheelDown> runs once for each of 3 events", |ui| {
         ui.title() == "wheel 3"
     });
+
+    // Row 3 holds tail. nvim takes its input in order, so <D-m> writes the counts of every event
+    // that the view passed on before it.
+    let on_tail = |kind, col| (kind, center(3.0, col));
+    let moves = [5.0, 5.0, 6.0, 6.0].map(|col| on_tail(NSEventType::MouseMoved, col));
+    mouse_events(&moves);
+    press(cmd('m'));
+    wait(
+        "mouseMoved: runs no <MouseMove> without mousemoveevent",
+        |ui| ui.title() == "move 0 drag 0",
+    );
+    type_keys(":set mousemoveevent");
+    press(RETURN);
+    wait("mousemoveevent reaches the GUI", |ui| {
+        ui.mode() == "normal" && ui.mousemoveevent()
+    });
+    mouse_events(&moves);
+    press(cmd('m'));
+    wait(
+        "mouseMoved: twice over each of 2 cells runs <MouseMove> 2 times",
+        |ui| ui.title() == "move 2 drag 0",
+    );
+
+    // nvim runs a press at the cell of the last event it has taken, so the drags go only after
+    // the press has run. The drag ends on the press's cell, because nvim selects up to a release
+    // on any other cell, even after a mapping took the drags.
+    mouse_events(&[on_tail(NSEventType::LeftMouseDown, 1.0)]);
+    wait("mouseDown: on the a of tail puts the cursor there", |ui| {
+        ui.cursor() == (3, 1)
+    });
+    mouse_events(&[
+        on_tail(NSEventType::LeftMouseDragged, 1.0),
+        on_tail(NSEventType::LeftMouseDragged, 2.0),
+        on_tail(NSEventType::LeftMouseDragged, 2.0),
+        on_tail(NSEventType::LeftMouseDragged, 1.0),
+        on_tail(NSEventType::LeftMouseUp, 1.0),
+    ]);
+    press(cmd('m'));
+    wait(
+        "mouseDragged: on the press's cell, twice on the next, and back runs <LeftDrag> 2 times",
+        |ui| ui.title() == "move 2 drag 2" && ui.cursor() == (3, 1),
+    );
 }
 
-/// Passes a left click at `point`, in points from the view's top left, to the view's mouseDown:
-/// and mouseUp:, as AppKit does in the key window.
+/// Passes a left click at `point` to the view's mouseDown: and mouseUp:.
 fn click(point: (f64, f64)) {
+    mouse_events(&[
+        (NSEventType::LeftMouseDown, point),
+        (NSEventType::LeftMouseUp, point),
+    ]);
+}
+
+/// Passes each event, at its point in points from the view's top left, to the view's method for
+/// its type, as AppKit does in the key window.
+fn mouse_events(events: &[(NSEventType, (f64, f64))]) {
     main_thread(|mtm| {
         let window = grid_window(mtm);
         let view = grid_view(mtm);
-        let from_bottom = NSPoint::new(point.0, view.bounds().size.height - point.1);
-        let location = view.convertPoint_toView(from_bottom, None);
-        let event = |kind| {
-            NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+        for &(kind, point) in events {
+            let from_bottom = NSPoint::new(point.0, view.bounds().size.height - point.1);
+            let event = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
                 kind,
-                location,
+                view.convertPoint_toView(from_bottom, None),
                 NONE,
                 NSProcessInfo::processInfo().systemUptime(),
                 window.windowNumber(),
@@ -627,10 +688,15 @@ fn click(point: (f64, f64)) {
                 1,
                 1.0,
             )
-            .expect("AppKit makes a mouse event")
-        };
-        view.mouseDown(&event(NSEventType::LeftMouseDown));
-        view.mouseUp(&event(NSEventType::LeftMouseUp));
+            .expect("AppKit makes a mouse event");
+            match kind {
+                NSEventType::LeftMouseDown => view.mouseDown(&event),
+                NSEventType::LeftMouseDragged => view.mouseDragged(&event),
+                NSEventType::LeftMouseUp => view.mouseUp(&event),
+                NSEventType::MouseMoved => view.mouseMoved(&event),
+                _ => panic!("no method for {kind:?}"),
+            }
+        }
     });
 }
 
@@ -828,20 +894,14 @@ impl Drag {
     }
 }
 
-/// Drags a string onto the view, then the files, through an NSDraggingInfo on a pasteboard of the
-/// test's own (R8.5, R8.6). The title that the caller waits for shows what reached nvim.
+/// Drags the files onto the view through an NSDraggingInfo on a pasteboard of the test's own
+/// (R8.5). The title that the caller waits for shows what reached nvim.
 fn drop_files(files: &[PathBuf]) {
-    let (string_only, entered, performed) = main_thread(|mtm| {
+    let (entered, performed) = main_thread(|mtm| {
         let view = grid_view(mtm);
         let pasteboard = NSPasteboard::pasteboardWithUniqueName();
         let drag = Drag::new(mtm, pasteboard.clone());
         let info = ProtocolObject::from_ref(&*drag);
-        pasteboard.clearContents();
-        // SAFETY: the static is AppKit's pasteboard type for a string.
-        pasteboard.setString_forType(&NSString::from_str("a.txt"), unsafe {
-            NSPasteboardTypeString
-        });
-        let string_only = view.draggingEntered(info);
         pasteboard.clearContents();
         let urls: Vec<Retained<ProtocolObject<dyn NSPasteboardWriting>>> = files
             .iter()
@@ -856,13 +916,8 @@ fn drop_files(files: &[PathBuf]) {
         // SAFETY: releaseGlobally takes no arguments and returns nothing. objc2-app-kit has no
         // binding for it.
         let () = unsafe { msg_send![&pasteboard, releaseGlobally] };
-        (string_only, entered, performed)
+        (entered, performed)
     });
-    assert_eq!(
-        string_only,
-        NSDragOperation::None,
-        "a string alone is not a drop"
-    );
     assert_eq!(entered, NSDragOperation::Copy, "file URLs are a drop");
     assert!(performed, "performDragOperation: takes the file URLs");
 }
@@ -1168,6 +1223,7 @@ fn char_key(c: char) -> Key {
         's' => (0x01, "s", NONE),
         't' => (0x11, "t", NONE),
         'u' => (0x20, "u", NONE),
+        'v' => (0x09, "v", NONE),
         'w' => (0x0D, "w", NONE),
         ' ' => (0x31, " ", NONE),
         ':' => (0x29, ":", SHIFT),

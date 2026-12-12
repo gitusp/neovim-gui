@@ -1,7 +1,6 @@
 mod msgpack;
 
 use std::borrow::Cow;
-use std::slice;
 
 pub use msgpack::{Entries, Items, Value, ValueRef};
 
@@ -22,7 +21,6 @@ pub enum Message<'a> {
     },
     Response {
         id: u32,
-        error: ValueRef<'a>,
         result: ValueRef<'a>,
     },
     Notification {
@@ -44,8 +42,7 @@ impl<'a> Message<'a> {
             },
             (4, 1) => Message::Response {
                 id: items.next()?.as_int()?,
-                error: items.next()?,
-                result: items.next()?,
+                result: items.nth(1)?,
             },
             (3, 2) => Message::Notification {
                 method: items.next()?.as_str()?,
@@ -105,16 +102,14 @@ impl Decoder {
     }
 
     /// The whole messages that are not released, in the order they came.
-    pub fn messages(&self) -> Messages<'_> {
-        Messages {
-            buf: &self.buf,
-            begins: self.begins.iter(),
-        }
+    pub fn messages(&self) -> impl DoubleEndedIterator<Item = Message<'_>> + ExactSizeIterator {
+        self.begins.iter().map(|&begin| {
+            Message::read(ValueRef(&self.buf[begin..])).expect("push keeps only messages")
+        })
     }
 
-    /// Drops the first `n` messages, or all of them when fewer are left.
+    /// Drops the first `n` messages. `n` is at most how many `messages` returns.
     pub fn release(&mut self, n: usize) {
-        let n = n.min(self.begins.len());
         let start = self.begins.get(n).copied().unwrap_or(self.value);
         self.buf.drain(..start);
         self.value -= start;
@@ -123,39 +118,6 @@ impl Decoder {
         self.begins.iter_mut().for_each(|begin| *begin -= start);
     }
 }
-
-pub struct Messages<'a> {
-    buf: &'a [u8],
-    begins: slice::Iter<'a, usize>,
-}
-
-impl<'a> Messages<'a> {
-    fn read(&self, begin: usize) -> Message<'a> {
-        Message::read(ValueRef(&self.buf[begin..])).expect("push keeps only messages")
-    }
-}
-
-impl<'a> Iterator for Messages<'a> {
-    type Item = Message<'a>;
-
-    fn next(&mut self) -> Option<Message<'a>> {
-        let &begin = self.begins.next()?;
-        Some(self.read(begin))
-    }
-
-    fn size_hint(&self) -> (usize, Option<usize>) {
-        self.begins.size_hint()
-    }
-}
-
-impl DoubleEndedIterator for Messages<'_> {
-    fn next_back(&mut self) -> Option<Self::Item> {
-        let &begin = self.begins.next_back()?;
-        Some(self.read(begin))
-    }
-}
-
-impl ExactSizeIterator for Messages<'_> {}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Request {
@@ -349,7 +311,7 @@ mod tests {
     #[derive(Debug, PartialEq)]
     enum Read {
         Request(u32, String, Value),
-        Response(u32, Value, Value),
+        Response(u32, Value),
         Notification(String, Value),
     }
 
@@ -359,9 +321,7 @@ mod tests {
                 Message::Request { id, method, params } => {
                     Read::Request(id, method.into_owned(), read(params))
                 }
-                Message::Response { id, error, result } => {
-                    Read::Response(id, read(error), read(result))
-                }
+                Message::Response { id, result } => Read::Response(id, read(result)),
                 Message::Notification { method, params } => {
                     Read::Notification(method.into_owned(), read(params))
                 }
@@ -393,7 +353,8 @@ mod tests {
         for piece in pieces {
             decoder.push(piece);
             messages.extend(decoder.messages().map(Read::from));
-            decoder.release(decoder.messages().len());
+            let len = decoder.messages().len();
+            decoder.release(len);
         }
         messages
     }
@@ -467,11 +428,7 @@ mod tests {
                 "redraw".to_owned(),
                 Value::Array(vec![Value::Array(vec![s("flush")])]),
             ),
-            Read::Response(
-                1,
-                Value::Nil,
-                Value::Array(vec![Value::Int(1), Value::Map(vec![])]),
-            ),
+            Read::Response(1, Value::Array(vec![Value::Int(1), Value::Map(vec![])])),
             Read::Request(5, "m".to_owned(), Value::Array(vec![])),
         ];
         for chunk in [1, 2, 7, bytes.len()] {
@@ -541,7 +498,7 @@ mod tests {
         let (front, rest) = fourth.split_at(2);
         decoder.push(front);
         assert_eq!(params(&decoder), [Some(2), Some(3)]);
-        decoder.release(5);
+        decoder.release(2);
         assert_eq!(params(&decoder), []);
         decoder.push(rest);
         assert_eq!(params(&decoder), [Some(4)]);
@@ -560,6 +517,10 @@ mod tests {
             (vec![0xcd, 0x01, 0x00], Value::Int(256)),
             (vec![0xce, 0x00, 0x01, 0x00, 0x00], Value::Int(65536)),
             (vec![0xcf, 0, 0, 0, 1, 0, 0, 0, 0], Value::Int(1 << 32)),
+            (
+                [&[0xcf][..], &i64::MAX.to_be_bytes()].concat(),
+                Value::Int(i64::MAX),
+            ),
             (vec![0xd0, 0x80], Value::Int(-128)),
             (vec![0xd1, 0xff, 0x7f], Value::Int(-129)),
             (vec![0xd2, 0xff, 0xff, 0x7f, 0xff], Value::Int(-32769)),
@@ -643,26 +604,6 @@ mod tests {
             read,
             [Read::Notification("m".to_owned(), Value::Array(chars))]
         );
-    }
-
-    #[test]
-    fn a_uint64_reads_as_int_up_to_i64_max_and_not_above() {
-        let uint64 = |n: u64| [&[0xcf][..], &n.to_be_bytes()].concat();
-        let bytes = [
-            &[0x93, 0x02, 0xa1, b'm', 0x94][..],
-            &uint64(i64::MAX as u64),
-            &uint64(1 << 63),
-            &uint64(u64::MAX),
-            &[0x07],
-        ]
-        .concat();
-        let mut decoder = Decoder::new();
-        decoder.push(&bytes);
-        let Some(Message::Notification { params, .. }) = decoder.messages().next() else {
-            panic!("no notification");
-        };
-        let ints: Vec<Option<i64>> = params.items().unwrap().map(ValueRef::as_int).collect();
-        assert_eq!(ints, [Some(i64::MAX), None, None, Some(7)]);
     }
 
     #[test]

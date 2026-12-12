@@ -10,7 +10,7 @@ use objc2_core_foundation::{
 };
 use objc2_core_graphics::{
     CGBitmapContextCreate, CGColorSpace, CGContext, CGImageAlphaInfo, CGImageByteOrderInfo,
-    CGLineCap, CGTextDrawingMode, kCGColorSpaceSRGB,
+    CGTextDrawingMode, kCGColorSpaceSRGB,
 };
 use objc2_core_text::{
     CTFont, CTFontDescriptor, CTFontOrientation, CTFontSymbolicTraits, CTLine, CTRun,
@@ -240,7 +240,6 @@ pub fn wave(width: u32, periods: u16, at: &Lines) -> Option<Bitmap> {
         let context = Some(context);
         CGContext::set_rgb_stroke_color(context, 1.0, 1.0, 1.0, 1.0);
         CGContext::set_line_width(context, thickness);
-        CGContext::set_line_cap(context, CGLineCap::Butt);
         let steps = (width * 4.0) as usize;
         for step in 0..=steps {
             let x = width * step as f64 / steps as f64;
@@ -319,7 +318,6 @@ pub fn diagonal(diagonal: Diagonal, width: u32, metrics: &Metrics) -> Option<Bit
         let context = Some(context);
         CGContext::set_rgb_stroke_color(context, 1.0, 1.0, 1.0, 1.0);
         CGContext::set_line_width(context, thickness);
-        CGContext::set_line_cap(context, CGLineCap::Butt);
         let reach = w + height;
         for &(left_y, right_y) in lines {
             let slope = (right_y - left_y) / w;

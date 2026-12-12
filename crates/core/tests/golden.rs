@@ -567,7 +567,8 @@ fn replay(steps: &[Vec<u8>], last: usize, chunk: Option<usize>) -> Ui {
         for msg in decoder.messages() {
             ui.handle(&msg);
         }
-        decoder.release(decoder.messages().len());
+        let len = decoder.messages().len();
+        decoder.release(len);
     };
     for bytes in &steps[..=last] {
         match chunk {
@@ -1460,7 +1461,6 @@ struct PointerCase {
 #[serde(deny_unknown_fields)]
 struct PointerCall {
     call: String,
-    cell: [u16; 2],
     #[serde(default)]
     mouse: bool,
     #[serde(default)]
@@ -1536,7 +1536,7 @@ fn wheel_text(wheel: Option<(Wheel, u32)>) -> String {
 }
 
 fn call_line(call: &PointerCall, got: &str) -> String {
-    format!("{} {:?} -> {got}", call.call, call.cell)
+    format!("{} -> {got}", call.call)
 }
 
 fn scroll_line(spec: &ScrollSpec, got: &str) -> String {
@@ -1581,15 +1581,15 @@ fn mouse() {
                 .calls
                 .iter()
                 .map(|k| {
-                    let cell = (k.cell[0], k.cell[1]);
-                    let got = match k.call.split_once(' ') {
-                        Some(("press", b)) => pointer.press(button(b), cell, k.mouse),
-                        Some(("drag", b)) => pointer.drag(button(b), cell),
-                        Some(("release", b)) => pointer.release(button(b), cell),
-                        None if k.call == "moved" => pointer.moved(cell, k.mouse, k.mousemoveevent),
+                    let event = match k.call.split_once(' ') {
+                        Some(("press", b)) => Event::Press(button(b)),
+                        Some(("drag", b)) => Event::Drag(button(b)),
+                        Some(("release", b)) => Event::Release(button(b)),
+                        None if k.call == "moved" => Event::Move,
                         _ => panic!("unknown call {:?}", k.call),
                     };
-                    call_line(k, &pointer_text(got))
+                    let sent = pointer.sends(event, k.mouse, k.mousemoveevent);
+                    call_line(k, &pointer_text(sent.then_some(event)))
                 })
                 .collect();
             lines.join("\n")

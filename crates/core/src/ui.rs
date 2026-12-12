@@ -265,7 +265,9 @@ impl Ui {
         match name {
             "grid_resize" => {
                 let [_, cols, rows] = first(call)?;
-                self.grid.resize(cols.as_int()?, rows.as_int()?);
+                let (cols, rows) = (cols.as_int()?, rows.as_int()?);
+                let cells = vec![Cell::BLANK; usize::from(cols) * usize::from(rows)];
+                self.grid = Grid { cols, rows, cells };
             }
             "grid_clear" => self.grid.cells.fill(Cell::BLANK),
             "grid_line" => {
@@ -292,9 +294,8 @@ impl Ui {
                 self.default_colors = (fg.as_int()?, bg.as_int()?, sp.as_int()?);
             }
             "hl_attr_define" => {
-                let [id, rgb_attr] = first(call)?;
+                let [id, rgb_attr, _, info] = first(call)?;
                 let id: usize = id.as_int()?;
-                let info = call.nth(1);
                 let image = group_names(info).any(|name| name == "NeovimGuiImage");
                 let attr = HlAttr {
                     scale: if image { Scale::None } else { scale(info) },
@@ -382,7 +383,7 @@ fn hl_attr(rgb_attr: Entries<'_>) -> Option<HlAttr> {
 /// The marker that hl_attr_define's `info` names: the first scale name, or else Pad when a group
 /// is NeovimGuiScalePad. Any other name, and an info of any other shape, marks nothing (spec.md
 /// 「倍率の印」).
-fn scale(info: Option<ValueRef<'_>>) -> Scale {
+fn scale(info: ValueRef<'_>) -> Scale {
     let mut pad = false;
     for name in group_names(info) {
         match marker(&name) {
@@ -394,8 +395,8 @@ fn scale(info: Option<ValueRef<'_>>) -> Scale {
     if pad { Scale::Pad } else { Scale::None }
 }
 
-fn group_names<'a>(info: Option<ValueRef<'a>>) -> impl Iterator<Item = Cow<'a, str>> {
-    info.and_then(ValueRef::items)
+fn group_names<'a>(info: ValueRef<'a>) -> impl Iterator<Item = Cow<'a, str>> {
+    info.items()
         .into_iter()
         .flatten()
         .filter_map(|item| field(item, "hi_name")?.as_str())
@@ -455,17 +456,6 @@ impl Grid {
             self.rows
         );
         &self.cells[usize::from(row) * usize::from(self.cols) + usize::from(col)]
-    }
-
-    fn resize(&mut self, cols: u16, rows: u16) {
-        let mut cells = vec![Cell::BLANK; usize::from(cols) * usize::from(rows)];
-        let keep = usize::from(cols.min(self.cols));
-        for r in 0..usize::from(rows.min(self.rows)) {
-            let old = r * usize::from(self.cols);
-            let new = r * usize::from(cols);
-            cells[new..new + keep].copy_from_slice(&self.cells[old..old + keep]);
-        }
-        *self = Grid { cols, rows, cells };
     }
 
     fn line(&mut self, row: u16, col: u16, cells: Items<'_>) -> Option<()> {
@@ -650,18 +640,13 @@ mod tests {
     }
 
     #[test]
-    fn grid_resize_keeps_the_cells_inside_both_sizes_and_blanks_the_rest() {
+    fn grid_resize_blanks_every_cell_of_the_new_size() {
         let mut ui = letters();
         handle(
             &mut ui,
             redraw(vec![("grid_resize", vec![int(1), int(3), int(4)])]),
         );
-        assert_eq!(rows(&ui), ["abc", "efg", "ijk", "   "]);
-        handle(
-            &mut ui,
-            redraw(vec![("grid_resize", vec![int(1), int(5), int(2)])]),
-        );
-        assert_eq!(rows(&ui), ["abc  ", "efg  "]);
+        assert_eq!(rows(&ui), ["   ", "   ", "   ", "   "]);
     }
 
     #[test]

@@ -93,18 +93,6 @@ pub struct Style {
     pub baseline: i32,
 }
 
-impl Style {
-    /// Regular at the font's own size, as the preedit draws (spec.md 「preedit」).
-    pub fn regular(metrics: &Metrics) -> Style {
-        Style {
-            bold: false,
-            italic: false,
-            percent: 100,
-            baseline: metrics.baseline,
-        }
-    }
-}
-
 impl Metrics {
     /// The side of the square that holds an arc's curve: half the smaller of the cell's width and
     /// height, rounded down (spec.md 「罫線」).

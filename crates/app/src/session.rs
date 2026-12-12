@@ -3,7 +3,7 @@ use std::mem;
 use neovim_gui_core::image;
 use neovim_gui_core::input::{Effect, Input};
 use neovim_gui_core::keys::Mods;
-use neovim_gui_core::mouse::{Button, Event, Pointer, Scroll};
+use neovim_gui_core::mouse::{Event, Pointer, Scroll};
 use neovim_gui_core::rpc::{Decoder, Message, Request};
 use neovim_gui_core::ui::{Ui, flushes};
 
@@ -13,14 +13,6 @@ use crate::nvim::Nvim;
 /// The commit that built the .app. `tools/bundle.py` gives it to cargo, and `cargo build` alone
 /// leaves it out (spec.md 「GUI のビルド」).
 const COMMIT: Option<&str> = option_env!("NEOVIM_GUI_COMMIT");
-
-/// What a button did: AppKit's `…Down:`, `…Dragged:`, or `…Up:` (spec.md 「ボタン」).
-#[derive(Clone, Copy)]
-pub enum Action {
-    Press,
-    Drag,
-    Release,
-}
 
 pub struct Session {
     pub nvim: Nvim,
@@ -114,23 +106,12 @@ impl Session {
         self.nvim.send(&Request::Drop(paths));
     }
 
-    /// Sends what `Pointer` makes of a button's press, drag, or release over `cell`, by the
-    /// `mouse_on` that nvim's last message left (spec.md 「送るとき」, 「ボタン」).
-    pub fn button(&mut self, action: Action, button: Button, cell: (u16, u16), mods: Mods) {
-        let event = match action {
-            Action::Press => self.pointer.press(button, cell, self.ui.mouse()),
-            Action::Drag => self.pointer.drag(button, cell),
-            Action::Release => self.pointer.release(button, cell),
-        };
-        if let Some(event) = event {
-            self.send_mouse(event, cell, mods);
-        }
-    }
-
-    /// Sends a move over `cell` when nvim asks for moves (spec.md 「ポインタの移動」).
-    pub fn moved(&mut self, cell: (u16, u16), mods: Mods) {
+    /// Sends a press, drag, release, or move over `cell` when `Pointer` lets it go, by the
+    /// `mouse_on` and the `mousemoveevent` that nvim's last message left (spec.md 「送るとき」,
+    /// 「ボタン」, 「ポインタの移動」).
+    pub fn mouse(&mut self, event: Event, cell: (u16, u16), mods: Mods) {
         let ui = &self.ui;
-        if let Some(event) = self.pointer.moved(cell, ui.mouse(), ui.mousemoveevent()) {
+        if self.pointer.sends(event, ui.mouse(), ui.mousemoveevent()) {
             self.send_mouse(event, cell, mods);
         }
     }
@@ -391,7 +372,8 @@ mod tests {
                 for msg in decoder.messages() {
                     over |= done(&msg);
                 }
-                decoder.release(decoder.messages().len());
+                let len = decoder.messages().len();
+                decoder.release(len);
             }
         }
 

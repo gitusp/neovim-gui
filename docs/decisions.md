@@ -873,6 +873,32 @@ reader は、stdout とプロセスの終了を kqueue で同時に待つ。別�
 
 nvim が起こした子プロセスは、GUI への pipe を受け継がなかった。`--embed` の nvim で、`vim.uv.spawn` に `stdio = {nil, 1, nil}` を渡して `sleep 20` を起こしても、`qa!` の後すぐに stdout の終わりが届いた (1 回)。`--headless` の nvim で同じことをすると、stdout は `sleep` が終わるまで閉じなかった (1 回)。`--embed` の nvim は、RPC に使う stdout を fd 1 から移していると見ている。これは確かめていない。そのため、テストは login shell の `.zprofile` で背景のジョブを起こす。
 
+### 待ち始める前に終わったプロセス
+
+reader がプロセスを kqueue に足すより先に、shell のプロセスが終わることがある。このとき、`kevent` は `ESRCH` で失敗する。reader は、この失敗をプロセスの終了として扱う。その時点で pipe にあるバイト列を読んで main に渡し、`wait` して終了を知らせる。失敗をエラーとして扱うと、reader は pipe にあるバイト列を読まずに終了を知らせることになる。
+
+2026-12-12 に、終わったプロセスを足したときの `kevent` の結果を測った。条件は次のとおりである。
+
+- Apple M2 Pro (Mac14,12)、macOS 27.0.1 で、Python 3.15.2 の `select.kqueue` を使った。nvim は起動していない。スクリプトはコミットしていない。
+- reader と同じく、`EVFILT_PROC` と `NOTE_EXIT` を `EV_ADD | EV_ONESHOT` で足し、event を受け取る場所は渡さなかった。
+- 足す直前に、`ps -o stat=` で子プロセスの状態を確かめた。
+- 各行を 20 回ずつ測る手順を、2 度実行した。load average は 1.3 から 1.6 だった。
+
+| 子プロセス | 足す直前の状態 | 回数 | 結果 |
+|---|---|---|---|
+| `/bin/sleep 5` | 動いている | 40 | 40 回とも足せた。event はなかった |
+| `/usr/bin/true` | 終わったが、親が `wait` していない (zombie) | 40 | 40 回とも `ESRCH` |
+| `/usr/bin/true` | 親が `wait` した後 | 40 | 40 回とも `ESRCH` |
+
+reader は、プロセスを足した後で `wait` する。そのため、GUI で起こるのは 2 行目の場合である。
+
+`nvim::spawn` を通すテストでは、この場合を起こせなかった。同じ日に、debug ビルドの reader に一時的な記録を足して数えた。記録はコミットしていない。nvim は 0.13.0 で、`--clean -n -i NONE` を付けた。login shell は zsh 5.9 である。load average は 1.0 から 1.8 だった。
+
+- 起動引数に `--badflag` を足すテストだけを、50 回実行した。nvim は stdout に何も書かずに終わる。reader は、50 回ともプロセスを足せた。足し終えたのは、shell を起動する `Command::spawn` が戻ってから、中央値 84 µs (67–612 µs) 後である。reader がプロセスの終了を知ったのは、中央値 23.1 ms (22.3–39.4 ms) 後である。
+- `crates/app` の単体テストをすべて並列に動かす実行を、20 回繰り返した。reader は、320 回の起動のすべてでプロセスを足せた。
+
+上の 50 回では、reader が足し終えてからプロセスの終了を知るまでに、22.2 ms 以上あった。`ESRCH` になるのは、shell を起動した GUI が、reader が足すまでにそれだけ遅れたときだと見ている。これは起こして確かめていない。そのため、テストは `nvim::spawn` を通さず、終わったプロセスの pipe と pid を、reader の読む関数に直接渡す。
+
 ## D29 csh と tcsh には対応しない
 
 GitHub issue #18 で、`SHELL` が `/bin/tcsh` か `/bin/csh` だと、GUI が何も示さずに終了コード 0 で終わると報告があった。login shell の `PATH` に nvim がないときも、同じように終わった。Dock から起動すると、使う人には理由が分からない。
@@ -3412,6 +3438,13 @@ GUI は、ドロップを受け付けたら、`NSApplication` の `activate` で
 - `activate` で GUI が前面に出るかも、まだ確かめていない。
 - どちらも、[testing.md の手動で確認すること](testing.md#手動で確認すること) に入れた。前面に出なければ、R8.7 を作る前に、この判断を見直す。
 
+### ドラッグの間に返す値
+
+ビューは、`draggingEntered:` だけで、受け付けるかどうかを返す。`draggingUpdated:` は持たない。
+
+- macOS 27.0 の SDK の `NSDragging.h` は、`draggingUpdated:` の宣言に、受け先が `draggingEntered:` に応えて `draggingUpdated:` に応えなければ、`draggingEntered:` の戻り値を使うと書いている。
+- `draggingUpdated:` が要るのは、ビューの中の位置で返す値を変える受け先である。GUI は、ドロップの位置を使わない。
+
 ### ドロップの位置
 
 GUI は、ドロップの位置を渡さない。issue の場面では、`:terminal` のウィンドウにカーソルがある。分割したウィンドウのどれに落としたかを、init.lua が知りたい場面が出てきたら、`data` に位置を足す。足しても、`data.paths` だけを読む autocmd は動き続ける。
@@ -3422,6 +3455,14 @@ GUI は、ファイルの URL を持たないドラッグを受け付けない�
 
 - どのアプリのドラッグがファイルの約束になるかは、まだ確かめていない。
 - macOS のスクリーンショットのサムネイルのドラッグが、ファイルの URL を持つかも、まだ確かめていない。issue の場面に近いので、[testing.md の手動で確認すること](testing.md#手動で確認すること) に入れた。
+
+ビューは、ドラッグがファイルの URL を持つかを、`draggingEntered:` では調べない。調べるのは AppKit である。
+
+- Apple の Drag and Drop Programming Topics の「Dragging Destinations」は、受け先が `NSDraggingDestination` のメッセージを受け取るのは、ドラッグの pasteboard のデータの型に合う型を登録しているときだけだと書いている。ビューが登録する型は、`NSPasteboardTypeFileURL` だけである。
+- 2026-12-12 に、Apple M2 Pro (Mac14,12)、macOS 27.0.1 で、`pasteboardWithUniqueName` の pasteboard に 10 通りの中身を書いて確かめた。pasteboard の `types` が `public.file-url` を含むかと、[spec.md のドロップ](spec.md#ドロップ-r85r87) の読み方でファイルの URL を読めるかを比べた。各 1 回である。
+- 文字列だけ、Web の URL だけ、`file:` の URL の文字列を入れた `public.url` だけ、ファイルの約束の型だけ、`NSFilePromiseProvider` だけの 5 通りは、`public.file-url` を含まず、URL も読めなかった。
+- ファイルの URL が 1 つ、ファイルの URL が 2 つ、存在しないファイルの URL、`NSFilenamesPboardType` のパスだけの 4 通りは、`public.file-url` を含み、URL も読めた。
+- URL でないバイト列を `public.file-url` の型で書いた 1 通りだけは、`public.file-url` を含むのに、URL を読めなかった。このドラッグでは、ポインタに `+` が付く。`performDragOperation:` は、URL を読めないので、何も送らずに NO を返す。
 
 ## D68 マウスは、nvim が mouse_on を送っている間だけ送る
 
@@ -3529,11 +3570,39 @@ terminal モードには、ほかのモードからも入れて確かめた。�
 
 ### 送るかどうかを core で決める
 
-押したボタン、最後に送ったセル、ホイールの足した値は、`crates/core` の `mouse::Pointer` と `mouse::Scroll` が持つ。`crates/app` が持つと、送るかどうかの規則を、ゴールデンテストで確かめられないからである。
+押したボタンとホイールの足した値は、`crates/core` の `mouse::Pointer` と `mouse::Scroll` が持つ。`crates/app` が持つと、送るかどうかの規則を、ゴールデンテストで確かめられないからである。
 
 - `Pointer` は、`Press` を送ったボタンについてだけ、`Drag` と `Release` を送る。`mouse_off` が届いた後も、そのボタンを離すまで送る。nvim は、押したボタンを離す操作をいつも受け取る。
 - AppKit は、key でないウィンドウのクリックを `mouseDown:` に渡さない。そのクリックの `Release` も、`Press` を送っていないので送らない。
+- `Pointer` は、押したボタンがあっても `Move` を送る。Apple の Cocoa Event Handling Guide の「Handling Mouse Events」は、mouse-moved のイベントは mouse-down から次の mouse-up までの間には起こらないと書いている。押したボタンがあるのに `mouseMoved:` が届くのは、そのボタンの `…Up:` が届かなかったときだけである。そこで `Move` を止めると、そのボタンをもう 1 回押して離すまで、`Move` を送れなくなる。
 - ホイールの量は、`Ui::mouse` が false の間は `Scroll` に渡さない。`mouse_on` が届いた後に、前の量で余分にスクロールしないためである。
+
+### 同じセルの Drag と Move
+
+GUI は、`Drag` と `Move` を、前の操作と同じセルでも送る。同じセルの `Drag` と `Move` は、nvim が捨てる。[philosophy.md の原則](philosophy.md#原則) の 1 に合わせる。
+
+2026-12-12 に、[mouse が空でも nvim は動く](#mouse-が空でも-nvim-は動く) と同じ条件で確かめた。`python3 tools/measure.py mouse` で測り直せる。
+
+- `mouse=a` と `mousemoveevent` にして、マッピングが動いた回数を数えた。各 5 回で、5 回とも同じ結果だった。
+- 右、中、4 番目、5 番目のボタンの `press` は、`<Nop>` に対応付けた。既定では、右ボタンの `press` が nvim のメニューを出すからである。
+
+| 送った操作 | 数えたマッピング | 動いた回数 |
+|---|---|---|
+| (3, 5) で左ボタンの `press`、(3, 5) の `drag` を 3 回 | `<LeftDrag>` | 0 |
+| (3, 5) で左ボタンの `press`、(3, 6)、(3, 6)、(3, 7) の `drag` | `<LeftDrag>` | 2 |
+| (4, 4) の `move` を 3 回 | `<MouseMove>` | 1 |
+| (4, 4)、(4, 5)、(4, 4) の `move` | `<MouseMove>` | 3 |
+| (4, 4) のクリック、(4, 4) の `move` | `<MouseMove>` | 0 |
+| (4, 4) の `wheel` の `down`、(4, 4) の `move` | `<MouseMove>` | 1 |
+| 右、中、4 番目、5 番目のボタンのそれぞれで、(3, 5) で `press`、(3, 5)、(3, 5)、(3, 6) の `drag` | `<RightDrag>`、`<MiddleDrag>`、`<X1Drag>`、`<X2Drag>` | どれも 1 |
+
+- nvim は、前の `press`、`drag`、`release`、`move` と同じセルの `drag` と `move` を捨てた。`wheel` のセルは、前のセルにならなかった。
+- 捨てた操作は、保留中のマッピングを打ち切らなかった。normal モードに `ab` のマッピングを作り、(4, 4) の `move`、`a`、(4, 4) の `move`、`b` の順に送ると、マッピングが動いた。2 つ目の `move` を (4, 5) にすると、`a` が append として動いた。(4, 4) のクリック、`a`、(4, 4) の `drag`、`b` の順でも、マッピングが動いた。どれも各 5 回で、5 回とも同じ結果だった。
+- nvim 0.13.0 のソースでは、`src/nvim/os/input.c` の `check_multiclick` が捨てる。362 行目から 369 行目で、ドラッグの操作のセルが前のセルと同じなら、`skip_event` を true にする。`src/nvim/keycodes.c` の 162 行目の表では、`<MouseMove>` もドラッグの操作である。
+- 同じ関数は、358 行目から 360 行目で、ホイールの操作を、前のセルを書き換える前に抜ける。
+- `nvim_input_mouse` は、`input_enqueue_mouse` から `check_multiclick` を呼ぶ。`skip_event` が true なら、入力に何も足さない。
+- 前の `Pointer` は、送った `Press`、`Drag`、`Release`、`Move` のセルを覚え、同じセルの `Drag` と `Move` を送らなかった。GUI が送らなかった操作は、どれも nvim が捨てる操作である。そのため、`Pointer` は最後に送ったセルを覚えない。
+- GUI が送る要求は増える。`Drag` は `…Dragged:` のたびに、`Move` は `mouseMoved:` のたびに送る。
 
 ### ホイールの換算
 
@@ -3553,7 +3622,9 @@ terminal モードには、ほかのモードからも入れて確かめた。�
 [D30](#d30-nvim-が自分で変えた大きさはウィンドウの大きさで戻す) の送り直す回数は、人の操作のたびに 0 に戻す。`Mouse` と `Drop` も人の操作なので、`Input` と同じく 0 に戻す ([spec.md の nvim が変えた大きさを戻す](spec.md#nvim-が変えた大きさを戻す-r65))。
 
 - マウスで選んだバッファや、ドロップで開いたファイルの modeline が大きさを変えても、GUI は送り直す。
-- `Move` も 0 に戻す。`Move` は、`mousemoveevent` が on のときに、セルが変わるたびに 1 回だけ送る。`VimResized` の autocmd との送り合いは、ポインタが別のセルに移った回数しか続かない。
+- `Move` も 0 に戻す。`Move` は、`mousemoveevent` が on のときに、`mouseMoved:` のたびに送る。`Drag` も、`…Dragged:` のたびに送る。
+- GUI は、nvim が捨てる同じセルの `Drag` と `Move` でも、0 に戻す ([同じセルの Drag と Move](#同じセルの-drag-と-move))。前は、セルが変わったときだけ 0 に戻した。
+- `VimResized` の autocmd との送り合いは、ポインタが動いている間だけ続く。ポインタが止まれば、送り合いも止まる。
 
 ### リンクを開く
 

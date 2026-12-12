@@ -469,6 +469,39 @@ MOUSE_CASES = [
      for mode, keys in [("normal", ""), ("insert", "i")]
      for cell in [(2, 0), (2, 1), (2, 2), (2, 3), (1, 0), (1, 2), (2, 4)]]
 
+
+def counted(key, more=""):
+    return ("vim.o.mouse = 'a'; vim.o.mousemoveevent = true; vim.g.hit = 0; " + more
+            + f"vim.keymap.set('n', '{key}', function() vim.g.hit = vim.g.hit + 1 end)")
+
+
+def at(button, action, row, col):
+    return (button, action, "", 0, row, col)
+
+
+# A drag or a move on the cell of the press, drag, release, or move before it. g:hit counts the runs of the mapping.
+MOVE = at("move", "", 4, 4)
+MOUSE_AB_MOVES = MOUSE_AB + "; vim.o.mousemoveevent = true"
+MOUSE_CASES += [
+    ("<LeftDrag> counted, press (3, 5), drag (3, 5) three times", counted("<LeftDrag>"), "",
+     [at("left", "press", 3, 5)] + [at("left", "drag", 3, 5)] * 3),
+    ("<LeftDrag> counted, press (3, 5), drag (3, 6) (3, 6) (3, 7)", counted("<LeftDrag>"), "",
+     [at("left", "press", 3, 5), at("left", "drag", 3, 6), at("left", "drag", 3, 6), at("left", "drag", 3, 7)]),
+    ("<MouseMove> counted, move (4, 4) three times", counted("<MouseMove>"), "", [MOVE] * 3),
+    ("<MouseMove> counted, move (4, 4) (4, 5) (4, 4)", counted("<MouseMove>"), "", [MOVE, at("move", "", 4, 5), MOVE]),
+    ("<MouseMove> counted, click (4, 4), move (4, 4)", counted("<MouseMove>"), "", click(4, 4) + [MOVE]),
+    ("<MouseMove> counted, wheel down at (4, 4), move (4, 4)", counted("<MouseMove>"), "",
+     [at("wheel", "down", 4, 4), MOVE]),
+    ("ab mapped, move (4, 4), a, move (4, 4), then b", MOUSE_AB_MOVES, "", [MOVE, ("input", "a"), MOVE, ("input", "b")]),
+    ("ab mapped, move (4, 4), a, move (4, 5), then b", MOUSE_AB_MOVES, "",
+     [MOVE, ("input", "a"), at("move", "", 4, 5), ("input", "b")]),
+    ("ab mapped, click (4, 4), a, drag (4, 4), then b", MOUSE_AB_MOVES, "",
+     click(4, 4) + [("input", "a"), at("left", "drag", 4, 4), ("input", "b")]),
+] + [(f"<{key}Mouse> a no-op, <{key}Drag> counted, press (3, 5), drag (3, 5) (3, 5) (3, 6)",
+      counted(f"<{key}Drag>", f"vim.keymap.set('n', '<{key}Mouse>', '<Nop>'); "), "",
+      [at(key.lower(), "press", 3, 5)] + [at(key.lower(), "drag", 3, 5)] * 2 + [at(key.lower(), "drag", 3, 6)])
+     for key in ["Right", "Middle", "X1", "X2"]]
+
 MOUSE_SESSION = [
     ("vim.o.mouse = ''", None), ("vim.o.mouse = 'a'", None), ("vim.o.mouse = 'n'", None), (None, "i"),
     (None, "<Esc>"), (None, ":"), (None, "<Esc>"), ("vim.o.mouse = 'nvi'; vim.cmd.terminal('cat')", None),

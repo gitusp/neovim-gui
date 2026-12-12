@@ -1,6 +1,6 @@
 use neovim_gui_core::input::KeyDown;
 use neovim_gui_core::keys::{KeyEvent, Mods};
-use neovim_gui_core::mouse::Button;
+use neovim_gui_core::mouse::{Button, Event};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObjectProtocol, ProtocolObject, Sel};
 use objc2::{AnyThread, ClassType, MainThreadMarker, MainThreadOnly, define_class, msg_send};
@@ -18,7 +18,6 @@ use objc2_foundation::{
 use objc2_metal::MTLPixelFormat;
 use objc2_quartz_core::{CALayer, CAMetalLayer};
 
-use crate::session::Action;
 use crate::{run_effects, with_app};
 
 define_class!(
@@ -91,19 +90,19 @@ define_class!(
         // SAFETY: the signature matches mouseDown:.
         #[unsafe(method(mouseDown:))]
         fn mouse_down(&self, event: &NSEvent) {
-            self.take_button(event, Action::Press, Button::Left);
+            self.take_mouse(event, Event::Press(Button::Left));
         }
 
         // SAFETY: the signature matches mouseDragged:.
         #[unsafe(method(mouseDragged:))]
         fn mouse_dragged(&self, event: &NSEvent) {
-            self.take_button(event, Action::Drag, Button::Left);
+            self.take_mouse(event, Event::Drag(Button::Left));
         }
 
         // SAFETY: the signature matches mouseUp:.
         #[unsafe(method(mouseUp:))]
         fn mouse_up(&self, event: &NSEvent) {
-            self.take_button(event, Action::Release, Button::Left);
+            self.take_mouse(event, Event::Release(Button::Left));
         }
 
         /// Never calls AppKit's default, which looks for the view's menu. The GUI has none
@@ -111,50 +110,44 @@ define_class!(
         // SAFETY: the signature matches rightMouseDown:.
         #[unsafe(method(rightMouseDown:))]
         fn right_mouse_down(&self, event: &NSEvent) {
-            self.take_button(event, Action::Press, Button::Right);
+            self.take_mouse(event, Event::Press(Button::Right));
         }
 
         // SAFETY: the signature matches rightMouseDragged:.
         #[unsafe(method(rightMouseDragged:))]
         fn right_mouse_dragged(&self, event: &NSEvent) {
-            self.take_button(event, Action::Drag, Button::Right);
+            self.take_mouse(event, Event::Drag(Button::Right));
         }
 
         // SAFETY: the signature matches rightMouseUp:.
         #[unsafe(method(rightMouseUp:))]
         fn right_mouse_up(&self, event: &NSEvent) {
-            self.take_button(event, Action::Release, Button::Right);
+            self.take_mouse(event, Event::Release(Button::Right));
         }
 
         // SAFETY: the signature matches otherMouseDown:.
         #[unsafe(method(otherMouseDown:))]
         fn other_mouse_down(&self, event: &NSEvent) {
-            self.take_other(event, Action::Press);
+            self.take_other(event, Event::Press);
         }
 
         // SAFETY: the signature matches otherMouseDragged:.
         #[unsafe(method(otherMouseDragged:))]
         fn other_mouse_dragged(&self, event: &NSEvent) {
-            self.take_other(event, Action::Drag);
+            self.take_other(event, Event::Drag);
         }
 
         // SAFETY: the signature matches otherMouseUp:.
         #[unsafe(method(otherMouseUp:))]
         fn other_mouse_up(&self, event: &NSEvent) {
-            self.take_other(event, Action::Release);
+            self.take_other(event, Event::Release);
         }
 
         /// The tracking area sends this only while the window is key (spec.md 「ポインタの移動」).
         // SAFETY: the signature matches mouseMoved:.
         #[unsafe(method(mouseMoved:))]
         fn mouse_moved(&self, event: &NSEvent) {
-            let point = self.point(event);
-            let mods = mods(event.modifierFlags());
-            with_app(|app| {
-                if let Some(cell) = app.pointer_cell(point) {
-                    app.session.moved(cell, mods);
-                }
-            });
+            self.take_mouse(event, Event::Move);
         }
 
         /// Comes whether the window is key or not (spec.md 「ホイール」).
@@ -267,14 +260,11 @@ define_class!(
     /// Files dropped on the window, whose paths go to nvim (spec.md 「ドロップ」).
     // SAFETY: each method's signature matches the protocol.
     unsafe impl NSDraggingDestination for GridView {
+        /// AppKit sends this only for a drag that holds a file URL, the one type the view
+        /// registers (R8.6).
         #[unsafe(method(draggingEntered:))]
-        fn dragging_entered(&self, sender: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
-            drag_operation(sender)
-        }
-
-        #[unsafe(method(draggingUpdated:))]
-        fn dragging_updated(&self, sender: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
-            drag_operation(sender)
+        fn dragging_entered(&self, _sender: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
+            NSDragOperation::Copy
         }
 
         #[unsafe(method(performDragOperation:))]
@@ -348,27 +338,27 @@ impl GridView {
         self.convertPoint_fromView(event.locationInWindow(), None)
     }
 
-    /// The …Down:, …Dragged:, and …Up: procedure (spec.md 「ボタン」).
-    fn take_button(&self, event: &NSEvent, action: Action, button: Button) {
+    /// The …Down:, …Dragged:, …Up:, and mouseMoved: procedure (spec.md 「ボタン」, 「ポインタの移動」).
+    fn take_mouse(&self, event: &NSEvent, mouse: Event) {
         let point = self.point(event);
         let mods = mods(event.modifierFlags());
         with_app(|app| {
             if let Some(cell) = app.pointer_cell(point) {
-                app.session.button(action, button, cell, mods);
+                app.session.mouse(mouse, cell, mods);
             }
         });
     }
 
     /// Buttons 2, 3, and 4 are the middle button and the two side buttons. The GUI sends no
     /// other (spec.md 「ボタン」).
-    fn take_other(&self, event: &NSEvent, action: Action) {
+    fn take_other(&self, event: &NSEvent, action: fn(Button) -> Event) {
         let button = match event.buttonNumber() {
             2 => Button::Middle,
             3 => Button::X1,
             4 => Button::X2,
             _ => return,
         };
-        self.take_button(event, action, button);
+        self.take_mouse(event, action(button));
     }
 
     /// The performDragOperation: procedure (R8.5, R8.7). The window becoming key calls the
@@ -437,15 +427,6 @@ fn file_paths(sender: &ProtocolObject<dyn NSDraggingInfo>) -> Vec<String> {
         .filter_map(|url| url.path())
         .map(|path| path.to_string())
         .collect()
-}
-
-/// Copy while the drag holds a file URL, and None for any other drag (R8.6).
-fn drag_operation(sender: &ProtocolObject<dyn NSDraggingInfo>) -> NSDragOperation {
-    if file_paths(sender).is_empty() {
-        NSDragOperation::None
-    } else {
-        NSDragOperation::Copy
-    }
 }
 
 /// The text of the NSString or NSAttributedString that an input method passes.

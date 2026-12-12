@@ -379,10 +379,7 @@ class Replay:
                         handler(*args)
 
     def on_grid_resize(self, grid, width, height):
-        self.cells = [
-            [self.cells[r][c] if r < self.rows and c < self.cols else (" ", 0) for c in range(width)]
-            for r in range(height)
-        ]
+        self.cells = [[(" ", 0)] * width for _ in range(height)]
         self.cols, self.rows = width, height
 
     def on_grid_clear(self, grid):

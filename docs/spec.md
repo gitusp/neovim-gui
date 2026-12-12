@@ -50,7 +50,7 @@ main は `flush` のたびには描かない。nvim は、`jobwait()` で待つ�
 
 GUI は、nvim のプロセスが終わったら終了する (R1.4)。nvim のプロセスとは、GUI が起動した shell のプロセスである。shell は nvim を `exec` するので、同じプロセスが nvim になる。GUI は stdout の終わりを待たない。login shell の設定が起こした背景のジョブは、nvim の stdout になる pipe を fd 4 として受け継ぐ。そのため、nvim が終わっても stdout が閉じないことがある ([D28](decisions.md#d28-gui-は-nvim-のプロセスが終わったら終わる))。
 
-reader は kqueue で、stdout に読めるバイト列があることと、nvim のプロセスが終わったことを待つ。プロセスが終わったら、reader はその時点で pipe にあるバイト列を読んで main に渡し、それから終了を main に知らせる。stdout の終わりを先に読んだときは、プロセスが終わるのを待ってから知らせる。どちらの場合も、終了の知らせは 1 回だけ届き、その後に届くものはない。終了の知らせは、プロセスの終了状態を持つ。main は終了の知らせを受けたら、GUI を終了する。`GetApiInfo` の返事が届いていれば、GUI の終了コードは、nvim の終了コードに関係なく 0 である。返事が届く前に終わったときは、[起動できないとき](#起動できないとき-r19) の扱いで終わる。
+reader は kqueue で、stdout に読めるバイト列があることと、nvim のプロセスが終わったことを待つ。プロセスが終わったら、reader はその時点で pipe にあるバイト列を読んで main に渡し、それから終了を main に知らせる。reader が待ち始める前にプロセスが終わっていたときも、同じ順で扱う ([D28](decisions.md#待ち始める前に終わったプロセス))。stdout の終わりを先に読んだときは、プロセスが終わるのを待ってから知らせる。どちらの場合も、終了の知らせは 1 回だけ届き、その後に届くものはない。終了の知らせは、プロセスの終了状態を持つ。main は終了の知らせを受けたら、GUI を終了する。`GetApiInfo` の返事が届いていれば、GUI の終了コードは、nvim の終了コードに関係なく 0 である。返事が届く前に終わったときは、[起動できないとき](#起動できないとき-r19) の扱いで終わる。
 
 ### 起動の順序 (R1.1, R1.2, R1.8, R1.9, R4.7)
 
@@ -142,7 +142,7 @@ nvim は `[2, "redraw", [[name, args…], …]]` の形で通知を送る。1 �
 
 | イベント | GUI の動作 |
 |---|---|
-| `grid_resize grid width height` | grid の大きさを変える。範囲内のセルは残し、新しいセルは空白にする。 |
+| `grid_resize grid width height` | grid の大きさを変える。すべてのセルを空白と hl 0 にする。 |
 | `grid_clear grid` | すべてのセルを空白と hl 0 にする。 |
 | `grid_line grid row col_start cells wrap` | `cells` の各要素 `[text, hl_id?, repeat?]` を `col_start` から順に書く。`hl_id` がなければ、同じイベント内の直前のセルの値を使う。`repeat` がなければ 1。`wrap` は無視する。 |
 | `grid_scroll grid top bot left right rows cols` | 範囲 `[top, bot) × [left, right)` の中身を `rows` 行だけ動かす。`rows > 0` なら上へ、`rows < 0` なら下へ動かす。空いたセルは変えない。nvim が後で `grid_line` を送る。 |
@@ -158,6 +158,12 @@ nvim は `[2, "redraw", [[name, args…], …]]` の形で通知を送る。1 �
 | `flush` | `Ui::handle` が true を返す。GUI は、手元の最後の `flush` を描く ([スレッド](#スレッド-r25-r26))。 |
 
 grid の番号は `ext_multigrid` を使わないので常に 1 である。ほかのイベントは無視する。
+
+`grid_resize` は、前の中身を残さない。nvim は、`grid_resize` の後、次の `flush` までに、すべてのセルを送り直すからである。nvim の TUI も、`grid_resize` で前の中身を捨てる (v0.13.0 の `src/nvim/tui/ugrid.c` の `ugrid_resize`)。
+
+- 2026-12-12 に、Apple M2 Pro (Mac14,12)、macOS 27.0.1、Homebrew の nvim 0.13.0 で確かめた。nvim は `golden.py` の `Nvim` で `--embed --clean -n -i NONE` で起動し、GUI と同じ要求で attach した。
+- golden の 24 個のシナリオの記録と、80x24 で attach した nvim の出力を読んだ。この nvim には、`nvim_ui_try_resize`、`:set columns`、`:set lines`、`cmdheight`、タブ、分割で、大きさと配置を変えさせた。`grid_resize` は、合わせて 89 回届いた。どの回も、次の `flush` のときに、`grid_clear` も `grid_line` も書いていないセルはなかった。2 回測り、どちらも同じだった。
+- more プロンプトの間に `nvim_ui_try_resize` を送ると、`grid_clear` は届かなかった。このときも、`grid_line` が、次の `flush` までにすべてのセルを書いた。40x10 から、50x12、30x8、40x11、60x10 に変えた。各 3 回測り、12 回とも同じだった。
 
 `grid_line` と `grid_scroll` のうち、grid の外を指す部分は無視する。`grid_line` の行が grid の外なら、何も書かない。右の端を越えるセルは書かない。`grid_scroll` は、範囲のうち grid の中の部分だけを動かす。
 
@@ -431,11 +437,11 @@ GUI は、マウスの操作を `nvim_input_mouse` で nvim に送る。操作�
 | `otherMouseDown:`、`otherMouseDragged:`、`otherMouseUp:` | `buttonNumber` が 2 なら `Middle`、3 なら `X1`、4 なら `X2`。ほかの番号は送らない |
 
 - `…Down:` は `Press`、`…Dragged:` は `Drag`、`…Up:` は `Release` である。
-- 送るかどうかは、`crates/core` の `mouse::Pointer` が決める ([core の公開 API](#core-の公開-api))。`Pointer` は、`Press` を送ったボタンと、最後に送った操作のセルを覚える。
+- 送るかどうかは、`crates/core` の `mouse::Pointer` が決める ([core の公開 API](#core-の公開-api))。`Pointer` は、`Press` を送ったボタンを覚える。
 - `Press` は、`Ui::mouse` が true のときだけ送る。送ったら、そのボタンを押したボタンとして覚える。押したボタンの `Press` がまた届いたら、前の `Release` が届かなかったものとして、そのボタンを忘れてから、新しい `Press` として扱う。このとき `Ui::mouse` が false なら、新しい `Press` も送らないので、そのボタンは押したボタンでなくなる。
 - `Drag` と `Release` は、押したボタンのものだけを送る。`Ui::mouse` が false になっても送る。nvim は、押したボタンを離す操作をいつも受け取る。`Release` を送ったら、そのボタンを忘れる。
 - 2 つのボタンを同時に押したときは、ボタンごとに覚える。
-- `Drag` は、ポインタの下のセルが、`Pointer` が最後に送った操作のセルと違うときだけ送る。nvim は、位置をセルの単位でしか受け取らないからである。
+- GUI は、`Drag` を、前の操作と同じセルでも送る。nvim 0.13.0 は、前の `Press`、`Drag`、`Release`、`Move` と同じセルの `Drag` と `Move` を捨てる。GUI は、最後に送ったセルを覚えない ([D68](decisions.md#同じセルの-drag-と-move))。
 - GUI は、クリックの回数を数えない。`Press` と `Release` を、操作のたびに送る。nvim は、`mousetime` の間に同じ位置で続いたクリックを、ダブルクリックとトリプルクリックにする ([D68](decisions.md#nvim-が決めること))。
 - ビューは、`acceptsFirstMouse:` で NO を返す。AppKit の既定の値である。key でないウィンドウのクリックは、ウィンドウを key にするだけで、`mouseDown:` に届かない。ほかのアプリから戻るときのクリックで、カーソルが動かない。そのクリックの `mouseUp:` が届いても、`Press` を送っていないので、`Pointer` は `Release` を送らない。
 - `rightMouseDown:` では、AppKit の既定の動作を呼ばない。既定の動作は、ビューのメニューを探す。GUI はメニューを持たない ([ウィンドウとアプリ](#ウィンドウとアプリ-r55-r6))。
@@ -443,7 +449,8 @@ GUI は、マウスの操作を `nvim_input_mouse` で nvim に送る。操作�
 
 ### ポインタの移動 (R11.4)
 
-- ボタンを押さずにポインタを動かした操作は、`Ui::mousemoveevent` と `Ui::mouse` が true のときだけ、`Move` として送る。ポインタの下のセルが、`Pointer` が最後に送った操作のセルと違うときだけ送る。押したボタンがあれば、`Move` は送らない。
+- ボタンを押さずにポインタを動かした操作は、`Ui::mousemoveevent` と `Ui::mouse` が true のときだけ、`Move` として送る。同じセルの中の移動も送る。捨てるのは nvim である ([ボタン](#ボタン-r111-r117-r118))。
+- `Move` は、押したボタンがあっても送る。ボタンを押している間は、AppKit は `mouseMoved:` を届けず、`…Dragged:` を届ける。押したボタンがあるのに `mouseMoved:` が届くのは、そのボタンの `…Up:` が届かなかったときである ([D68](decisions.md#送るかどうかを-core-で決める))。
 - ビューは、`mouseMoved`、`activeInKeyWindow`、`inVisibleRect` を指定した `NSTrackingArea` を持つ。ウィンドウが key のときだけ、`mouseMoved:` が届く。
 - nvim 0.13.0 は、`mousemoveevent` が off でも、`Move` を `<MouseMove>` として扱う。`:help 'mousemoveevent'` は、ポインタの移動が保留中のマッピングを打ち切ることがあると書いている。nvim 0.13.0 でも、`Move` は保留中のマッピングを打ち切った。GUI がいつも `Move` を送ると、`mousemoveevent` を off にしても、マッピングが打ち切られる ([D68](decisions.md#nvim-が決めること))。
 
@@ -804,7 +811,7 @@ U+2500 から U+257F の 128 文字を、この文書では罫線と呼ぶ。罫
 - カーソルのセルの preedit の文字が 2 セルなら、`Block` と `Horizontal` は 2 セル分の幅にする。
 - `Block` では、カーソルのセルの preedit の文字を、カーソルの前景色で描き直す。
 - preedit の右隣のカーソルは 1 セル分の幅にする。その下の grid の文字は描き直さないので、`Block` はその文字を隠す。
-- 最後に描いたフレームのカーソルが grid の外なら、preedit は描かない。preedit のカーソルは、grid の右端を超えるときと、`Ui::busy` が true のときは描かない。
+- 最後に描いたフレームのカーソルが grid の外なら、preedit は描かない。preedit のカーソルは、grid の右端を超えるときと、`Ui::busy` が true のときは描かない。右端を超えるかは、カーソルの形ではなく、カーソルのセルの preedit の文字が使うセルで決める。たとえば、2 セルの文字の 2 セル目が右端を超えるなら、`Vertical` も描かない。
 - 「今のカーソルの形」と `Ui::busy` は、最後に描いたフレームの値である。
 - preedit が変わったら、`flush` を待たずに、最後に作ったインスタンスの列に preedit を足して描き直す。
 - ただし、`insertText` の確定で preedit が消えたときは描き直さない。確定した文字列は、nvim の次の `flush` で grid に入る。描き直すと、preedit も確定した文字列もないフレームが、それまで見える ([D24](decisions.md#d24-確定した-preedit-は次の-flush-まで描く))。
@@ -1461,9 +1468,10 @@ vim.api.nvim_create_autocmd("User", {
 
 - ビューは、`registerForDraggedTypes:` で `NSPasteboardTypeFileURL` を登録する。
 - GUI は、ファイルの URL を、pasteboard の `readObjectsForClasses:options:` に `NSURL` と `NSPasteboardURLReadingFileURLsOnlyKey` を渡して読む。
-- `draggingEntered:` と `draggingUpdated:` は、ファイルの URL を 1 つ以上読めれば `NSDragOperationCopy` を返し、読めなければ `NSDragOperationNone` を返す (R8.6)。
+- AppKit は、登録した型を pasteboard が持つドラッグだけを、ビューに届ける。`draggingEntered:` は、いつも `NSDragOperationCopy` を返す (R8.6)。
+- ビューは、`draggingUpdated:` を持たない。AppKit は、ドラッグがビューの上にある間、`draggingEntered:` の値を使う ([D67](decisions.md#ドラッグの間に返す値))。
 - ディレクトリも受け付ける。Finder から開くときと違い、ドロップのディレクトリは、宣言しなくても届く。
-- ファイルの URL を持たないドラッグ アンド ドロップは受け付けない。文字列、Web の URL、ファイルの約束 (`NSFilePromiseReceiver`) がこれに当たる。ファイルの約束を受け取るには、GUI がファイルを書くディレクトリを決めることになる ([D67](decisions.md#ファイルの-url-を持たないドラッグ))。
+- ファイルの URL を持たないドラッグ アンド ドロップは受け付けない。文字列、Web の URL、ファイルの約束 (`NSFilePromiseReceiver`) がこれに当たる。AppKit は、これらのドラッグをビューに届けない。ファイルの約束を受け取るには、GUI がファイルを書くディレクトリを決めることになる ([D67](decisions.md#ファイルの-url-を持たないドラッグ))。
 - `performDragOperation:` は、ファイルの URL の `path` を、pasteboard の順に集める。`Drop(paths)` を 1 回送り、YES を返す。1 回のドロップの複数のファイルは、1 つの `Drop` になる。ファイルの URL を 1 つも読めなければ、何も送らずに NO を返す。
 - `Drop` を送った後、GUI は、`NSApplication` の `activate` でアプリを前面に出し、`makeKeyAndOrderFront:` でウィンドウを key にする (R8.7)。前面に出せば、ドロップの直後にキーを打てる。`activate` で前面に出るかは、まだ実機で確かめていない ([D67](decisions.md#前面に出す))。
 - `run_inactive` で動かすときも、同じく呼ぶ。`run_inactive` のアプリは、activation policy が `Prohibited` なので、macOS が前面に出さない ([testing.md の AppKit テスト](testing.md#cratesapp-の-appkit-テスト))。
@@ -1525,22 +1533,16 @@ pub mod rpc {
 	}
 	pub enum Message<'a> {
 		Request { id: u32, method: Cow<'a, str>, params: ValueRef<'a> },
-		Response { id: u32, error: ValueRef<'a>, result: ValueRef<'a> },
+		Response { id: u32, result: ValueRef<'a> },
 		Notification { method: Cow<'a, str>, params: ValueRef<'a> },
 	}
 	pub struct Decoder;
 	impl Decoder {
 		pub fn new() -> Decoder;
 		pub fn push(&mut self, bytes: &[u8]);
-		pub fn messages(&self) -> Messages<'_>;
+		pub fn messages(&self) -> impl DoubleEndedIterator<Item = Message<'_>> + ExactSizeIterator;
 		pub fn release(&mut self, n: usize);
 	}
-	pub struct Messages<'a>;
-	impl<'a> Iterator for Messages<'a> {
-		type Item = Message<'a>;
-	}
-	impl DoubleEndedIterator for Messages<'_> {}
-	impl ExactSizeIterator for Messages<'_> {}
 	pub enum Request {
 		SetClientInfo { cell_width: f64, cell_height: f64, commit: Option<&'static str> },
 		UiAttach { cols: u16, rows: u16 },
@@ -1718,10 +1720,7 @@ pub mod mouse {
 	pub struct Pointer;
 	impl Pointer {
 		pub fn new() -> Pointer;
-		pub fn press(&mut self, button: Button, cell: (u16, u16), mouse: bool) -> Option<Event>;
-		pub fn drag(&mut self, button: Button, cell: (u16, u16)) -> Option<Event>;
-		pub fn release(&mut self, button: Button, cell: (u16, u16)) -> Option<Event>;
-		pub fn moved(&mut self, cell: (u16, u16), mouse: bool, mousemoveevent: bool) -> Option<Event>;
+		pub fn sends(&mut self, event: Event, mouse: bool, mousemoveevent: bool) -> bool;
 	}
 	pub struct Scroll;
 	impl Scroll {
@@ -1734,10 +1733,11 @@ pub mod mouse {
 - `Value` は、GUI が書く値である。`rpc::encode_value` は、`rpc::encode` と同じ規則で、各値を最も短い形で書く。`Value::Float` は、いつも float 64 の形で書く。テストは、これで nvim が送るバイト列を作る。
 - `Decoder` は、`push` されたバイト列を、`release` されるまで持つ。
 - `Decoder::messages` は、完成したメッセージのうち、`release` されていないものを届いた順に返す。バイト列がどこで切れて届いても、同じメッセージを返す。
-- `Decoder::release(n)` は、`messages` が返す先頭の `n` 個を手放す。`n` が残りの数より多ければ、すべてを手放す。
+- `Decoder::release(n)` は、`messages` が返す先頭の `n` 個を手放す。呼ぶ側は、`messages` が返す数より大きい `n` を渡さない。
 - `ValueRef` は、`Decoder` が持つバイト列の中の 1 つの値を指す。`as_int` などを呼んだときに、その場で読む。heap に値を作らない。
 - `ValueRef::as_str` は、UTF-8 として読めないバイトを U+FFFD に置き換える。読めるときは、バイト列を借りて返す。`Message` の `method` も同じである。
-- `ValueRef::as_int` は、i64 に収まり、`T` にも収まる整数だけを返す。i64 に収まらない uint64 は、整数として読まない。nvim の API の Integer は符号つきの 64 ビットなので、nvim はこの値を送らない。
+- `Message::Response` は、返事の `error` を持たない。GUI は、返事の `error` を読まないからである。
+- `ValueRef::as_int` は、i64 に収まり、`T` にも収まる整数だけを返す。nvim の API の Integer は符号つきの 64 ビットなので、nvim は i64 に収まらない uint64 を送らない。`as_int` は、この値を確かめずに、uint64 の 64 ビットをそのまま i64 として読む。
 - `ValueRef::items` は配列の要素を、`ValueRef::entries` は map のキーと値の組を、前から順に返す。次へ進むときは、今の要素を読み飛ばす。そのため、配列の後ろの要素ほど、取り出すのに時間がかかる。
 - `rpc::encode_error` は、msgid が `id` の要求へのエラーの返事 `[1, id, message, nil]` を作る。
 - `Request::SetClientInfo` の `cell_width` と `cell_height` は、[セルの大きさ](#セルの大きさ-r101-r102) のポイント数である。`rpc::encode` は、各値を Rust の `f64` の `Display` で文字列にする。`7.0` は `"7"`、`7.5` は `"7.5"` になる。
@@ -1794,6 +1794,6 @@ pub mod mouse {
 - `image::piece` は、[画像の印](#画像の印-r105-r106) の文字列を読む。規則に合わない文字列には `None` を返す。`row` は r、`col` は c、`cols` は C である。
 - `image` は、AppKit、Metal、CoreText を使わないので、ゴールデンテストで確かめられる。
 - `mouse::cell` は、[位置](#位置-r113) の規則で、ポインタの位置をセルの `(row, col)` にする。`layout` は最後に描いたフレームの並びで、`size` はそのフレームの grid の `(cols, rows)` である。`cell` は、セルの幅と高さのピクセル数である。幅は、`layout` を作ったときの `cell_width` と同じにする。`x` と `y` は、セル `(0, 0)` の左上からのピクセル数で、負の値もとる。
-- `mouse::Pointer` は、[ボタン](#ボタン-r111-r117-r118) と [ポインタの移動](#ポインタの移動-r114) の規則で、送る `Event` を返す。送らないときは `None` を返す。返した `Event` は、渡した `cell` の位置で送る。`mouse` と `mousemoveevent` には、`Ui::mouse` と `Ui::mousemoveevent` を渡す。
+- `mouse::Pointer::sends` は、[ボタン](#ボタン-r111-r117-r118) と [ポインタの移動](#ポインタの移動-r114) の規則で、`event` を送るかどうかを返す。`mouse` と `mousemoveevent` には、`Ui::mouse` と `Ui::mousemoveevent` を渡す。`event` には、`Press`、`Drag`、`Release`、`Move` を渡す。`Wheel` を送るかどうかは、[ホイール](#ホイール-r115) の規則で決まるので、`Wheel` は渡さない。
 - `mouse::Scroll::wheel` は、1 回の `scrollWheel:` の量を受け取り、送る `Wheel` の向きと回数を返す。送るものがなければ `None` を返す。返す回数は 1 以上である。`precise` が true なら、`dx` と `dy` は、セルの幅と高さを 1 とした量である。false なら、行の数である。`began` は、`phase` が `began` かどうかである。規則は [ホイール](#ホイール-r115) にある。
 - `mouse` は、AppKit、Metal、CoreText を使わないので、ゴールデンテストで確かめられる。
