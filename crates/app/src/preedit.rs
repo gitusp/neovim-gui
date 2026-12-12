@@ -219,9 +219,10 @@ pub fn overlay(
         None => metrics.lines(),
     };
     let style = Style {
-        baseline: at.baseline,
+        bold: false,
+        italic: false,
         percent: placed.percent.unwrap_or(100),
-        ..Style::regular(metrics)
+        baseline: at.baseline,
     };
     let mut draw = |piece: &Piece, span, color, out: &mut Vec<Instance>| match placed.percent {
         Some(_) => out.extend(glyph(glyphs, &piece.text, style, span, color)),
