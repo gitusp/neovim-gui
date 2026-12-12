@@ -487,6 +487,20 @@ GUI は、`scrollWheel:` の量を、`Wheel` の操作の回数に直して送�
 - 修飾キーは、操作の `NSEvent` の `modifierFlags` から読む。
 - `:help 'mouse'` は、Shift を押すとマウスを一時的に無効にできると書いている。GUI は文字を選ばないので、無効にしても使い道がない。GUI は、Shift を押した操作も `S-` を付けて送る。
 
+### リンク
+
+- GUI は、リンクを開く仕組みを持たない。リンクは、nvim の `gx` と、nvim の既定の右クリックのメニューで開く ([D68](decisions.md#リンクを開く))。
+- nvim 0.13.0 の `mousemodel` の既定は `popup_setpos` である。URL の上で右クリックすると、nvim が描くメニューに「Open in web browser」が出る。選ぶと、nvim が `vim.ui.open` で開く。init.lua は要らない。
+- Cmd を押したクリックで開くには、init.lua で `<D-LeftMouse>` を `gx` につなぐ。
+
+```lua
+vim.keymap.set("n", "<D-LeftMouse>", "<LeftMouse>gx", { remap = true })
+vim.keymap.set("t", "<D-LeftMouse>", "<C-\\><C-n><LeftMouse>gx", { remap = true })
+```
+
+- `gx` は、LSP のリンク、`url` を持つ extmark、treesitter の `url` から URL を探す。どれもなければ、カーソルの下のファイル名を開く。
+- `:terminal` の OSC 8 のリンクは、この方法では開けない。`gx` は、リンク先の URL ではなく、見えている文字列を開こうとする。
+
 ### preedit があるとき
 
 - GUI は、マウスの操作で preedit を変えず、IME の marked text も破棄しない。
@@ -728,7 +742,7 @@ U+2500 から U+257F の 128 文字を、この文書では罫線と呼ぶ。罫
 - `blink` は描かない。点滅には、タイマーと定期的な描き直しが要る。点滅はアニメーションなので、[やらないこと](philosophy.md#やらないこと) に当たる。
 - `altfont` は描かない。WezTerm、Ghostty、kitty は、どれも元のフォントで描く。
 - grid のセルの `blend` は使わない。nvim の TUI も使わない。`winblend` と `pumblend` は、nvim が下の色と混ぜてから送る。`blend` を使うのは、[カーソル](#カーソル-r45-r412) だけである。
-- `url` は描かない。リンクはマウスで開くものである。クリックでリンクを開くのは、マウスの操作の意味を決めることで、[やらないこと](philosophy.md#やらないこと) に当たる。
+- `url` は描かない。リンクは、nvim の `gx` と右クリックのメニューで開く ([リンク](#リンク))。GUI が `url` のセルをクリックで開くのは、マウスの操作の意味を決めることで、[やらないこと](philosophy.md#やらないこと) に当たる。
 - `nocombine` は使わない。nvim の TUI も使わない。
 - `fg_indexed` と `bg_indexed` は使わない。nvim の TUI は、このとき RGB の代わりに terminal のパレットの番号を送る。GUI にはパレットがないので、`foreground` と `background` の RGB を使う。
 - `font` は描かない。nvim 0.13.0 は、`nvim_set_hl` の `font` を、`rgb_attr` の `font` として送る。GUI は、どのセルも `guifont` のフォントで描く。nvim の TUI も使わない。

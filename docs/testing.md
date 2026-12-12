@@ -686,6 +686,8 @@ cargo test -p neovim-gui --test appkit
 | `mouse=a` と `mousemoveevent` で、`<MouseMove>` に対応付けを作り、ポインタを動かす | セルが変わるたびに、対応付けが動く。`nomousemoveevent` では動かない | R11.4 |
 | ほかのアプリを前面にして、GUI のウィンドウの文字をクリック | GUI が前面に出る。カーソルは動かない | R11.8 |
 | `mouse=a` で、ほかのアプリを前面にしたまま、GUI のウィンドウの上でホイールを回す | GUI のウィンドウがスクロールする。GUI は前面に出ない | R11.5 |
+| URL の上で右クリックし、メニューの「Open in web browser」を選ぶ | 既定のブラウザで URL が開く | R11.1 |
+| [spec.md のリンク](spec.md#リンク) のマッピングを init.lua に書き、`:terminal` の URL を Cmd+クリック | 既定のブラウザで URL が開く | R11.1, R11.6 |
 | `mouse=a` の insert で、かなモードの `ka` で preedit を出し、別の行をクリック | preedit は、新しいカーソルの位置に移る。確定すると、その位置に入る | R4.3 |
 
 次の項目は、markdown の見出しに倍率の印を付けるプラグインを使う。参照のプラグインは、別のリポジトリ [gitusp/markdown-style.nvim](https://github.com/gitusp/markdown-style.nvim) にある。`guifont` と `linespace` は普段の値にする。

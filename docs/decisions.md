@@ -1899,7 +1899,7 @@ nvim 0.12.6 を `--clean -n -i NONE --headless` で起動し、`nvim_set_hl` で
 - `blink` は描かない。点滅には、タイマーと定期的な描き直しが要る。[philosophy.md](philosophy.md#やらないこと) は、アニメーションを作らないと決めている。Ghostty も、`blink` を読むが描かない。`src/renderer` はこの印を使わない。
 - `altfont` は描かない。nvim の TUI は SGR 11 を送るが、3 つの terminal はどれも元のフォントで描く。WezTerm は、`term/src/terminalstate/mod.rs` の 2824 行目で `Sgr::Font` を無視する。Ghostty の `src/terminal/sgr.zig` と kitty の `cursor_from_sgr` は、11 を読まない。
 - grid のセルの `blend` は使わない。nvim の TUI は、カーソルのほかでは `blend` を使わない。`winblend` と `pumblend` は、nvim の compositor が下の色と混ぜてから送る。`src/nvim/ui_compositor.c` の 436 行目から 451 行目で確かめた。
-- `url` は描かない。リンクはマウスで開くものである。この判断のとき、[philosophy.md](philosophy.md#やらないこと) は、マウス操作を作らないと決めていた。[D68](#d68-マウスはnvim-が-mouse_on-を送っている間だけ送る) でマウスの操作を nvim に送ることにした後も、クリックでリンクを開くことは、マウスの操作の意味を決めることなので、GUI はしない。
+- `url` は描かない。リンクはマウスで開くものである。この判断のとき、[philosophy.md](philosophy.md#やらないこと) は、マウス操作を作らないと決めていた。[D68](#d68-マウスはnvim-が-mouse_on-を送っている間だけ送る) でマウスの操作を nvim に送ることにした後も、GUI が `url` のセルをクリックで開くことは、マウスの操作の意味を決めることなので、GUI はしない。リンクは、nvim の `gx` と右クリックのメニューで開ける ([リンクを開く](#リンクを開く))。
 - nvim は、ドキュメントにない `nocombine`、`fg_indexed`、`bg_indexed` も送る (`highlight.c` の 986 行目、1003 行目、1007 行目)。
 - `nocombine` は、nvim の TUI も使わない。
 - `fg_indexed` と `bg_indexed` は使わない。nvim の TUI は、このとき RGB の代わりに terminal のパレットの番号を送る。`tui.c` の 876 行目と 893 行目で確かめた。GUI にはパレットがないので、RGB を使う。
@@ -3541,6 +3541,30 @@ terminal モードには、ほかのモードからも入れて確かめた。�
 
 - マウスで選んだバッファや、ドロップで開いたファイルの modeline が大きさを変えても、GUI は送り直す。
 - `Move` も 0 に戻す。`Move` は、`mousemoveevent` が on のときに、セルが変わるたびに 1 回だけ送る。`VimResized` の autocmd との送り合いは、ポインタが別のセルに移った回数しか続かない。
+
+### リンクを開く
+
+マウスの操作を送れば、リンクは nvim だけで開ける。2026-12-12 に、Apple M2 Pro (Mac14,12)、macOS 27.0.1、Homebrew の nvim 0.13.0 で確かめた。`python3 tools/measure.py link` で測り直せる。
+
+- nvim は、`golden.py` の `Nvim` で、`--embed --clean -n -i NONE` で起動し、80x24 で attach した。
+- `vim.ui.open` を、渡された URL を覚えるだけの関数に置き換えた。ブラウザは開かない。
+- Markdown のバッファでは、`vim.treesitter.start` で treesitter を動かした。
+- Cmd+クリックは、[spec.md のリンク](spec.md#リンク) の例と同じマッピングで、`<D-LeftMouse>` を `gx` につないだ。
+- 右クリックの後、nvim が描いたメニューに「Open in web browser」があれば、`<Down>` と `<CR>` で選んだ。なければ `<Esc>` を送った。
+- 各 5 回で、5 回とも同じ結果だった。
+
+| 操作 | クリックした文字 | `vim.ui.open` に渡った値 |
+|---|---|---|
+| Cmd+クリック | Markdown の `[docs](https://neovim.io/doc/)` の `docs` | `https://neovim.io/doc/` |
+| Cmd を押さないクリック | 同じ `docs` | なし |
+| Cmd+クリック | テキストのバッファの `https://example.com/a?b=1` | `https://example.com/a?b=1` |
+| Cmd+クリック | `:terminal` のバッファの URL。normal モードと terminal モードの両方 | その URL。どちらも、後のモードは `nt` だった |
+| Cmd+クリック | `:terminal` のバッファの OSC 8 のリンク `osc8link` | `osc8link`。リンク先の URL ではない |
+| 右クリックのメニュー | Markdown の `docs`、テキストの URL、`:terminal` の URL | それぞれの URL |
+| 右クリック | URL でない `see` | メニューに項目が出ず、なし |
+
+- GUI は、リンクを開く仕組みを持たない。開き方は、nvim の既定のメニューと init.lua のマッピングが決める。
+- `:terminal` の OSC 8 のリンクは、この方法では開けない。nvim は、OSC 8 の URL を、`hl_attr_define` の `url` で UI に送る。開くには、GUI が `url` のセルをクリックで開くことになる。マウスの操作の意味を GUI が決めることになるので、今は作らない。
 
 ### 採らなかった案
 
