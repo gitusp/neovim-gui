@@ -90,12 +90,23 @@ fn printable(s: &str) -> Option<&str> {
 }
 
 fn notation(m: &Mods, shift: bool, name: &str) -> String {
-    let prefix: String = [(m.alt, "M-"), (m.ctrl, "C-"), (shift, "S-"), (m.cmd, "D-")]
-        .iter()
-        .filter(|(on, _)| *on)
-        .map(|(_, p)| *p)
-        .collect();
+    let prefix = prefix(&Mods { shift, ..m.clone() });
     format!("<{prefix}{name}>")
+}
+
+/// The modifiers as nvim writes them in a key, `M-C-S-D-` in that order (spec.md 「生のキーの記法」,
+/// 「修飾キー」).
+pub(crate) fn prefix(m: &Mods) -> String {
+    [
+        (m.alt, "M-"),
+        (m.ctrl, "C-"),
+        (m.shift, "S-"),
+        (m.cmd, "D-"),
+    ]
+    .iter()
+    .filter(|(on, _)| *on)
+    .map(|(_, p)| *p)
+    .collect()
 }
 
 pub fn escape_text(s: &str) -> String {

@@ -1,0 +1,65 @@
+description = "起動の後は mouse が true で、mousemoveevent が false である。クリックでカーソルが動き、ホイールで画面がスクロールする。S-D- のクリックと move が対応付けを動かす。cmdline と mouse= では mouse が false になる"
+requirements = ["R11.1", "R11.2", "R11.4", "R11.6"]
+size = [40, 10]
+
+[[step]]
+lua = '''
+local lines = {}
+for n = 1, 100 do lines[n] = 'line ' .. n end
+vim.api.nvim_buf_set_lines(0, 0, -1, false, lines)
+vim.keymap.set('n', '<S-D-LeftMouse>', function() vim.api.nvim_set_current_line('shift cmd click') end)
+vim.keymap.set('n', '<S-D-LeftRelease>', '<Nop>')
+vim.keymap.set('n', '<MouseMove>', function() vim.api.nvim_set_current_line('moved') end)
+'''
+
+[[step]]
+mouse = { button = "left", action = "press", modifier = "", row = 3, col = 5 }
+
+[[step]]
+mouse = { button = "left", action = "release", modifier = "", row = 3, col = 5 }
+
+[[step]]
+mouse = { button = "left", action = "press", modifier = "S-D-", row = 6, col = 2 }
+
+[[step]]
+mouse = { button = "left", action = "release", modifier = "S-D-", row = 6, col = 2 }
+
+[[step]]
+mouse = { button = "wheel", action = "down", modifier = "", row = 3, col = 5 }
+
+[[step]]
+input = ":"
+
+[[step]]
+input = "<Esc>"
+
+[[step]]
+command = "set mouse="
+
+[[step]]
+command = "set mouse=nvi mousemoveevent"
+
+[[step]]
+mouse = { button = "move", action = "", modifier = "", row = 4, col = 6 }
+
+[[probe]]
+step = 0
+mouse = true
+mousemoveevent = false
+
+[[probe]]
+step = 7
+mouse = false
+
+[[probe]]
+step = 8
+mouse = true
+
+[[probe]]
+step = 9
+mouse = false
+
+[[probe]]
+step = 10
+mouse = true
+mousemoveevent = true

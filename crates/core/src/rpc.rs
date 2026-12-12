@@ -5,6 +5,9 @@ use std::slice;
 
 pub use msgpack::{Entries, Items, Value, ValueRef};
 
+use crate::keys::{self, Mods};
+use crate::mouse::{Button, Event, Wheel};
+
 const CMDTYPE_HOOK_LUA: &str = include_str!("cmdtype_hook.lua");
 const OPEN_LUA: &str = include_str!("open.lua");
 const SCALE_CONTRACT_VERSION: &str = "1";
@@ -178,6 +181,12 @@ pub enum Request {
     SetFocus(bool),
     Open(Vec<String>),
     Drop(Vec<String>),
+    Mouse {
+        event: Event,
+        mods: Mods,
+        row: u16,
+        col: u16,
+    },
     ImageLoaded {
         id: u16,
         width: f64,
@@ -259,6 +268,20 @@ pub fn encode(id: u32, request: &Request) -> Vec<u8> {
         Request::SetFocus(gained) => ("nvim_ui_set_focus", vec![Value::Bool(*gained)]),
         Request::Open(paths) => open("NeovimGuiOpen", paths),
         Request::Drop(paths) => open("NeovimGuiDrop", paths),
+        Request::Mouse {
+            event,
+            mods,
+            row,
+            col,
+        } => {
+            let (button, action) = mouse_input(*event);
+            let modifier = keys::prefix(mods);
+            let at = [Value::Int(0), size(*row), size(*col)];
+            let args = [str(button), str(action), str(&modifier)]
+                .into_iter()
+                .chain(at);
+            ("nvim_input_mouse", args.collect())
+        }
         Request::ImageLoaded { id, width, height } => image(vec![
             (str("id"), size(*id)),
             (str("width"), Value::Float(*width)),
@@ -275,6 +298,27 @@ pub fn encode(id: u32, request: &Request) -> Vec<u8> {
         Value::Array(params),
     ]);
     encode_value(&message)
+}
+
+/// The button and action of `nvim_input_mouse` for `event` (spec.md 「core の公開 API」).
+fn mouse_input(event: Event) -> (&'static str, &'static str) {
+    let name = |button| match button {
+        Button::Left => "left",
+        Button::Right => "right",
+        Button::Middle => "middle",
+        Button::X1 => "x1",
+        Button::X2 => "x2",
+    };
+    match event {
+        Event::Press(button) => (name(button), "press"),
+        Event::Drag(button) => (name(button), "drag"),
+        Event::Release(button) => (name(button), "release"),
+        Event::Wheel(Wheel::Up) => ("wheel", "up"),
+        Event::Wheel(Wheel::Down) => ("wheel", "down"),
+        Event::Wheel(Wheel::Left) => ("wheel", "left"),
+        Event::Wheel(Wheel::Right) => ("wheel", "right"),
+        Event::Move => ("move", ""),
+    }
 }
 
 /// The error answer `[1, id, message, nil]` to nvim's request `id`.
@@ -641,6 +685,64 @@ mod tests {
         };
         assert_eq!(encode(7, &Request::SetFocus(true)), call(0xc3));
         assert_eq!(encode(7, &Request::SetFocus(false)), call(0xc2));
+    }
+
+    #[test]
+    fn mouse_calls_nvim_input_mouse_on_grid_0_with_the_names_of_the_spec() {
+        let cases = [
+            (Event::Press(Button::Left), "left", "press"),
+            (Event::Drag(Button::Right), "right", "drag"),
+            (Event::Release(Button::Middle), "middle", "release"),
+            (Event::Press(Button::X1), "x1", "press"),
+            (Event::Release(Button::X2), "x2", "release"),
+            (Event::Wheel(Wheel::Up), "wheel", "up"),
+            (Event::Wheel(Wheel::Down), "wheel", "down"),
+            (Event::Wheel(Wheel::Left), "wheel", "left"),
+            (Event::Wheel(Wheel::Right), "wheel", "right"),
+            (Event::Move, "move", ""),
+        ];
+        let all = Mods {
+            shift: true,
+            ctrl: true,
+            alt: true,
+            cmd: true,
+        };
+        for (event, button, action) in cases {
+            let request = Request::Mouse {
+                event,
+                mods: all.clone(),
+                row: 3,
+                col: 300,
+            };
+            let params = [s(button), s(action), s("M-C-S-D-"), Value::Int(0)];
+            let params = params.into_iter().chain([Value::Int(3), Value::Int(300)]);
+            assert_eq!(
+                read_pieces([&encode(9, &request)[..]]),
+                [Read::Request(
+                    9,
+                    "nvim_input_mouse".to_owned(),
+                    Value::Array(params.collect())
+                )],
+                "{event:?}"
+            );
+        }
+        let shift_cmd = Mods {
+            shift: true,
+            cmd: true,
+            ..Mods::default()
+        };
+        let request = Request::Mouse {
+            event: Event::Move,
+            mods: shift_cmd,
+            row: 0,
+            col: 0,
+        };
+        let [Read::Request(_, _, Value::Array(params))] =
+            &read_pieces([&encode(1, &request)[..]])[..]
+        else {
+            panic!("one request");
+        };
+        assert_eq!(params[2], s("S-D-"));
     }
 
     #[test]

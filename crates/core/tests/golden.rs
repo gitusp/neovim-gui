@@ -177,8 +177,22 @@ enum ScenarioStep {
     Resize([u16; 2]),
     Open(Vec<String>),
     Drop(Vec<String>),
-    ImageLoaded { id: u16, width: f64, height: f64 },
-    ImageFailed { id: u16, error: String },
+    Mouse {
+        button: String,
+        action: String,
+        modifier: String,
+        row: u16,
+        col: u16,
+    },
+    ImageLoaded {
+        id: u16,
+        width: f64,
+        height: f64,
+    },
+    ImageFailed {
+        id: u16,
+        error: String,
+    },
 }
 
 impl ScenarioStep {
@@ -194,6 +208,18 @@ impl ScenarioStep {
             }),
             ScenarioStep::Open(paths) => Some(Request::Open(paths.clone())),
             ScenarioStep::Drop(paths) => Some(Request::Drop(paths.clone())),
+            ScenarioStep::Mouse {
+                button,
+                action,
+                modifier,
+                row,
+                col,
+            } => Some(Request::Mouse {
+                event: mouse_event(button, action),
+                mods: modifier_mods(modifier),
+                row: *row,
+                col: *col,
+            }),
             ScenarioStep::ImageLoaded { id, width, height } => Some(Request::ImageLoaded {
                 id: *id,
                 width: *width,
@@ -205,6 +231,43 @@ impl ScenarioStep {
             }),
         }
     }
+}
+
+/// The event that a `mouse` step names with the button and the action of spec.md's table
+/// (testing.md 「scenario.toml」).
+fn mouse_event(button_name: &str, action: &str) -> Event {
+    let wheels = [Wheel::Up, Wheel::Down, Wheel::Left, Wheel::Right];
+    match (button_name, action) {
+        ("wheel", _) => {
+            let wheel = wheels.into_iter().find(|&w| wheel_name(w) == action);
+            Event::Wheel(wheel.unwrap_or_else(|| panic!("unknown wheel action {action:?}")))
+        }
+        ("move", "") => Event::Move,
+        (name, "press") => Event::Press(button(name)),
+        (name, "drag") => Event::Drag(button(name)),
+        (name, "release") => Event::Release(button(name)),
+        _ => panic!("unknown mouse step {button_name:?} {action:?}"),
+    }
+}
+
+/// The modifiers of a `mouse` step, such as `S-D-` (testing.md 「NN.sent.msgpack」).
+fn modifier_mods(modifier: &str) -> Mods {
+    let mut rest = modifier;
+    let mut take = |prefix: &str| match rest.strip_prefix(prefix) {
+        Some(after) => {
+            rest = after;
+            true
+        }
+        None => false,
+    };
+    let mods = Mods {
+        alt: take("M-"),
+        ctrl: take("C-"),
+        shift: take("S-"),
+        cmd: take("D-"),
+    };
+    assert!(rest.is_empty(), "unknown modifier {modifier:?}");
+    mods
 }
 
 #[derive(Deserialize)]
@@ -239,6 +302,8 @@ struct Probe {
     scale: Option<ScaleProbe>,
     image: Option<bool>,
     piece: Option<OrNone<[u16; 4]>>,
+    mouse: Option<bool>,
+    mousemoveevent: Option<bool>,
 }
 
 /// The scale times 100 for an enlarge or shrink marker, "pad", or "none" (testing.md
@@ -334,6 +399,8 @@ impl Probe {
             ("conceal", self.conceal),
             ("overline", self.overline),
             ("image", self.image),
+            ("mouse", self.mouse),
+            ("mousemoveevent", self.mousemoveevent),
         ];
         let mut out = Vec::new();
         out.extend(
@@ -400,6 +467,8 @@ impl Probe {
             "conceal" => Value::Flag(hl().conceal),
             "overline" => Value::Flag(hl().overline),
             "image" => Value::Flag(hl().image),
+            "mouse" => Value::Flag(ui.mouse()),
+            "mousemoveevent" => Value::Flag(ui.mousemoveevent()),
             "title" => Value::Text(ui.title().to_string()),
             "cursor_shape" => Value::Text(match ui.cursor_shape() {
                 CursorShape::Block => "block".to_string(),

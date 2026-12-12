@@ -111,6 +111,8 @@ pub struct Ui {
     guifont: String,
     linespace: i64,
     title: String,
+    mouse: bool,
+    mousemoveevent: bool,
 }
 
 impl Ui {
@@ -205,6 +207,16 @@ impl Ui {
         self.busy
     }
 
+    /// Whether nvim's last word was `mouse_on` rather than `mouse_off`, so the GUI sends the mouse
+    /// (spec.md 「送るとき」).
+    pub fn mouse(&self) -> bool {
+        self.mouse
+    }
+
+    pub fn mousemoveevent(&self) -> bool {
+        self.mousemoveevent
+    }
+
     /// Whether any hl enlarges, so the grid may hold a run (spec.md 「拡大の並び」).
     pub(crate) fn enlarges(&self) -> bool {
         self.hl
@@ -278,11 +290,14 @@ impl Ui {
             }
             "busy_start" => self.busy = true,
             "busy_stop" => self.busy = false,
+            "mouse_on" => self.mouse = true,
+            "mouse_off" => self.mouse = false,
             "option_set" => {
                 let [name, value] = first(call)?;
                 match &*name.as_str()? {
                     "guifont" => self.guifont = value.as_str()?.into_owned(),
                     "linespace" => self.linespace = value.as_int()?,
+                    "mousemoveevent" => self.mousemoveevent = value.as_bool()?,
                     _ => {}
                 }
             }

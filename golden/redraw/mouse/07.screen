@@ -1,0 +1,17 @@
+size 40x10
+cursor 9 1
+mode cmdline_normal
+cmdtype :
+guifont SF Mono,Menlo,Monaco,Courier New,monospace
+linespace 0
+--
+|shift cmd click                         |
+|line 5                                  |
+|line 6                                  |
+|line 7                                  |
+|line 8                                  |
+|line 9                                  |
+|line 10                                 |
+|line 11                                 |
+|[No Name] [+]         4,6             3%|
+|:                                       |
