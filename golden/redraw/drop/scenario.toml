@@ -1,0 +1,21 @@
+description = "NeovimGuiDrop の autocmd がないときは何も起こらない。autocmd を定義した後は、drop のパスは NeovimGuiDrop にだけ、open のパスは NeovimGuiOpen にだけ届く"
+requirements = ["R8.4", "R8.5"]
+size = [40, 10]
+
+[[step]]
+drop = ["/tmp/a.txt"]
+
+[[step]]
+lua = '''
+for _, pattern in ipairs({ 'NeovimGuiOpen', 'NeovimGuiDrop' }) do
+  vim.api.nvim_create_autocmd('User', { pattern = pattern, callback = function(ev)
+    vim.api.nvim_buf_set_lines(0, -1, -1, false, vim.list_extend({ ev.match }, ev.data.paths))
+  end })
+end
+'''
+
+[[step]]
+drop = ["/tmp/it's a \"file\".txt", "/tmp/$(touch pwned) | %#*.txt", "/tmp/日本語の 名前.txt"]
+
+[[step]]
+open = ["/tmp/b.txt"]

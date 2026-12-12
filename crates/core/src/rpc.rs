@@ -177,6 +177,7 @@ pub enum Request {
     Command(String),
     SetFocus(bool),
     Open(Vec<String>),
+    Drop(Vec<String>),
     ImageLoaded {
         id: u16,
         width: f64,
@@ -198,6 +199,13 @@ pub fn encode(id: u32, request: &Request) -> Vec<u8> {
             (str("modeline"), Value::Bool(false)),
         ];
         ("nvim_exec_autocmds", vec![str("User"), Value::Map(opts)])
+    };
+    let open = |pattern: &str, paths: &[String]| {
+        let paths = Value::Array(paths.iter().map(|p| str(p)).collect());
+        (
+            "nvim_exec_lua",
+            vec![str(OPEN_LUA), Value::Array(vec![str(pattern), paths])],
+        )
     };
     let (method, params) = match request {
         // nvim takes answers from a "msgpack-rpc" channel in any order (spec.md 「メッセージの形」).
@@ -249,13 +257,8 @@ pub fn encode(id: u32, request: &Request) -> Vec<u8> {
         Request::Input(keys) => ("nvim_input", vec![str(keys)]),
         Request::Command(command) => ("nvim_command", vec![str(command)]),
         Request::SetFocus(gained) => ("nvim_ui_set_focus", vec![Value::Bool(*gained)]),
-        Request::Open(paths) => (
-            "nvim_exec_lua",
-            vec![
-                str(OPEN_LUA),
-                Value::Array(vec![Value::Array(paths.iter().map(|p| str(p)).collect())]),
-            ],
-        ),
+        Request::Open(paths) => open("NeovimGuiOpen", paths),
+        Request::Drop(paths) => open("NeovimGuiDrop", paths),
         Request::ImageLoaded { id, width, height } => image(vec![
             (str("id"), size(*id)),
             (str("width"), Value::Float(*width)),

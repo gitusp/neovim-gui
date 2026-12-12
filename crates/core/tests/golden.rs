@@ -175,6 +175,7 @@ enum ScenarioStep {
     Lua(IgnoredAny),
     Resize([u16; 2]),
     Open(Vec<String>),
+    Drop(Vec<String>),
     ImageLoaded { id: u16, width: f64, height: f64 },
     ImageFailed { id: u16, error: String },
 }
@@ -191,6 +192,7 @@ impl ScenarioStep {
                 rows: *rows,
             }),
             ScenarioStep::Open(paths) => Some(Request::Open(paths.clone())),
+            ScenarioStep::Drop(paths) => Some(Request::Drop(paths.clone())),
             ScenarioStep::ImageLoaded { id, width, height } => Some(Request::ImageLoaded {
                 id: *id,
                 width: *width,
