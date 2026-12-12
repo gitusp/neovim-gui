@@ -292,9 +292,8 @@ impl Ui {
                 self.default_colors = (fg.as_int()?, bg.as_int()?, sp.as_int()?);
             }
             "hl_attr_define" => {
-                let [id, rgb_attr] = first(call)?;
+                let [id, rgb_attr, _, info] = first(call)?;
                 let id: usize = id.as_int()?;
-                let info = call.nth(1);
                 let image = group_names(info).any(|name| name == "NeovimGuiImage");
                 let attr = HlAttr {
                     scale: if image { Scale::None } else { scale(info) },
@@ -382,7 +381,7 @@ fn hl_attr(rgb_attr: Entries<'_>) -> Option<HlAttr> {
 /// The marker that hl_attr_define's `info` names: the first scale name, or else Pad when a group
 /// is NeovimGuiScalePad. Any other name, and an info of any other shape, marks nothing (spec.md
 /// 「倍率の印」).
-fn scale(info: Option<ValueRef<'_>>) -> Scale {
+fn scale(info: ValueRef<'_>) -> Scale {
     let mut pad = false;
     for name in group_names(info) {
         match marker(&name) {
@@ -394,8 +393,8 @@ fn scale(info: Option<ValueRef<'_>>) -> Scale {
     if pad { Scale::Pad } else { Scale::None }
 }
 
-fn group_names<'a>(info: Option<ValueRef<'a>>) -> impl Iterator<Item = Cow<'a, str>> {
-    info.and_then(ValueRef::items)
+fn group_names<'a>(info: ValueRef<'a>) -> impl Iterator<Item = Cow<'a, str>> {
+    info.items()
         .into_iter()
         .flatten()
         .filter_map(|item| field(item, "hi_name")?.as_str())
