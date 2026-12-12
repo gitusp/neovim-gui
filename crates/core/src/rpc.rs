@@ -517,6 +517,10 @@ mod tests {
             (vec![0xcd, 0x01, 0x00], Value::Int(256)),
             (vec![0xce, 0x00, 0x01, 0x00, 0x00], Value::Int(65536)),
             (vec![0xcf, 0, 0, 0, 1, 0, 0, 0, 0], Value::Int(1 << 32)),
+            (
+                [&[0xcf][..], &i64::MAX.to_be_bytes()].concat(),
+                Value::Int(i64::MAX),
+            ),
             (vec![0xd0, 0x80], Value::Int(-128)),
             (vec![0xd1, 0xff, 0x7f], Value::Int(-129)),
             (vec![0xd2, 0xff, 0xff, 0x7f, 0xff], Value::Int(-32769)),
@@ -600,26 +604,6 @@ mod tests {
             read,
             [Read::Notification("m".to_owned(), Value::Array(chars))]
         );
-    }
-
-    #[test]
-    fn a_uint64_reads_as_int_up_to_i64_max_and_not_above() {
-        let uint64 = |n: u64| [&[0xcf][..], &n.to_be_bytes()].concat();
-        let bytes = [
-            &[0x93, 0x02, 0xa1, b'm', 0x94][..],
-            &uint64(i64::MAX as u64),
-            &uint64(1 << 63),
-            &uint64(u64::MAX),
-            &[0x07],
-        ]
-        .concat();
-        let mut decoder = Decoder::new();
-        decoder.push(&bytes);
-        let Some(Message::Notification { params, .. }) = decoder.messages().next() else {
-            panic!("no notification");
-        };
-        let ints: Vec<Option<i64>> = params.items().unwrap().map(ValueRef::as_int).collect();
-        assert_eq!(ints, [Some(i64::MAX), None, None, Some(7)]);
     }
 
     #[test]

@@ -1738,7 +1738,7 @@ pub mod mouse {
 - `ValueRef` は、`Decoder` が持つバイト列の中の 1 つの値を指す。`as_int` などを呼んだときに、その場で読む。heap に値を作らない。
 - `ValueRef::as_str` は、UTF-8 として読めないバイトを U+FFFD に置き換える。読めるときは、バイト列を借りて返す。`Message` の `method` も同じである。
 - `Message::Response` は、返事の `error` を持たない。GUI は、返事の `error` を読まないからである。
-- `ValueRef::as_int` は、i64 に収まり、`T` にも収まる整数だけを返す。i64 に収まらない uint64 は、整数として読まない。nvim の API の Integer は符号つきの 64 ビットなので、nvim はこの値を送らない。
+- `ValueRef::as_int` は、i64 に収まり、`T` にも収まる整数だけを返す。nvim の API の Integer は符号つきの 64 ビットなので、nvim は i64 に収まらない uint64 を送らない。`as_int` は、この値を確かめずに、uint64 の 64 ビットをそのまま i64 として読む。
 - `ValueRef::items` は配列の要素を、`ValueRef::entries` は map のキーと値の組を、前から順に返す。次へ進むときは、今の要素を読み飛ばす。そのため、配列の後ろの要素ほど、取り出すのに時間がかかる。
 - `rpc::encode_error` は、msgid が `id` の要求へのエラーの返事 `[1, id, message, nil]` を作る。
 - `Request::SetClientInfo` の `cell_width` と `cell_height` は、[セルの大きさ](#セルの大きさ-r101-r102) のポイント数である。`rpc::encode` は、各値を Rust の `f64` の `Display` で文字列にする。`7.0` は `"7"`、`7.5` は `"7.5"` になる。

@@ -222,8 +222,7 @@ impl Head {
                 let n = width(0xcc);
                 // nvim's Integer is an i64, so nvim never sends a larger uint64 (spec.md 「core の
                 // 公開 API」).
-                let int = i64::try_from(uint(n)?).map_or(Head::Nil, Head::Int);
-                (int, 1 + n)
+                (Head::Int(uint(n)? as i64), 1 + n)
             }
             0xd0..=0xd3 => {
                 let n = width(0xd0);
