@@ -241,18 +241,16 @@ impl GridView {
     }
 
     /// The performDragOperation: procedure (R8.5, R8.7). The window becoming key calls the
-    /// delegate, so it runs outside the App borrow.
+    /// delegate, so it runs outside the App borrow. Under `run_inactive` the Prohibited policy
+    /// keeps the app in the back.
     fn take_files(&self, sender: &ProtocolObject<dyn NSDraggingInfo>) -> bool {
         let paths = file_paths(sender);
         if paths.is_empty() {
             return false;
         }
-        let window = with_app(|app| {
-            app.session.send_dropped(paths);
-            app.activate.then(|| app.window.clone())
-        });
-        if let Some(window) = window {
-            NSApplication::sharedApplication(self.mtm()).activate();
+        with_app(|app| app.session.send_dropped(paths));
+        NSApplication::sharedApplication(self.mtm()).activate();
+        if let Some(window) = self.window() {
             window.makeKeyAndOrderFront(None);
         }
         true
