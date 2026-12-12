@@ -21,7 +21,6 @@ pub enum Message<'a> {
     },
     Response {
         id: u32,
-        error: ValueRef<'a>,
         result: ValueRef<'a>,
     },
     Notification {
@@ -43,8 +42,7 @@ impl<'a> Message<'a> {
             },
             (4, 1) => Message::Response {
                 id: items.next()?.as_int()?,
-                error: items.next()?,
-                result: items.next()?,
+                result: items.nth(1)?,
             },
             (3, 2) => Message::Notification {
                 method: items.next()?.as_str()?,
@@ -313,7 +311,7 @@ mod tests {
     #[derive(Debug, PartialEq)]
     enum Read {
         Request(u32, String, Value),
-        Response(u32, Value, Value),
+        Response(u32, Value),
         Notification(String, Value),
     }
 
@@ -323,9 +321,7 @@ mod tests {
                 Message::Request { id, method, params } => {
                     Read::Request(id, method.into_owned(), read(params))
                 }
-                Message::Response { id, error, result } => {
-                    Read::Response(id, read(error), read(result))
-                }
+                Message::Response { id, result } => Read::Response(id, read(result)),
                 Message::Notification { method, params } => {
                     Read::Notification(method.into_owned(), read(params))
                 }
@@ -432,11 +428,7 @@ mod tests {
                 "redraw".to_owned(),
                 Value::Array(vec![Value::Array(vec![s("flush")])]),
             ),
-            Read::Response(
-                1,
-                Value::Nil,
-                Value::Array(vec![Value::Int(1), Value::Map(vec![])]),
-            ),
+            Read::Response(1, Value::Array(vec![Value::Int(1), Value::Map(vec![])])),
             Read::Request(5, "m".to_owned(), Value::Array(vec![])),
         ];
         for chunk in [1, 2, 7, bytes.len()] {

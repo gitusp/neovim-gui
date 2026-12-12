@@ -1531,7 +1531,7 @@ pub mod rpc {
 	}
 	pub enum Message<'a> {
 		Request { id: u32, method: Cow<'a, str>, params: ValueRef<'a> },
-		Response { id: u32, error: ValueRef<'a>, result: ValueRef<'a> },
+		Response { id: u32, result: ValueRef<'a> },
 		Notification { method: Cow<'a, str>, params: ValueRef<'a> },
 	}
 	pub struct Decoder;
@@ -1737,6 +1737,7 @@ pub mod mouse {
 - `Decoder::release(n)` は、`messages` が返す先頭の `n` 個を手放す。呼ぶ側は、`messages` が返す数より大きい `n` を渡さない。
 - `ValueRef` は、`Decoder` が持つバイト列の中の 1 つの値を指す。`as_int` などを呼んだときに、その場で読む。heap に値を作らない。
 - `ValueRef::as_str` は、UTF-8 として読めないバイトを U+FFFD に置き換える。読めるときは、バイト列を借りて返す。`Message` の `method` も同じである。
+- `Message::Response` は、返事の `error` を持たない。GUI は、返事の `error` を読まないからである。
 - `ValueRef::as_int` は、i64 に収まり、`T` にも収まる整数だけを返す。i64 に収まらない uint64 は、整数として読まない。nvim の API の Integer は符号つきの 64 ビットなので、nvim はこの値を送らない。
 - `ValueRef::items` は配列の要素を、`ValueRef::entries` は map のキーと値の組を、前から順に返す。次へ進むときは、今の要素を読み飛ばす。そのため、配列の後ろの要素ほど、取り出すのに時間がかかる。
 - `rpc::encode_error` は、msgid が `id` の要求へのエラーの返事 `[1, id, message, nil]` を作る。
