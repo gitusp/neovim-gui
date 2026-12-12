@@ -873,6 +873,32 @@ reader は、stdout とプロセスの終了を kqueue で同時に待つ。別�
 
 nvim が起こした子プロセスは、GUI への pipe を受け継がなかった。`--embed` の nvim で、`vim.uv.spawn` に `stdio = {nil, 1, nil}` を渡して `sleep 20` を起こしても、`qa!` の後すぐに stdout の終わりが届いた (1 回)。`--headless` の nvim で同じことをすると、stdout は `sleep` が終わるまで閉じなかった (1 回)。`--embed` の nvim は、RPC に使う stdout を fd 1 から移していると見ている。これは確かめていない。そのため、テストは login shell の `.zprofile` で背景のジョブを起こす。
 
+### 待ち始める前に終わったプロセス
+
+reader がプロセスを kqueue に足すより先に、shell のプロセスが終わることがある。このとき、`kevent` は `ESRCH` で失敗する。reader は、この失敗をプロセスの終了として扱う。その時点で pipe にあるバイト列を読んで main に渡し、`wait` して終了を知らせる。失敗をエラーとして扱うと、reader は pipe にあるバイト列を読まずに終了を知らせることになる。
+
+2026-12-12 に、終わったプロセスを足したときの `kevent` の結果を測った。条件は次のとおりである。
+
+- Apple M2 Pro (Mac14,12)、macOS 27.0.1 で、Python 3.15.2 の `select.kqueue` を使った。nvim は起動していない。スクリプトはコミットしていない。
+- reader と同じく、`EVFILT_PROC` と `NOTE_EXIT` を `EV_ADD | EV_ONESHOT` で足し、event を受け取る場所は渡さなかった。
+- 足す直前に、`ps -o stat=` で子プロセスの状態を確かめた。
+- 各行を 20 回ずつ測る手順を、2 度実行した。load average は 1.3 から 1.6 だった。
+
+| 子プロセス | 足す直前の状態 | 回数 | 結果 |
+|---|---|---|---|
+| `/bin/sleep 5` | 動いている | 40 | 40 回とも足せた。event はなかった |
+| `/usr/bin/true` | 終わったが、親が `wait` していない (zombie) | 40 | 40 回とも `ESRCH` |
+| `/usr/bin/true` | 親が `wait` した後 | 40 | 40 回とも `ESRCH` |
+
+reader は、プロセスを足した後で `wait` する。そのため、GUI で起こるのは 2 行目の場合である。
+
+`nvim::spawn` を通すテストでは、この場合を起こせなかった。同じ日に、debug ビルドの reader に一時的な記録を足して数えた。記録はコミットしていない。nvim は 0.13.0 で、`--clean -n -i NONE` を付けた。login shell は zsh 5.9 である。load average は 1.0 から 1.8 だった。
+
+- 起動引数に `--badflag` を足すテストだけを、50 回実行した。nvim は stdout に何も書かずに終わる。reader は、50 回ともプロセスを足せた。足し終えたのは、shell を起動する `Command::spawn` が戻ってから、中央値 84 µs (67–612 µs) 後である。reader がプロセスの終了を知ったのは、中央値 23.1 ms (22.3–39.4 ms) 後である。
+- `crates/app` の単体テストをすべて並列に動かす実行を、20 回繰り返した。reader は、320 回の起動のすべてでプロセスを足せた。
+
+上の 50 回では、reader が足し終えてからプロセスの終了を知るまでに、22.2 ms 以上あった。`ESRCH` になるのは、shell を起動した GUI が、reader が足すまでにそれだけ遅れたときだと見ている。これは起こして確かめていない。
+
 ## D29 csh と tcsh には対応しない
 
 GitHub issue #18 で、`SHELL` が `/bin/tcsh` か `/bin/csh` だと、GUI が何も示さずに終了コード 0 で終わると報告があった。login shell の `PATH` に nvim がないときも、同じように終わった。Dock から起動すると、使う人には理由が分からない。
