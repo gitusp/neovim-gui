@@ -109,7 +109,7 @@ bold = true
 	- `image` は真偽値を書き、`Ui::hl(row, col)` の [画像の印](spec.md#画像の印-r105-r106) と比べる。
 	- `piece` は、`Ui::cell(row, col)` の文字列を `image::piece` で読んだ結果を書く。読めれば `Piece` の `id`、`row`、`col`、`cols` の順の整数の配列、`None` なら `"none"` である。
 	- `mouse` と `mousemoveevent` は真偽値を書き、`Ui::mouse` と `Ui::mousemoveevent` と比べる。
-	- `url` は、`Ui::url(row, col)` の文字列か、`url` がないことを表す `"none"` を書く。
+	- `url` は、`Ui::hl(row, col)` の `url` の文字列か、`url` がないことを表す `"none"` を書く。
 	- `golden.py` は、記録したバイト列を再生した結果が probe と一致することも確かめる。再生器も、[spec.md の core の公開 API](spec.md#core-の公開-api) の規則で属性を読む。たとえば `underdouble` は `underline` として読む。`hl_attr_define` の `info` からは、倍率の印と画像の印を読む。セルの文字列は、[画像の印](spec.md#画像の印-r105-r106) の規則で読む。
 - `[[notification]]` は、その手順の `NN.msgpack` の各メッセージを `image::notification` で読んだ結果を、届いた順に書く。`None` になるメッセージは書かない。`expect` の要素は、`"load ID PATH"` か `"unload ID"` の文字列である。`[[notification]]` のない手順では、結果は空でなければならない。`golden.py` も、記録したバイト列を自分の読み手で読み、`expect` と一致することを確かめる。
 
