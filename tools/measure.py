@@ -9,10 +9,11 @@
     python3 tools/measure.py open          # D42: what a request at launch finds, and nested
     python3 tools/measure.py drop          # D67: what a job in Terminal mode reads when init.lua pastes dropped paths
     python3 tools/measure.py mouse         # D68: what nvim does with nvim_input_mouse, and when it sends mouse_on and mouse_off
+    python3 tools/measure.py link          # D68: what a D- click mapped to gx and the default right-click menu open
 
 Every nvim runs as `nvim --embed --clean -n -i NONE` through golden.py's Nvim, attaches an
 80x24 UI with ext_linegrid and rgb, and quits at the end of its run. open and drop give nvim `-u`
-with an init.lua that they write. mouse attaches 40x10. Each run waits until the 1-minute load average is 3 or less, and prints
+with an init.lua that they write. mouse attaches 40x10. link replaces vim.ui.open so that nothing opens. Each run waits until the 1-minute load average is 3 or less, and prints
 the load it started at. Standard library only.
 """
 
@@ -540,6 +541,79 @@ def mouse(runs):
         tally(f"  {label}", results, loads)
 
 
+# D68, opening links.
+LINK_SETUP = """vim.ui.open = function(url) vim.g.opened = (vim.g.opened or '') .. url .. ' '; return nil, nil end
+vim.keymap.set('n', '<D-LeftMouse>', '<LeftMouse>gx', { remap = true })
+vim.keymap.set('t', '<D-LeftMouse>', '<C-\\\\><C-n><LeftMouse>gx', { remap = true })
+"""
+LINK_MD = ("vim.api.nvim_buf_set_lines(0, 0, -1, false, { 'see [docs](https://neovim.io/doc/) now' }); "
+           "vim.bo.filetype = 'markdown'; vim.treesitter.start(0, 'markdown')")
+LINK_TXT = "vim.api.nvim_buf_set_lines(0, 0, -1, false, { 'see https://example.com/a?b=1 here' })"
+LINK_TERM = (r"""vim.cmd.terminal([[sh -c "printf 'see https://example.com/t here\n'; """
+             r"""printf '\033]8;;https://example.com/osc\033\\\\osc8link\033]8;;\033\\\\\n'; sleep 30"]])""")
+LINK_STATE = "return { vim.api.nvim_get_mode().mode, vim.g.opened or '' }"
+LINK_CASES = [
+    ("D-click, markdown link text 'docs'", LINK_MD, "", "D-", 0, 6),
+    ("click without D-, markdown link text 'docs'", LINK_MD, "", "", 0, 6),
+    ("D-click, URL in a text buffer", LINK_TXT, "", "D-", 0, 10),
+    ("D-click, URL in a terminal buffer, normal mode", LINK_TERM, "<C-\\><C-n>", "D-", 0, 10),
+    ("D-click, URL in a terminal buffer, Terminal mode", LINK_TERM, "i", "D-", 0, 10),
+    ("D-click, OSC 8 link 'osc8link' in a terminal buffer", LINK_TERM, "<C-\\><C-n>", "D-", 1, 2),
+    ("right-click menu, markdown link text 'docs'", LINK_MD, "", "right", 0, 6),
+    ("right-click menu, URL in a text buffer", LINK_TXT, "", "right", 0, 10),
+    ("right-click menu, URL in a terminal buffer, normal mode", LINK_TERM, "<C-\\><C-n>", "right", 0, 10),
+    ("right-click menu, the word 'see'", LINK_TXT, "", "right", 0, 1),
+]
+
+
+def grid_rows(msgs):
+    rows = {}
+    for msg in msgs:
+        if msg[0] != 2 or msg[1] != "redraw":
+            continue
+        for event in msg[2]:
+            if event[0] != "grid_line":
+                continue
+            for _, row, col, cells, *_ in event[1:]:
+                line = rows.setdefault(row, [" "] * 80)
+                for cell in cells:
+                    for _ in range(cell[2] if len(cell) > 2 else 1):
+                        if col < 80:
+                            line[col] = cell[0]
+                        col += 1
+    return {row: "".join(line).strip() for row, line in rows.items()}
+
+
+def link(runs):
+    print("[mode after, what vim.ui.open got]; a right-click picks Open in web browser when the menu shows it:", flush=True)
+    for name, setup, keys, how, row, col in LINK_CASES:
+        results, loads = [], []
+        for _ in range(runs):
+            loads.append(wait_for_load())
+            with golden.Nvim([]) as nv:
+                gui_start(nv)
+                nv.wait_response(nv.request("nvim_exec_lua", LINK_SETUP + setup, []))
+                read_for(nv, 0.8)
+                if keys:
+                    nv.wait_response(nv.request("nvim_input", keys))
+                    read_for(nv, 0.3)
+                start = len(nv.msgs)
+                button, mod = ("right", "") if how == "right" else ("left", how)
+                for action in ("press", "release"):
+                    nv.wait_response(nv.request("nvim_input_mouse", button, action, mod, 0, row, col))
+                read_for(nv, 0.5)
+                menu = None
+                if how == "right":
+                    items = [text for r, text in sorted(grid_rows(nv.msgs[start:]).items()) if r > row and text]
+                    menu = next((i for i, text in enumerate(items) if "Open in web browser" in text), None)
+                    keys = "<Esc>" if menu is None else "<Down>" * (menu + 1) + "<CR>"
+                    nv.wait_response(nv.request("nvim_input", keys))
+                    read_for(nv, 0.5)
+                state = nv.msgs[nv.wait_response(nv.request("nvim_exec_lua", LINK_STATE, []))][3]
+            results.append(str(state + (["no item"] if how == "right" and menu is None else [])))
+        tally(f"  {name}", results, loads)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -561,6 +635,8 @@ def main():
     p.add_argument("--runs", type=int, default=10)
     p = sub.add_parser("drop")
     p.add_argument("--runs", type=int, default=10)
+    p = sub.add_parser("link")
+    p.add_argument("--runs", type=int, default=5)
     p = sub.add_parser("mouse")
     p.add_argument("--runs", type=int, default=5)
     args = parser.parse_args()
@@ -581,6 +657,8 @@ def main():
         drop(args.runs)
     elif args.command == "mouse":
         mouse(args.runs)
+    elif args.command == "link":
+        link(args.runs)
     else:
         terminal(args.rounds, args.scrollback)
     return 0
