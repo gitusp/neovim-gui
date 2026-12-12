@@ -218,7 +218,6 @@ calls = [
 	{ call = "moved", cell = [0, 0], mouse = true, mousemoveevent = true, expect = "move" },
 ]
 
-# 最後の moved が送られるので、押したボタンは残っていない。
 [[pointer]]
 name = "押したボタンの press が mouse が false で来たら、送らずにそのボタンを忘れる"
 req = ["R11.2"]
@@ -227,7 +226,6 @@ calls = [
 	{ call = "press left", cell = [1, 2], mouse = false, expect = "none" },
 	{ call = "drag left", cell = [1, 3], expect = "none" },
 	{ call = "release left", cell = [1, 3], expect = "none" },
-	{ call = "moved", cell = [1, 4], mouse = true, mousemoveevent = true, expect = "move" },
 ]
 
 # 2 つ目の press で、mouse が false になったことが分かる。release は、最後に送ったセルと違っても送る。
@@ -286,13 +284,13 @@ calls = [
 ]
 
 [[pointer]]
-name = "押したボタンがある間と、mousemoveevent が false の間は、moved を送らない"
+name = "mousemoveevent が false の間は moved を送らず、押したボタンがあっても moved を送る"
 req = ["R11.4"]
 calls = [
 	{ call = "moved", cell = [0, 0], mouse = true, mousemoveevent = false, expect = "none" },
 	{ call = "moved", cell = [0, 0], mouse = true, mousemoveevent = true, expect = "move" },
 	{ call = "press left", cell = [0, 1], mouse = true, expect = "press left" },
-	{ call = "moved", cell = [0, 2], mouse = true, mousemoveevent = true, expect = "none" },
+	{ call = "moved", cell = [0, 2], mouse = true, mousemoveevent = true, expect = "move" },
 	{ call = "release left", cell = [0, 2], expect = "release left" },
 	{ call = "moved", cell = [0, 3], mouse = true, mousemoveevent = true, expect = "move" },
 ]

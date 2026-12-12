@@ -524,7 +524,7 @@ events = [
 - 同じセルの `drag` と `moved` は送らない。`press`、`drag`、`release`、`moved` のどれの後でも、最後に送ったセルと比べる。
 - 2 つのボタンを押したまま、それぞれの `drag` と `release` を送る。
 - 押したボタンの `press` がまた来たら、新しい `press` として送る。
-- 押したボタンがある間の `moved` は送らない。`mousemoveevent` が false の `moved` も送らない。
+- `mousemoveevent` が false の `moved` は送らない。押したボタンがあっても、`moved` は送る。
 
 ## crates/app の接続テスト
 

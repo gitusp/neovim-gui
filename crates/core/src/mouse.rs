@@ -91,8 +91,7 @@ impl Pointer {
     }
 
     pub fn moved(&mut self, cell: (u16, u16), mouse: bool, mousemoveevent: bool) -> Option<Event> {
-        let send =
-            mouse && mousemoveevent && !self.pressed.contains(&true) && self.last != Some(cell);
+        let send = mouse && mousemoveevent && self.last != Some(cell);
         send.then(|| self.sent(Event::Move, cell))
     }
 

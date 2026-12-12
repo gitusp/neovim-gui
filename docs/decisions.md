@@ -3533,6 +3533,7 @@ terminal モードには、ほかのモードからも入れて確かめた。�
 
 - `Pointer` は、`Press` を送ったボタンについてだけ、`Drag` と `Release` を送る。`mouse_off` が届いた後も、そのボタンを離すまで送る。nvim は、押したボタンを離す操作をいつも受け取る。
 - AppKit は、key でないウィンドウのクリックを `mouseDown:` に渡さない。そのクリックの `Release` も、`Press` を送っていないので送らない。
+- `Pointer` は、押したボタンがあっても `Move` を送る。Apple の Cocoa Event Handling Guide の「Handling Mouse Events」は、mouse-moved のイベントは mouse-down から次の mouse-up までの間には起こらないと書いている。押したボタンがあるのに `mouseMoved:` が届くのは、そのボタンの `…Up:` が届かなかったときだけである。そこで `Move` を止めると、そのボタンをもう 1 回押して離すまで、`Move` を送れなくなる。
 - ホイールの量は、`Ui::mouse` が false の間は `Scroll` に渡さない。`mouse_on` が届いた後に、前の量で余分にスクロールしないためである。
 
 ### ホイールの換算

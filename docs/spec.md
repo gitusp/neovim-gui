@@ -449,7 +449,8 @@ GUI は、マウスの操作を `nvim_input_mouse` で nvim に送る。操作�
 
 ### ポインタの移動 (R11.4)
 
-- ボタンを押さずにポインタを動かした操作は、`Ui::mousemoveevent` と `Ui::mouse` が true のときだけ、`Move` として送る。ポインタの下のセルが、`Pointer` が最後に送った操作のセルと違うときだけ送る。押したボタンがあれば、`Move` は送らない。
+- ボタンを押さずにポインタを動かした操作は、`Ui::mousemoveevent` と `Ui::mouse` が true のときだけ、`Move` として送る。ポインタの下のセルが、`Pointer` が最後に送った操作のセルと違うときだけ送る。
+- `Move` は、押したボタンがあっても送る。ボタンを押している間は、AppKit は `mouseMoved:` を届けず、`…Dragged:` を届ける。押したボタンがあるのに `mouseMoved:` が届くのは、そのボタンの `…Up:` が届かなかったときである ([D68](decisions.md#送るかどうかを-core-で決める))。
 - ビューは、`mouseMoved`、`activeInKeyWindow`、`inVisibleRect` を指定した `NSTrackingArea` を持つ。ウィンドウが key のときだけ、`mouseMoved:` が届く。
 - nvim 0.13.0 は、`mousemoveevent` が off でも、`Move` を `<MouseMove>` として扱う。`:help 'mousemoveevent'` は、ポインタの移動が保留中のマッピングを打ち切ることがあると書いている。nvim 0.13.0 でも、`Move` は保留中のマッピングを打ち切った。GUI がいつも `Move` を送ると、`mousemoveevent` を off にしても、マッピングが打ち切られる ([D68](decisions.md#nvim-が決めること))。
 
