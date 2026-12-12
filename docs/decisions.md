@@ -1899,7 +1899,10 @@ nvim 0.12.6 を `--clean -n -i NONE --headless` で起動し、`nvim_set_hl` で
 - `blink` は描かない。点滅には、タイマーと定期的な描き直しが要る。[philosophy.md](philosophy.md#やらないこと) は、アニメーションを作らないと決めている。Ghostty も、`blink` を読むが描かない。`src/renderer` はこの印を使わない。
 - `altfont` は描かない。nvim の TUI は SGR 11 を送るが、3 つの terminal はどれも元のフォントで描く。WezTerm は、`term/src/terminalstate/mod.rs` の 2824 行目で `Sgr::Font` を無視する。Ghostty の `src/terminal/sgr.zig` と kitty の `cursor_from_sgr` は、11 を読まない。
 - grid のセルの `blend` は使わない。nvim の TUI は、カーソルのほかでは `blend` を使わない。`winblend` と `pumblend` は、nvim の compositor が下の色と混ぜてから送る。`src/nvim/ui_compositor.c` の 436 行目から 451 行目で確かめた。
-- `url` は描かない。リンクはマウスで開くものである。この判断のとき、[philosophy.md](philosophy.md#やらないこと) は、マウス操作を作らないと決めていた。[D68](#d68-マウスはnvim-が-mouse_on-を送っている間だけ送る) でマウスの操作を nvim に送ることにした後も、GUI が `url` のセルをクリックで開くことは、マウスの操作の意味を決めることなので、GUI はしない。リンクは、nvim の `gx` と右クリックのメニューで開ける ([リンクを開く](#リンクを開く))。OSC 8 のリンクは、init.lua が GUI に URL を尋ねて開く ([D69](#d69-osc-8-のリンクはinitlua-が-gui-に-url-を尋ねて開く))。
+- `url` は描かない。最初の理由は、リンクはマウスで開くもので、[philosophy.md](philosophy.md#やらないこと) がマウス操作を作らないと決めていたことである。
+- [D68](#d68-マウスはnvim-が-mouse_on-を送っている間だけ送る) でマウスの操作を nvim に送ることにした後も、GUI が `url` のセルをクリックで開くことは、マウスの操作の意味を決めることなので、GUI はしない。リンクは、nvim の `gx` と右クリックのメニューで開ける ([リンクを開く](#リンクを開く))。OSC 8 のリンクは、init.lua が GUI に URL を尋ねて開く ([D69](#d69-osc-8-のリンクはinitlua-が-gui-に-url-を尋ねて開く))。
+- マウスの操作を送ることにした後も、`url` で見た目を変えない。リンクの見た目は、リンクを出すアプリが決めている。2026-12-12 に、nvim 0.13.0 の `:terminal` で動く Claude Code 2.1.345 を見た。下の欄の PR のリンクの hl は、`url` と一緒に `underline` と前景色を持っていた。1 回確かめた。
+- リンクがクリックで開くかどうかは、init.lua が決める ([D69](#d69-osc-8-のリンクはinitlua-が-gui-に-url-を尋ねて開く))。GUI が `url` のセルに印を付けると、開かないリンクにも印が付く。
 - nvim は、ドキュメントにない `nocombine`、`fg_indexed`、`bg_indexed` も送る (`highlight.c` の 986 行目、1003 行目、1007 行目)。
 - `nocombine` は、nvim の TUI も使わない。
 - `fg_indexed` と `bg_indexed` は使わない。nvim の TUI は、このとき RGB の代わりに terminal のパレットの番号を送る。`tui.c` の 876 行目と 893 行目で確かめた。GUI にはパレットがないので、RGB を使う。
@@ -3444,6 +3447,16 @@ GUI は、マウスの操作を `nvim_input_mouse` で送るだけにする。�
 - 上の表では、`mouse` が空でも、nvim は `nvim_input_mouse` で動いた。GUI が `mouse_off` を無視すると、init.lua で `mouse` を空にしても、マウスが効いてしまう。
 - そのため、GUI は、`mouse_on` が届いている間だけ、マウスの操作を送る。
 
+### ほかの UI も、mouse_off の間は送らない
+
+`mouse` を効かせるのに `mouse_on` と `mouse_off` を使うのは、nvim の TUI と同じ形である。2026-12-12 に、各リポジトリの既定のブランチのソースを読んで確かめた。
+
+- nvim は、`src/nvim/ui.c` の `ui_check_mouse` で、`mouse` と今のモードから、マウスが効くかを決める。
+- nvim の TUI は、`mouse_on` で外側の terminal のマウスの報告を有効にし、`mouse_off` で無効にする。`src/nvim/tui/tui.c` の `tui_mouse_on` と `tui_mouse_off` で確かめた。外側の terminal が報告しないので、`mouse` が空なら、クリックは nvim に届かない。
+- nvim-qt は、`mouse_off` の間、マウスの操作を扱わない。`src/gui/shell.cpp` の 682 行目から 684 行目と、1525 行目と 1625 行目で確かめた。
+- Neovide も、`mouse_off` の間、ボタンとホイールの操作を扱わない。`src/editor/mod.rs` の 290 行目から 297 行目と、`src/window/mouse_manager.rs` の 427 行目と 521 行目で確かめた。
+- nvim のヘルプは、ほかの UI はこのイベントを無視してよいと書いている。下の表のとおり、無視すると、`mouse` を空にしてもマウスが効く。
+
 ### mouse_on と mouse_off が届くとき
 
 同じ条件で、各手順の後に nvim が送った `mouse_on`、`mouse_off`、`mode_change` を記録した。5 回とも同じだった。
@@ -3635,6 +3648,11 @@ issue #158 で、`:terminal` の OSC 8 のリンクもクリックで開きた�
 - [Neovim runtime/doc/api-ui-events.txt](https://github.com/neovim/neovim/blob/master/runtime/doc/api-ui-events.txt)
 - [Ghostty src/config/Config.zig](https://github.com/ghostty-org/ghostty/blob/main/src/config/Config.zig)
 - [kitty kitty/options/definition.py](https://github.com/kovidgoyal/kitty/blob/master/kitty/options/definition.py)
+- [Neovim src/nvim/tui/tui.c](https://github.com/neovim/neovim/blob/master/src/nvim/tui/tui.c)
+- [Neovim src/nvim/ui.c](https://github.com/neovim/neovim/blob/master/src/nvim/ui.c)
+- [nvim-qt src/gui/shell.cpp](https://github.com/equalsraf/neovim-qt/blob/master/src/gui/shell.cpp)
+- [Neovide src/editor/mod.rs](https://github.com/neovide/neovide/blob/main/src/editor/mod.rs)
+- [Neovide src/window/mouse_manager.rs](https://github.com/neovide/neovide/blob/main/src/window/mouse_manager.rs)
 - [WezTerm config/src/font.rs](https://github.com/wezterm/wezterm/blob/main/config/src/font.rs)
 - [WezTerm wezterm-font/src/parser.rs](https://github.com/wezterm/wezterm/blob/main/wezterm-font/src/parser.rs)
 - [WezTerm wezterm-font/src/lib.rs](https://github.com/wezterm/wezterm/blob/main/wezterm-font/src/lib.rs)
