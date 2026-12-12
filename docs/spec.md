@@ -43,6 +43,7 @@ main は `flush` のたびには描かない。nvim は、`jobwait()` で待つ�
 - 画像のスレッドは、最初の画像を読む前に、`MTLCreateSystemDefaultDevice` で Metal の device を得て、自分の command queue を作る。
 - GPU スレッドも、同じ関数で device を得る。この関数は、同じプロセスの中では同じ device のオブジェクトを返す。そのため、画像のテクスチャは、描画と同じ device のものになる。単体テストが、これを確かめる。
 - 画像のスレッドは、mip level を作るコマンドが終わるのを待ってから、テクスチャを main に渡す。渡した後は、そのテクスチャに触れない。
+- 画像のスレッドは、1 つの load を autorelease pool の中で扱う。`thread::spawn` で作ったスレッドには pool がない。pool がないと、Metal と Foundation が autorelease したオブジェクトは解放されない ([D70](decisions.md#d70-画像のスレッドはload-ごとに-autorelease-pool-を空にする))。
 
 状態を書き換えるのは main だけである。reader とバイト列を受け渡すところだけにロックを使う。
 

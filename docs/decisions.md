@@ -3718,6 +3718,29 @@ issue #158 で、`:terminal` の OSC 8 のリンクもクリックで開きた�
 - GUI が、クリックのたびに、そのセルの `url` を User autocmd で nvim に渡す。どのクリックをリンクの操作とするかは、結局 init.lua が決める。尋ねる形なら、要るときだけ渡せばよい。
 - nvim が、`:terminal` のリンク先を Lua から読めるようになるのを待つ。いつ変わるかは、この GUI からは決められない。読めるようになれば、`neovim_gui_url` は要らなくなる。
 
+## D70 画像のスレッドは、load ごとに autorelease pool を空にする
+
+2026-12-12 のレビューで、画像のスレッドに autorelease pool がないと指摘された。`thread::spawn` で作ったスレッドには、pool がない。pool がないと、Metal と Foundation が autorelease したオブジェクトは解放されない。
+
+2026-12-12 に、Apple M2 Pro、macOS 27.0.1、rustc 1.95.0 で測った。nvim は使わない。
+
+- `crates/app` の `Images` と `image::spawn` で、2 × 2 ピクセルの PNG の load と unload を繰り返す一時的なテストを足した。テストはコミットしていない。
+- 100 回の後と、さらに 5000 回の後に、テストのプロセスの phys_footprint を、`proc_pid_rusage` の `ri_phys_footprint` で読んだ。
+- `OBJC_DEBUG_MISSING_POOLS=YES` で、pool のないスレッドで autorelease されたオブジェクトを runtime に書かせた。
+- release ビルドで、前と後を 3 回ずつ動かした。測った後に 2 回見た load average は、1.81 と 2.72 だった。
+
+| 測ったもの | 前 | 後 |
+|---|---:|---:|
+| 5000 回で増えた phys_footprint | 2.6〜2.7 MiB | 0.4〜0.5 MiB |
+| 1 回の load で、画像のスレッドが pool なしで autorelease したオブジェクト | 3 | 0 |
+
+- 前は、1 回の load ごとに、`MTLTextureDescriptorInternal`、`AGXG14XFamilyBlitContext`、`__NSCFString` を 1 つずつ autorelease した。runtime は、どれも解放されないと書いた。
+- 前も後も、1 回の load ごとに `AGXG14SDevice` が 2 つ残った。テストのスレッドがテクスチャを手放すときに autorelease したものである。テストのループも pool で囲むと、5100 回で 1 つになった (1 回)。GUI では、テクスチャを手放すのは main で、main には AppKit の pool がある。
+- 後に残った 1 回あたり 0.08〜0.11 KiB の増え方は、調べていない。テストのループも pool で囲んだときも、0.08 KiB だった。
+- GUI のプロセスでは測っていない。
+
+画像のスレッドは、1 つの load を `objc2::rc::autoreleasepool` の中で扱う ([スレッド](spec.md#スレッド-r25-r26))。
+
 ## 出典
 
 - [winit PR #4374](https://github.com/rust-windowing/winit/pull/4374)
