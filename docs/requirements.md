@@ -156,3 +156,4 @@
 | R11.6 | 修飾キーは、キーと同じく、Option を `M`、Ctrl を `C`、Shift を `S`、Cmd を `D` として送る。 | G |
 | R11.7 | GUI はクリックの回数を数えない。ダブルクリックかどうかは、nvim が `mousetime` で決める。 | M |
 | R11.8 | key でないウィンドウのクリックは、ウィンドウを key にするだけで、nvim に送らない。 | M |
+| R11.9 | nvim から `neovim_gui_url` の要求が届いたら、GUI は、grid のそのセルの hl の `url` を返す。`url` がなければ nil を返す。リンクを開くかどうかと開き方は、init.lua が決める。 | G, M |

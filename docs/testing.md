@@ -109,6 +109,7 @@ bold = true
 	- `image` は真偽値を書き、`Ui::hl(row, col)` の [画像の印](spec.md#画像の印-r105-r106) と比べる。
 	- `piece` は、`Ui::cell(row, col)` の文字列を `image::piece` で読んだ結果を書く。読めれば `Piece` の `id`、`row`、`col`、`cols` の順の整数の配列、`None` なら `"none"` である。
 	- `mouse` と `mousemoveevent` は真偽値を書き、`Ui::mouse` と `Ui::mousemoveevent` と比べる。
+	- `url` は、`Ui::url(row, col)` の文字列か、`url` がないことを表す `"none"` を書く。
 	- `golden.py` は、記録したバイト列を再生した結果が probe と一致することも確かめる。再生器も、[spec.md の core の公開 API](spec.md#core-の公開-api) の規則で属性を読む。たとえば `underdouble` は `underline` として読む。`hl_attr_define` の `info` からは、倍率の印と画像の印を読む。セルの文字列は、[画像の印](spec.md#画像の印-r105-r106) の規則で読む。
 - `[[notification]]` は、その手順の `NN.msgpack` の各メッセージを `image::notification` で読んだ結果を、届いた順に書く。`None` になるメッセージは書かない。`expect` の要素は、`"load ID PATH"` か `"unload ID"` の文字列である。`[[notification]]` のない手順では、結果は空でなければならない。`golden.py` も、記録したバイト列を自分の読み手で読み、`expect` と一致することを確かめる。
 
@@ -197,6 +198,7 @@ linespace 0
 | `open` | `NeovimGuiOpen` の autocmd がないとき、画面は変わらない。autocmd を定義した後は、`'`、`"`、`$(…)`、`\|`、`%`、`#`、`*`、日本語、空白を含むパスが、変わらずに `data.paths` に届く。autocmd は届いたパスをバッファの行にする | R8.2, R8.4 |
 | `drop` | `NeovimGuiDrop` の autocmd がないとき、`drop` で画面は変わらない。`NeovimGuiOpen` と `NeovimGuiDrop` の autocmd を定義した後は、`drop` のパスは `NeovimGuiDrop` の autocmd にだけ届き、`open` のパスは `NeovimGuiOpen` の autocmd にだけ届く。各 autocmd は、自分の pattern と届いたパスをバッファの行にする。パスには、`open` と同じ文字を含める | R8.4, R8.5 |
 | `mouse` | 起動の後は、`mouse` が true、`mousemoveevent` が false である。100 行のバッファで、左ボタンの `press` と `release` でカーソルが動く。`wheel` の `down` で画面がスクロールする。`<S-D-LeftMouse>` に対応付けた Lua が、`S-D-` のクリックでバッファの行を書き換える。`:` の cmdline では `mouse` が false になり、`<Esc>` で true に戻る。`mouse=` で false になる。`mousemoveevent` を on にすると true になり、`<MouseMove>` に対応付けた Lua が `move` で動く | R11.1, R11.2, R11.4, R11.6 |
+| `link` | `:terminal` の `printf` が、OSC 8 のリンクを前後の文字と 1 行に出す。リンクの文字のセルの `url` はリンク先になり、前後の文字のセルは `"none"` になる | R11.9 |
 | `image_marker` | `lua` の手順で、`{bold = true}` の `NeovimGuiImage` を定義し、spec.md の Lua の `cell` で作った文字列を `virt_lines` に置く。印の付いたセルは、`image` が true、`scale` が `"none"` で、`piece` が文字列の 4 つの数になる。各数が 12543 のセルも読める。`NeovimGuiScale175` と `NeovimGuiImage` の両方を付けたセルも、`scale` は `"none"` になる。`NeovimGuiImageX` のセルは、`image` が false になる。結合文字が 7 つのセルと、c が C と等しいセルは、`piece` が `"none"` になる。`NeovimGuiImage` を link にすると、`image` は false になり、両方を付けたセルの `scale` は 175 になる。属性のない `NeovimGuiImage` でも、`image` は false になる | R10.5, R10.6, R10.10 |
 | `image_notify` | `NeovimGuiImage` の autocmd がないとき、`image_loaded` で画面は変わらない。autocmd を定義した後は、`image_loaded` と `image_failed` の `data` が、autocmd の書くバッファの行になる。`lua` の手順で、GUI のチャンネルに load と unload の通知を送る。`[[notification]]` は、`id` が 0 と 12543 の通知、相対パスの load、後ろに余分な引数のある通知を含む。範囲の外の `id`、整数でない `id`、文字列でない `path`、引数の足りない通知は、`None` になる | R10.3, R10.4 |
 
@@ -567,6 +569,7 @@ cargo test -p neovim-gui
 	- `.zprofile` が `echo` で 1 行を書き、`PATH` を `/usr/bin:/bin` にする。nvim には `-c` を渡さない。その行があっても、GUI は終了コード 1 で終わり、`exit status: 127` を標準エラーに書く ([起動できないとき](spec.md#起動できないとき-r19))。
 - `SHELL` の値の検査は、設定されていない、`/bin/csh`、`/bin/tcsh`、`tcsh` を失敗とし、`/bin/zsh` を通す。
 - 別のテストは、プラグインが GUI に要求を送った後も、nvim が入力を処理することを確かめる。`ihello<Esc>` の後に、`:silent! call rpcrequest(nvim_list_uis()[0].chan, 'gui_query')<CR>Abye<Esc>` を 1 回の `Input` で送る。`<CR>` の後のキーは、`rpcrequest` が戻るまで処理されない。GUI がエラーで返事をすると、行 0 が `hellobye` になる (issue #16)。
+- 別のテストは、`neovim_gui_url` への返事を確かめる。1 つ目の `Command` で、行 0 の `link text` の `link` に、`url` が `https://example.com` の extmark を置く。描き直しが届いてから、2 つ目の `Command` で、`rpcrequest(nvim_list_uis()[0].chan, 'neovim_gui_url', 0, 1)` と、列を 6 にした結果を、`string()` で行 1 と行 2 に書く。行 1 は `'https://example.com'`、行 2 は `v:null` になる (R11.9)。nvim 0.13.0 で、この手順を 3 回試し、3 回ともこうなった。
 - 別のテストは、nvim が GUI に送った要求が 2 つ重なっても、nvim が入力を処理することを確かめる。`call rpcrequest(nvim_list_uis()[0].chan, 'first')` を `Command` で送り、続けて `'second'` を送る同じ形の `Command` を送る。nvim は `first` への返事を待つ間に 2 つ目の `Command` を処理するので、`second` の要求は `first` の中に重なる。テストは 2 つの要求が届くまで扱わずに待ち、まとめて `Session` に渡す。GUI は届いた順に返事をする。その後に `ihello<Esc>` を送ると、行 0 が `hello` になる。`SetClientInfo` を送らない GUI では、nvim は `first` への返事でチャンネルを閉じて終了する。
 - テストが失敗しても nvim は残らない。`Nvim` は drop されるときに、動いている nvim を kill する。
 - 同じコマンドで、`guifont` の照合、文字のラスタライズ、atlas の棚の詰め方、atlas が一杯になったと扱う条件、フレームのインスタンスの列、画像の切れ端の位置と順、インスタンス描画の分け方、最後のフレームが持つ画像のテクスチャ、preedit の並べ方、preedit で atlas が一杯になったときの作り直し、ImageIO での画像のファイルの読み込み、画像の mipmap のテクスチャ、画像の id ごとの状態と返事、画像のスレッドのテクスチャの device、`NSEvent` から `KeyEvent` への変換、引数の引用、起動引数の解釈の単体テストも動く。
@@ -687,7 +690,8 @@ cargo test -p neovim-gui --test appkit
 | ほかのアプリを前面にして、GUI のウィンドウの文字をクリック | GUI が前面に出る。カーソルは動かない | R11.8 |
 | `mouse=a` で、ほかのアプリを前面にしたまま、GUI のウィンドウの上でホイールを回す | GUI のウィンドウがスクロールする。GUI は前面に出ない | R11.5 |
 | URL の上で右クリックし、メニューの「Open in web browser」を選ぶ | 既定のブラウザで URL が開く | R11.1 |
-| [spec.md のリンク](spec.md#リンク) のマッピングを init.lua に書き、`:terminal` の URL を Cmd+クリック | 既定のブラウザで URL が開く | R11.1, R11.6 |
+| [spec.md のリンク](spec.md#リンク-r119) の init.lua で、`:terminal` の Claude Code の下の欄の `PR #N` を Cmd+クリック | 既定のブラウザで PR のページが開く。terminal モードのまま残る | R11.9 |
+| 同じ init.lua で、`:terminal` に出たただの URL を Cmd+クリック | 既定のブラウザで URL が開く。normal モードに移る | R11.1, R11.6 |
 | `mouse=a` の insert で、かなモードの `ka` で preedit を出し、別の行をクリック | preedit は、新しいカーソルの位置に移る。確定すると、その位置に入る | R4.3 |
 
 次の項目は、markdown の見出しに倍率の印を付けるプラグインを使う。参照のプラグインは、別のリポジトリ [gitusp/markdown-style.nvim](https://github.com/gitusp/markdown-style.nvim) にある。`guifont` と `linespace` は普段の値にする。

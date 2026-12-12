@@ -1899,7 +1899,7 @@ nvim 0.12.6 を `--clean -n -i NONE --headless` で起動し、`nvim_set_hl` で
 - `blink` は描かない。点滅には、タイマーと定期的な描き直しが要る。[philosophy.md](philosophy.md#やらないこと) は、アニメーションを作らないと決めている。Ghostty も、`blink` を読むが描かない。`src/renderer` はこの印を使わない。
 - `altfont` は描かない。nvim の TUI は SGR 11 を送るが、3 つの terminal はどれも元のフォントで描く。WezTerm は、`term/src/terminalstate/mod.rs` の 2824 行目で `Sgr::Font` を無視する。Ghostty の `src/terminal/sgr.zig` と kitty の `cursor_from_sgr` は、11 を読まない。
 - grid のセルの `blend` は使わない。nvim の TUI は、カーソルのほかでは `blend` を使わない。`winblend` と `pumblend` は、nvim の compositor が下の色と混ぜてから送る。`src/nvim/ui_compositor.c` の 436 行目から 451 行目で確かめた。
-- `url` は描かない。リンクはマウスで開くものである。この判断のとき、[philosophy.md](philosophy.md#やらないこと) は、マウス操作を作らないと決めていた。[D68](#d68-マウスはnvim-が-mouse_on-を送っている間だけ送る) でマウスの操作を nvim に送ることにした後も、GUI が `url` のセルをクリックで開くことは、マウスの操作の意味を決めることなので、GUI はしない。リンクは、nvim の `gx` と右クリックのメニューで開ける ([リンクを開く](#リンクを開く))。
+- `url` は描かない。リンクはマウスで開くものである。この判断のとき、[philosophy.md](philosophy.md#やらないこと) は、マウス操作を作らないと決めていた。[D68](#d68-マウスはnvim-が-mouse_on-を送っている間だけ送る) でマウスの操作を nvim に送ることにした後も、GUI が `url` のセルをクリックで開くことは、マウスの操作の意味を決めることなので、GUI はしない。リンクは、nvim の `gx` と右クリックのメニューで開ける ([リンクを開く](#リンクを開く))。OSC 8 のリンクは、init.lua が GUI に URL を尋ねて開く ([D69](#d69-osc-8-のリンクはinitlua-が-gui-に-url-を尋ねて開く))。
 - nvim は、ドキュメントにない `nocombine`、`fg_indexed`、`bg_indexed` も送る (`highlight.c` の 986 行目、1003 行目、1007 行目)。
 - `nocombine` は、nvim の TUI も使わない。
 - `fg_indexed` と `bg_indexed` は使わない。nvim の TUI は、このとき RGB の代わりに terminal のパレットの番号を送る。`tui.c` の 876 行目と 893 行目で確かめた。GUI にはパレットがないので、RGB を使う。
@@ -3549,7 +3549,7 @@ terminal モードには、ほかのモードからも入れて確かめた。�
 - nvim は、`golden.py` の `Nvim` で、`--embed --clean -n -i NONE` で起動し、80x24 で attach した。
 - `vim.ui.open` を、渡された URL を覚えるだけの関数に置き換えた。ブラウザは開かない。
 - Markdown のバッファでは、`vim.treesitter.start` で treesitter を動かした。
-- Cmd+クリックは、[spec.md のリンク](spec.md#リンク) の例と同じマッピングで、`<D-LeftMouse>` を `gx` につないだ。
+- Cmd+クリックは、normal モードで `<D-LeftMouse>` を `<LeftMouse>gx` に、terminal モードで `<C-\><C-n><LeftMouse>gx` につないだ。どちらも `remap` を付けた。
 - 右クリックの後、nvim が描いたメニューに「Open in web browser」があれば、`<Down>` と `<CR>` で選んだ。なければ `<Esc>` を送った。
 - 各 5 回で、5 回とも同じ結果だった。
 
@@ -3564,13 +3564,59 @@ terminal モードには、ほかのモードからも入れて確かめた。�
 | 右クリック | URL でない `see` | メニューに項目が出ず、なし |
 
 - GUI は、リンクを開く仕組みを持たない。開き方は、nvim の既定のメニューと init.lua のマッピングが決める。
-- `:terminal` の OSC 8 のリンクは、この方法では開けない。nvim は、OSC 8 の URL を、`hl_attr_define` の `url` で UI に送る。開くには、GUI が `url` のセルをクリックで開くことになる。マウスの操作の意味を GUI が決めることになるので、今は作らない。
+- `:terminal` の OSC 8 のリンクは、この方法では開けない。nvim は、OSC 8 の URL を、`hl_attr_define` の `url` で UI に送る。開き方は、[D69](#d69-osc-8-のリンクはinitlua-が-gui-に-url-を尋ねて開く) で決めた。
 
 ### 採らなかった案
 
 - `mouse_on` と `mouse_off` を無視して、いつも送る。上の表のとおり、`mouse` を空にしてもマウスが効いてしまう。
 - GUI がクリックの回数を数え、`<2-LeftMouse>` を `nvim_input` で送る。nvim が `mousetime` で数えるので、要らない。
 - Shift を押した操作を送らず、GUI が文字を選ぶ。選んだ文字をコピーする仕組みも要る。nvim の Visual モードで足りる。
+
+## D69 OSC 8 のリンクは、init.lua が GUI に URL を尋ねて開く
+
+issue #158 で、`:terminal` の OSC 8 のリンクもクリックで開きたいと求められた。[D68](#リンクを開く) のとおり、`gx` は OSC 8 のリンク先を開けない。nvim は、リンク先を `hl_attr_define` の `url` で UI に送る。nvim 0.13.0 のヘルプには、`:terminal` のリンク先を Lua から読む方法が書かれていない。
+
+### Claude Code は nvim の中でも OSC 8 を出す
+
+2026-12-12 に、Claude Code 2.1.345 を nvim 0.13.0 の `:terminal` で起動し、8 秒の間に届いた `hl_attr_define` を見た。nvim は `--embed --clean -n -i NONE` で起動し、80x24 で attach した。
+
+- Claude Code の下の欄の `PR #159` の hl は、`url` に PR の URL を持っていた。
+- 環境変数 `FORCE_HYPERLINK=1` を付けても付けなくても、同じだった。各 1 回確かめた。
+
+### GUI は、尋ねられた URL を返すだけにする
+
+- GUI は、`url` を hl の表に覚える。nvim から `neovim_gui_url` の要求が届いたら、そのセルの `url` を返す。
+- いつ尋ね、返った URL をどうするかは、init.lua が決める。
+- GUI はすでに、nvim から届いた要求に、届いた順に返事をしている ([D33](#d33-gui-のチャンネルの種類は-msgpack-rpc-にする))。この判断で変わるのは返事の中身だけで、返事の順は変わらない。
+- GUI は、届いた順にメッセージを扱う。nvim の要求は、それより前に nvim が送った redraw の後に届く。そのため、GUI の答えには、nvim が要求の前に送った grid がすべて入る。
+
+### 尋ねる形を試す
+
+[spec.md のリンク](spec.md#リンク-r119) の init.lua で試した。`vim.ui.open` だけを、渡された URL を覚える関数に置き換えた。`python3 tools/measure.py link` の後半で測り直せる。
+
+- `measure.py` が GUI の代わりをした。`hl_attr_define` の `url` と、`grid_line` のセルの hl を覚え、`neovim_gui_url` に答えた。
+- nvim は `--embed --clean -n -i NONE` で起動し、80x24 で attach した。測った日と Mac は [D68](#リンクを開く) と同じである。
+- `:terminal` の `printf` は、`go `、リンク先が `https://example.com/osc` の `osc8link`、` back `、`https://example.com/t` を 1 行に出した。
+- 各 5 回で、5 回とも同じ結果だった。
+
+| Cmd+クリックした文字 | 前のモード | GUI の返事 | 後のモード | `vim.ui.open` に渡った値 |
+|---|---|---|---|---|
+| `osc8link` | `t` | `https://example.com/osc` | `t` | `https://example.com/osc` |
+| `osc8link` | `nt` | `https://example.com/osc` | `nt` | `https://example.com/osc` |
+| `back` | `t` | nil | `nt` | `back`。`gx` がファイル名として開こうとした |
+| `https://example.com/t` | `t` と `nt` | nil | `nt` | `https://example.com/t` |
+| Markdown の `[docs](https://neovim.io/doc/)` の `docs` | `n` | `https://neovim.io/doc/` | `n` | `https://neovim.io/doc/` |
+| テキストのバッファの `https://example.com/a?b=1` | `n` | nil | `n` | `https://example.com/a?b=1` |
+
+- terminal モードのまま開けたのは、GUI の返事で開いたときだけだった。
+- treesitter の `url` も `hl_attr_define` の `url` で届くので、Markdown のリンクも GUI の返事で開いた。
+- 例の初めの版は、`gx` に回すかを、モードが `n` かどうかで決めていた。`:terminal` のバッファの normal モードは `nt` なので、ただの URL を開けなかった。今の例は、モードが `t` かどうかで、`gx` の前に terminal モードを抜けるかを決める。
+
+### 採らなかった案
+
+- GUI が、Cmd+クリックで `url` のセルを自分で開く。init.lua は要らない。しかし、クリックの意味を GUI が決めることになる。init.lua で `<D-LeftMouse>` を対応付けても、GUI が先に開いてしまう。
+- GUI が、クリックのたびに、そのセルの `url` を User autocmd で nvim に渡す。どのクリックをリンクの操作とするかは、結局 init.lua が決める。尋ねる形なら、要るときだけ渡せばよい。
+- nvim が、`:terminal` のリンク先を Lua から読めるようになるのを待つ。いつ変わるかは、この GUI からは決められない。読めるようになれば、`neovim_gui_url` は要らなくなる。
 
 ## 出典
 

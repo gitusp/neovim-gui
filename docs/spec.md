@@ -17,7 +17,7 @@ release ビルドは、ルートの `Cargo.toml` の `lto = true` で作る。`c
 |---|---|---|
 | main | AppKit のイベント、`Ui` と `Input` の更新、描画 | `Ui`, `Input`, 描画の資源 |
 | reader | nvim の stdout を読み、バイト列を main に渡す。nvim のプロセスが終わったら、main に知らせる | なし |
-| writer | main が `rpc::encode` と `rpc::encode_error` で作ったバイト列を nvim の stdin に書く | なし |
+| writer | main が `rpc::encode` と `Ui::reply` で作ったバイト列を nvim の stdin に書く | なし |
 | GPU | 起動時に Metal の device、command queue、pipeline を作り、main に渡して終わる | なし |
 | 画像 | load の通知で受け取ったファイルを ImageIO で読み、テクスチャを作って main に渡す ([読み込み](#読み込み-r103-r104-r109-r1011)) | なし |
 
@@ -27,7 +27,7 @@ main は受け取ったバイト列を `rpc::Decoder` に渡す。`Decoder::mess
 
 1. `GetApiInfo` への返事なら、`InstallCmdtypeHook` を送る。
 2. 最後に送った `UiAttach` か `TryResize` への返事なら、返事が届いたことを覚える ([描く flush](#描く-flush-r47))。
-3. nvim からの要求なら、エラーで返事をする ([メッセージの形](#メッセージの形-r23))。`image::notification` が値を返す通知なら、[読み込み](#読み込み-r103-r104-r109-r1011) の規則で扱う。それ以外のメッセージは `Ui::handle` に渡す。
+3. nvim からの要求なら、`Ui::reply` で返事をする ([メッセージの形](#メッセージの形-r23))。`image::notification` が値を返す通知なら、[読み込み](#読み込み-r103-r104-r109-r1011) の規則で扱う。それ以外のメッセージは `Ui::handle` に渡す。
 4. `Ui::mode` と `Ui::cmdtype` を `Input::set_mode` と `Input::set_cmdtype` に渡し、返った効果を溜める。値が前と同じなら、どちらも効果を返さない。
 5. `Ui::handle` が true を返したら、[nvim が変えた大きさを戻す](#nvim-が変えた大きさを戻す-r65) の規則で、`TryResize` を送り直すかどうかを決める。描かない `flush` でも決める。
 6. そのメッセージが、手元のメッセージのうち `ui::flushes` が true になる最後のものなら、[描く flush](#描く-flush-r47) の規則に従って描画する。手元に後の `flush` があれば、描かない。
@@ -86,7 +86,7 @@ nvim と GUI は msgpack-rpc でやりとりする。メッセージは次の 3 
 
 | 形 | `rpc` の型 | GUI の扱い |
 |---|---|---|
-| `[0, msgid, method, params]` | `Request`、`Message::Request` | GUI が nvim に送る要求は `rpc::encode` で作る。nvim から届いた要求には、どれにもエラーで返事をする。 |
+| `[0, msgid, method, params]` | `Request`、`Message::Request` | GUI が nvim に送る要求は `rpc::encode` で作る。nvim から届いた要求には、`neovim_gui_url` なら URL で、ほかはエラーで返事をする。 |
 | `[1, msgid, error, result]` | `Message::Response` | 返事。`GetApiInfo`、`UiAttach`、`TryResize` の返事だけを使う。 |
 | `[2, method, params]` | `Message::Notification` | 通知。redraw と `neovim_gui_cmdtype` を `Ui::handle` が扱う。`neovim_gui_image_load` と `neovim_gui_image_unload` は `image::notification` が読む。 |
 
@@ -94,7 +94,7 @@ nvim と GUI は msgpack-rpc でやりとりする。メッセージは次の 3 
 - 上の 3 つの形にならない値は、`rpc::Decoder` が読み捨てる。
 - `rpc::Decoder` は、メッセージを値の木にしない。メッセージの中の値は、届いたバイト列の上の `rpc::ValueRef` で、読むときに読む。木を作ると、メモリはバイト列の約 24 倍になり、main は nvim が書く速さに追いつかないことがある。理由は [D54](decisions.md#d54-メッセージは届いたバイト列の上で読む) にある。
 - 値の終わりを探すときも、`ValueRef` が値を読み飛ばすときも、入れ子を再帰しない。そのため、どれだけ深い値が届いても、stack は溢れない ([D32](decisions.md#d32-msgpack-の配列と-map-は-64-段まで読む))。
-- nvim から届いた要求への返事は、`[1, msgid, "neovim-gui does not handle requests", nil]` である。msgid は要求のものを使う。返事は `rpc::encode_error` で作る。プラグインが `rpcrequest` で GUI のチャンネルに要求を送ると、nvim は返事が届くまで入力を処理しない。返事を受け取った `rpcrequest` は、この文字列を含むエラーになる。その後、nvim は入力の処理を続ける。
+- `neovim_gui_url` のほかの要求への返事は、`[1, msgid, "neovim-gui does not handle requests", nil]` である。msgid は要求のものを使う。`neovim_gui_url` への返事は、[リンク](#リンク-r119) にある。プラグインが `rpcrequest` で GUI のチャンネルに要求を送ると、nvim は返事が届くまで入力を処理しない。返事を受け取った `rpcrequest` は、この文字列を含むエラーになる。その後、nvim は入力の処理を続ける。
 - nvim は、要求への返事を待つ間も、GUI から届いた要求を処理する。その処理の中でプラグインがまた `rpcrequest` を送ると、nvim が返事を待つ要求は 2 つになる。チャンネルの種類が `msgpack-rpc` でなければ、nvim は最後に送った要求への返事だけを受け付ける。ほかの返事が届くと、nvim はチャンネルを閉じて終了する。後に届いた要求から返事をしても、nvim が 2 つの返事を 1 回の読み取りで読めば、同じく終了する。nvim が内側の要求を待ち終えたかどうかは、GUI からは見えない。そこで GUI は、起動時に `SetClientInfo` で、チャンネルの種類を `msgpack-rpc` にする。この種類のチャンネルからは、nvim は待っているどの要求への返事も受け付ける。GUI は要求に、届いた順に返事をする。理由は [D33](decisions.md#d33-gui-のチャンネルの種類は-msgpack-rpc-にする) にある。
 - msgid は、GUI が 1 から順に 1 ずつ増やす。`rpc::encode` は msgid を引数で受け取り、数えるのは呼び出し側である。
 - `rpc::encode` は、各値を msgpack の最も短い形で書く。ただし、小数はいつも float 64 の形で書く。map のキーは、下の表に書いた順に並べる。`golden.py` の packer も同じ規則で書くので、同じ要求はバイト単位で一致する。
@@ -148,7 +148,7 @@ nvim は `[2, "redraw", [[name, args…], …]]` の形で通知を送る。1 �
 | `grid_scroll grid top bot left right rows cols` | 範囲 `[top, bot) × [left, right)` の中身を `rows` 行だけ動かす。`rows > 0` なら上へ、`rows < 0` なら下へ動かす。空いたセルは変えない。nvim が後で `grid_line` を送る。 |
 | `grid_cursor_goto grid row col` | カーソルを動かす。 |
 | `default_colors_set rgb_fg rgb_bg rgb_sp cterm_fg cterm_bg` | 既定の色を変える。 |
-| `hl_attr_define id rgb_attr cterm_attr info` | `rgb_attr` と、`info` から読んだ [倍率の印](#倍率の印-r91) と [画像の印](#画像の印-r105-r106) を hl の表に入れる。`cterm_attr` は無視する。 |
+| `hl_attr_define id rgb_attr cterm_attr info` | `rgb_attr` と、`info` から読んだ [倍率の印](#倍率の印-r91) と [画像の印](#画像の印-r105-r106) を hl の表に入れる。`rgb_attr` の `url` も、描かずに覚える ([リンク](#リンク-r119))。`cterm_attr` は無視する。 |
 | `mode_info_set enabled mode_info` | カーソルの形の表を入れ替える。 |
 | `mode_change mode mode_idx` | 現在のモードと `mode_idx` を変える。`Input` への伝え方は [スレッド](#スレッド-r25-r26) にある。 |
 | `option_set name value` | `guifont`、`linespace`、`mousemoveevent` を覚える。ほかは無視する。 |
@@ -487,19 +487,40 @@ GUI は、`scrollWheel:` の量を、`Wheel` の操作の回数に直して送�
 - 修飾キーは、操作の `NSEvent` の `modifierFlags` から読む。
 - `:help 'mouse'` は、Shift を押すとマウスを一時的に無効にできると書いている。GUI は文字を選ばないので、無効にしても使い道がない。GUI は、Shift を押した操作も `S-` を付けて送る。
 
-### リンク
+### リンク (R11.9)
 
-- GUI は、リンクを開く仕組みを持たない。リンクは、nvim の `gx` と、nvim の既定の右クリックのメニューで開く ([D68](decisions.md#リンクを開く))。
+- GUI は、リンクを開かない。開くかどうかと開き方は、nvim と init.lua が決める ([D68](decisions.md#リンクを開く)、[D69](decisions.md#d69-osc-8-のリンクはinitlua-が-gui-に-url-を尋ねて開く))。
 - nvim 0.13.0 の `mousemodel` の既定は `popup_setpos` である。URL の上で右クリックすると、nvim が描くメニューに「Open in web browser」が出る。選ぶと、nvim が `vim.ui.open` で開く。init.lua は要らない。
-- Cmd を押したクリックで開くには、init.lua で `<D-LeftMouse>` を `gx` につなぐ。
+- nvim の `gx` は、LSP のリンク、`url` を持つ extmark、treesitter の `url` から URL を探す。どれもなければ、カーソルの下の文字列をファイル名として開く。
+- `:terminal` の OSC 8 のリンクは、`gx` では開けない。`gx` は、リンク先の URL ではなく、見えている文字列を開こうとする。
+- nvim は、OSC 8 のリンク先と、extmark と treesitter の `url` を、`hl_attr_define` の `rgb_attr` の `url` で GUI に送る。GUI は、`url` を hl の表に覚える。描きはしない。
+- nvim から `neovim_gui_url` の要求が届いたら、GUI は、`[1, msgid, nil, url]` で返事をする。引数は、grid の行と列の 2 つの整数で、0 から数える。`url` は、そのセルの hl の `url` の文字列である。`url` がないセルと grid の外のセルでは、nil を返す。
+- 引数が 2 つの 0 以上の整数でなければ、`[1, msgid, "neovim_gui_url takes a row and a col", nil]` で返事をする。
+- GUI は、ほかの要求と同じく、届いた順にメッセージを扱った後の grid で答える。要求より前に届いた `grid_line` は、`flush` の前のものも答えに入る。
+- 次の init.lua は、Cmd+クリックで GUI に URL を尋ねる。URL があれば `vim.ui.open` で開き、なければ `gx` に回す。GUI の返事で開いたときは、terminal モードのまま残る。`gx` に回すと、normal モードに移る。
 
 ```lua
-vim.keymap.set("n", "<D-LeftMouse>", "<LeftMouse>gx", { remap = true })
-vim.keymap.set("t", "<D-LeftMouse>", "<C-\\><C-n><LeftMouse>gx", { remap = true })
-```
+local function gui_channel()
+	for _, ui in ipairs(vim.api.nvim_list_uis()) do
+		local client = vim.api.nvim_get_chan_info(ui.chan).client
+		if client and client.name == "neovim-gui" then
+			return ui.chan
+		end
+	end
+end
 
-- `gx` は、LSP のリンク、`url` を持つ extmark、treesitter の `url` から URL を探す。どれもなければ、カーソルの下のファイル名を開く。
-- `:terminal` の OSC 8 のリンクは、この方法では開けない。`gx` は、リンク先の URL ではなく、見えている文字列を開こうとする。
+vim.keymap.set({ "n", "t" }, "<D-LeftMouse>", function()
+	local pos = vim.fn.getmousepos()
+	local chan = gui_channel()
+	local url = chan and vim.rpcrequest(chan, "neovim_gui_url", pos.screenrow - 1, pos.screencol - 1)
+	if url and url ~= vim.NIL then
+		vim.ui.open(url)
+		return
+	end
+	local keys = vim.api.nvim_get_mode().mode == "t" and "<C-\\><C-n><LeftMouse>gx" or "<LeftMouse>gx"
+	vim.api.nvim_feedkeys(vim.keycode(keys), "m", false)
+end)
+```
 
 ### preedit があるとき
 
@@ -742,7 +763,7 @@ U+2500 から U+257F の 128 文字を、この文書では罫線と呼ぶ。罫
 - `blink` は描かない。点滅には、タイマーと定期的な描き直しが要る。点滅はアニメーションなので、[やらないこと](philosophy.md#やらないこと) に当たる。
 - `altfont` は描かない。WezTerm、Ghostty、kitty は、どれも元のフォントで描く。
 - grid のセルの `blend` は使わない。nvim の TUI も使わない。`winblend` と `pumblend` は、nvim が下の色と混ぜてから送る。`blend` を使うのは、[カーソル](#カーソル-r45-r412) だけである。
-- `url` は描かない。リンクは、nvim の `gx` と右クリックのメニューで開く ([リンク](#リンク))。GUI が `url` のセルをクリックで開くのは、マウスの操作の意味を決めることで、[やらないこと](philosophy.md#やらないこと) に当たる。
+- `url` は描かない。GUI は、`url` を覚えて、`neovim_gui_url` の要求に返すだけにする ([リンク](#リンク-r119))。GUI が `url` のセルをクリックで開くのは、マウスの操作の意味を決めることで、[やらないこと](philosophy.md#やらないこと) に当たる。
 - `nocombine` は使わない。nvim の TUI も使わない。
 - `fg_indexed` と `bg_indexed` は使わない。nvim の TUI は、このとき RGB の代わりに terminal のパレットの番号を送る。GUI にはパレットがないので、`foreground` と `background` の RGB を使う。
 - `font` は描かない。nvim 0.13.0 は、`nvim_set_hl` の `font` を、`rgb_attr` の `font` として送る。GUI は、どのセルも `guifont` のフォントで描く。nvim の TUI も使わない。
@@ -1586,6 +1607,8 @@ pub mod ui {
 		pub fn busy(&self) -> bool;
 		pub fn mouse(&self) -> bool;
 		pub fn mousemoveevent(&self) -> bool;
+		pub fn url(&self, row: u16, col: u16) -> Option<&str>;
+		pub fn reply(&self, id: u32, method: &str, params: rpc::ValueRef<'_>) -> Vec<u8>;
 	}
 }
 
@@ -1749,6 +1772,8 @@ pub mod mouse {
 - `Ui::busy` は、`busy_start` の後は true、`busy_stop` の後は false を返す。初めは false である。
 - `Ui::mouse` は、`mouse_on` の後は true、`mouse_off` の後は false を返す。初めは false である。
 - `Ui::mousemoveevent` は、`option_set` で最後に届いた `mousemoveevent` の値を返す。初めは false である。
+- `Ui::url` は、セルの hl の `url` を返す。`url` を持たない hl のセルと、grid の外のセルでは `None` を返す。
+- `Ui::reply` は、msgid が `id` の要求への返事のバイト列を作る。`method` が `neovim_gui_url` なら、[リンク](#リンク-r119) の規則で返事をする。ほかの `method` には、`rpc::encode_error` で `neovim-gui does not handle requests` のエラーを返す。
 - `Input::key_down` は、経路が生なら `Done` に送る文字列を入れて返す。経路が IME なら `AskIme` を返す。preedit がないときの `<Esc>` は、ルート表で IME でも生として扱う (R3.14)。呼び出し側は `interpretKeyEvents` を呼び、届いた callback を `insert_text` などに渡し、最後に `finish_ime` を呼ぶ。
 - `Input::do_command` は selector を受け取らない。どの selector でも、`finish_ime` が元のキーを生のキーとして送る (R3.7)。
 - `Effect::Preedit` の `selected_utf16` は、IME が preedit の中で選んだ範囲である。`text` の UTF-16 単位で数える。`start` は `end` 以下で、`end` は `text` の UTF-16 の長さ以下である。長さが 0 の範囲は、IME のカーソルの位置を表す。
