@@ -261,7 +261,7 @@ enum CursorShape {
 
 ```lua
 local chan = ...
-local group = vim.api.nvim_create_augroup("neovim_gui", {})
+local group = vim.api.nvim_create_augroup("neovim_gui_cmdtype", {})
 local stack = {}
 vim.api.nvim_create_autocmd("CmdlineEnter", {
 	group = group,
@@ -279,6 +279,7 @@ vim.api.nvim_create_autocmd("CmdlineLeave", {
 })
 ```
 
+- フックの autocmd は、`neovim_gui_cmdtype` のグループに入れる。`nvim_create_augroup` は、同じ名前のグループにある autocmd を消す。init.lua は、`NeovimGuiOpen` の autocmd を `neovim_gui` のグループに入れることがある。フックが `neovim_gui` のグループを作ると、attach の前に init.lua が入れた autocmd が消える。nvim 0.13.0 で、`neovim_gui` のグループの User autocmd が、フックの後に 1 つから 0 になった (1 回)。
 - 通知は、同じ操作の `mode_change` より前に届く。`:`、`/`、`?`、`<C-o>:`、`input()` で確認した。
 - `<C-r>=` のように cmdline の中で別の cmdline に入ると、通知は内側の種類を送り、出ると外側の種類に戻す。
 - nvim は、コマンドを実行する前に `CmdlineLeave` を起こす。フックはそこで種類を空文字列にして知らせる。`mode_change` は、nvim が次に `flush` するまで届かない。その間、モード名は cmdline のままで、種類は空文字列である ([D7](decisions.md#cmdline-を出てから-mode_change-が届くまで))。

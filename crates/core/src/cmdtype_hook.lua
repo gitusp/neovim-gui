@@ -1,5 +1,5 @@
 local chan = ...
-local group = vim.api.nvim_create_augroup("neovim_gui", {})
+local group = vim.api.nvim_create_augroup("neovim_gui_cmdtype", {})
 local stack = {}
 vim.api.nvim_create_autocmd("CmdlineEnter", {
 	group = group,
