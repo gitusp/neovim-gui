@@ -1179,6 +1179,33 @@ GUI は回数の規則を変えず、この制限を spec.md に書く ([nvim �
 - 表の条件では、`columns` か `lines` を変える modeline のあるファイルを、nvim が人の操作なしに読み直したときに起きた。
 - 残った大きさは、ウィンドウの大きさを変えれば戻る ([nvim が変えた大きさを戻す](spec.md#nvim-が変えた大きさを戻す-r65))。
 
+### 戻した後も残るメモリ
+
+2026-12-12 のレビューで、modeline が grid を大きくすると、GUI は送り直す前に大きな grid を作ると指摘された。[修正後の flush](#修正後の-flush) のピークの RSS と同じことである。grid を戻した後に、そのメモリが OS に返るかを確かめた。
+
+2026-12-12 に、Apple M2 Pro、macOS 27.0.1、rustc 1.95.0、Homebrew の nvim 0.13.0 で測った。測った後に 2 回見た load average は、1.81 と 2.72 だった。
+
+- `crates/app` の `Session` の接続テストに、一時的なテストを足した。テストはコミットしていない。
+- nvim は `--clean -n -i NONE` で起動し、80x24 で attach した。テストは `:set columns=10000 lines=1000` を `nvim_input` で送り、GUI が送り直して grid が 80x24 に戻るのを待った。
+- テストのプロセスの phys_footprint を、`proc_pid_rusage` の `ri_phys_footprint` で読んだ。release ビルドで 3 回動かした。
+
+| 時点 | phys_footprint |
+|---|---|
+| 80x24 の最初の `flush` の後 | 2.4 MiB |
+| 10000x1000 の `flush` の後 | 354.2〜354.3 MiB |
+| 80x24 に戻って 1 秒後 | 354.3 MiB |
+
+- 10000x1000 の grid は、36 バイトのセルが 1000 万個で、343 MiB である。
+- grid を手放しても、malloc はその領域を OS に返さなかった。core の `Ui` に `grid_resize` を渡すだけの一時的な example でも同じだった。80x24 に戻った後の `vmmap --summary` には、343.3 MiB の `Malloc Large (empty)` が resident と dirty のまま残った (1 回)。[D63](#d63-画素を描く-bitmap-はcoregraphics-に確保させる) の画素の配列と同じである。
+- 同じ example で、`malloc_zone_pressure_relief(NULL, 0)` は 0 バイトを返し、phys_footprint は変わらなかった (3 回)。
+- 同じ example で、10000x1000 と 80x24 をさらに 2 回繰り返しても、phys_footprint は 344.8〜344.9 MiB のままだった (3 回)。malloc は、残した領域を使い直す。
+- nvim 0.13.0 は、`columns` を 10000 まで、`lines` を 1000 までに切る。`--headless` で `:set columns=100000 lines=100000` を実行すると、`&columns` は 10000、`&lines` は 1000 になった (1 回)。そのため、残るメモリは 343 MiB を超えない。
+
+GUI は、grid のセルの数に上限を付けない。
+
+- 上限は、どのウィンドウとフォントの grid よりも大きくなければならない。`guifont` の `hN` は小さくできるので、上限はウィンドウの大きさで決まる。core の `Ui` はウィンドウの大きさを知らないので、上限を付けるには、ウィンドウの大きさを `Ui` に渡す API が要る。
+- 残るのは、極端な大きさの modeline のあるファイルを開いた後の、343 MiB までのメモリである。[philosophy.md の原則](philosophy.md#原則) の 5 に合わせ、実際に困る場面に出会ったら検討し直す。
+
 ## D31 キーが 65536 個以上あれば、描かない新しいキーは覚えない
 
 GitHub issue #20 で、atlas の cache が際限なく増えると報告があった。インクのない文字は、atlas を使わず、描かないものとしてキーだけを覚える。atlas が一杯にならないので、cache は空にならない。nvim は `" \u{e0041}\u{e0042}\u{e0043}"` のような文字列を 1 つのセルに入れるので、キーの種類には実質的な上限がない。

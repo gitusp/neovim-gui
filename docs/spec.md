@@ -1189,6 +1189,7 @@ unload を受け取ったら、GUI はその `id` の画像を手放す。
 - 読み込み中の `id` の unload では、GUI は読み終えた画像を捨て、返事をしない。
 - GUI が持たず、読み込み中でもない `id` の unload は、無視する。
 - unload の後は、同じ `id` をまた load できる。
+- GUI は、持つ画像の数も、テクスチャの大きさの合計も制限しない。どの画像をいつ手放すかは、プラグインが決める。16384 × 16384 の画像のテクスチャは、mip level を含めて 1,376 MiB である ([D63](decisions.md#d63-画素を描く-bitmap-はcoregraphics-に確保させる))。
 
 `id` の画像は、load の後は変わらない ([D59](decisions.md#d59-gui-はimageio-が読む画像のファイルだけを読む))。
 
