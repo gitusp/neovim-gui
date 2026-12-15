@@ -290,8 +290,16 @@ fn cell(
     let hl = ui.hl(row, col);
     let colors = Colors::of(hl, (fg, bg));
     if opaque || colors.bg != bg {
-        out.backgrounds
-            .push(Instance::solid(cell.rect(false), colors.bg));
+        let background = Instance::solid(cell.rect(false), colors.bg);
+        if let Some(last) = out.backgrounds.last_mut()
+            && last.rect[1] == cell.y
+            && last.rect[0] + last.rect[2] == cell.x
+            && last.color == background.color
+        {
+            last.rect[2] += cell.width;
+        } else {
+            out.backgrounds.push(background);
+        }
     }
     if hl.image {
         out.pieces
@@ -1359,6 +1367,33 @@ mod tests {
     const DEFAULTS: (u32, u32, u32) = (0xe0e0e0, 0x202020, 0xff00ff);
 
     #[test]
+    fn backgrounds_join_only_adjacent_cells_with_the_same_resolved_color() {
+        let ui = marked(
+            &["      ", "      "],
+            &["rs.rb.", ".....b"],
+            &[
+                ('r', "Search", map(&[color("background", RED)])),
+                (
+                    's',
+                    "Visual",
+                    map(&[color("foreground", RED), flag("reverse")]),
+                ),
+                ('b', "DiffAdd", map(&[color("background", BLUE)])),
+            ],
+        );
+        let frame = frame_of(&ui, &METRICS, &mut glyphs(METRICS));
+        assert_eq!(
+            of_kind(&frame, Kind::Solid),
+            [
+                Instance::solid([0.0, 0.0, 20.0, 20.0], RED),
+                Instance::solid([30.0, 0.0, 10.0, 20.0], RED),
+                Instance::solid([40.0, 0.0, 10.0, 20.0], BLUE),
+                Instance::solid([50.0, 20.0, 10.0, 20.0], BLUE),
+            ]
+        );
+    }
+
+    #[test]
     fn colors_fill_from_the_defaults_and_reverse_swaps_them() {
         let ui = ui(
             DEFAULTS,
@@ -1382,13 +1417,7 @@ mod tests {
             .iter()
             .map(|i| (i.rect, i.color))
             .collect();
-        assert_eq!(
-            backgrounds,
-            [
-                ([10.0, 0.0, 10.0, 20.0], rgba(0xe0e0e0)),
-                ([20.0, 0.0, 10.0, 20.0], rgba(0xe0e0e0)),
-            ]
-        );
+        assert_eq!(backgrounds, [([10.0, 0.0, 20.0, 20.0], rgba(0xe0e0e0))]);
         let glyphs: Vec<_> = of_kind(&frame, Kind::Mask)
             .iter()
             .map(|i| (i.rect[0], i.color))
@@ -1677,7 +1706,14 @@ mod tests {
             padding: 12.0,
             ..METRICS
         };
-        let ui = grid(map(&[("background", int(0x00ff00))]), &["   ", "   "]);
+        let ui = marked(
+            &["   ", "   "],
+            &["rbr", "rbr"],
+            &[
+                ('r', "Search", map(&[color("background", RED)])),
+                ('b', "DiffAdd", map(&[color("background", BLUE)])),
+            ],
+        );
         let rects: Vec<_> = frame_of(&ui, &metrics, &mut glyphs(metrics))
             .iter()
             .map(|i| i.rect)
