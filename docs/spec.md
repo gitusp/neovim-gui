@@ -1542,7 +1542,7 @@ pub mod rpc {
 	pub struct Decoder;
 	impl Decoder {
 		pub fn new() -> Decoder;
-		pub fn push(&mut self, bytes: &[u8]);
+		pub fn push(&mut self, bytes: Vec<u8>);
 		pub fn messages(&self) -> impl DoubleEndedIterator<Item = Message<'_>> + ExactSizeIterator;
 		pub fn release(&mut self, n: usize);
 	}

@@ -76,12 +76,12 @@ impl Decoder {
         Decoder::default()
     }
 
-    pub fn push(&mut self, bytes: &[u8]) {
-        self.buf.extend_from_slice(bytes);
-        self.scan();
-    }
-
-    fn scan(&mut self) {
+    pub fn push(&mut self, bytes: Vec<u8>) {
+        if self.buf.is_empty() {
+            self.buf = bytes;
+        } else {
+            self.buf.extend(bytes);
+        }
         // In locals, the loop keeps them out of memory.
         let (mut scanned, mut pending) = (self.scanned, self.pending);
         while let Some((len, items)) = msgpack::extent(&self.buf[scanned..]) {
@@ -351,7 +351,7 @@ mod tests {
         let mut decoder = Decoder::new();
         let mut messages = Vec::new();
         for piece in pieces {
-            decoder.push(piece);
+            decoder.push(piece.to_vec());
             messages.extend(decoder.messages().map(Read::from));
             let len = decoder.messages().len();
             decoder.release(len);
@@ -374,7 +374,7 @@ mod tests {
         let bytes = [e_with_deep_and_seven, request_5_with_deep].concat();
         let decode = move || {
             let mut decoder = Decoder::new();
-            decoder.push(&bytes);
+            decoder.push(bytes);
             let mut messages = decoder.messages();
             assert_eq!(messages.len(), 2);
             let Some(Message::Notification { method, params }) = messages.next() else {
@@ -488,7 +488,7 @@ mod tests {
         let params =
             |decoder: &Decoder| -> Vec<Option<i64>> { decoder.messages().map(param).collect() };
         let mut decoder = Decoder::new();
-        decoder.push(&[message(1), message(2), message(3)].concat());
+        decoder.push([message(1), message(2), message(3)].concat());
         decoder.release(0);
         assert_eq!(params(&decoder), [Some(1), Some(2), Some(3)]);
         let back: Vec<_> = decoder.messages().rev().map(param).collect();
@@ -496,11 +496,11 @@ mod tests {
         decoder.release(1);
         let fourth = message(4);
         let (front, rest) = fourth.split_at(2);
-        decoder.push(front);
+        decoder.push(front.to_vec());
         assert_eq!(params(&decoder), [Some(2), Some(3)]);
         decoder.release(2);
         assert_eq!(params(&decoder), []);
-        decoder.push(rest);
+        decoder.push(rest.to_vec());
         assert_eq!(params(&decoder), [Some(4)]);
     }
 

@@ -1248,7 +1248,7 @@ mod tests {
         let params = events.into_iter().map(batch).collect();
         let msg = Value::Array(vec![int(2), str("redraw"), Value::Array(params)]);
         let mut decoder = Decoder::new();
-        decoder.push(&rpc::encode_value(&msg));
+        decoder.push(rpc::encode_value(&msg));
         for msg in decoder.messages() {
             ui.handle(&msg);
         }

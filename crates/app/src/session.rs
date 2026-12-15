@@ -200,7 +200,7 @@ impl Session {
         self.api_info.is_none()
     }
 
-    pub fn push(&mut self, bytes: &[u8]) {
+    pub fn push(&mut self, bytes: Vec<u8>) {
         self.decoder.push(bytes);
     }
 
@@ -321,7 +321,7 @@ mod tests {
             let mut effects = Vec::new();
             while !self.session.until_last_flush(&mut effects) {
                 match self.recv(what, deadline) {
-                    Output::Bytes(bytes) => self.session.push(&bytes),
+                    Output::Bytes(bytes) => self.session.push(bytes),
                     Output::Exited(_) => panic!("nvim exited while waiting for {what}"),
                 }
             }
@@ -367,8 +367,8 @@ mod tests {
                 let Output::Bytes(bytes) = self.recv(what, deadline) else {
                     panic!("nvim exited while waiting for {what}");
                 };
-                decoder.push(&bytes);
-                self.session.push(&bytes);
+                decoder.push(bytes.clone());
+                self.session.push(bytes);
                 for msg in decoder.messages() {
                     over |= done(&msg);
                 }

@@ -75,7 +75,7 @@ mod tests {
 
     fn read(message: Value) -> Option<Notification> {
         let mut decoder = Decoder::new();
-        decoder.push(&encode_value(&message));
+        decoder.push(encode_value(&message));
         let msg = decoder.messages().next().expect("one message");
         notification(&msg)
     }

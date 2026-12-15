@@ -247,8 +247,7 @@ fn forward(inbox: &Arc<Inbox>, activate: bool, output: Output) {
 /// Takes nvim's output on main. The first frame brings the app to the front if `activate`.
 fn on_output(inbox: &Inbox, activate: bool) {
     let mtm = MainThreadMarker::new().expect("the main queue runs on the main thread");
-    let bytes = inbox.take();
-    with_app(|app| app.session.push(&bytes));
+    with_app(|app| app.session.push(inbox.take()));
     loop {
         let mut effects = Vec::new();
         let flushed = with_app(|app| app.session.until_last_flush(&mut effects));

@@ -370,7 +370,7 @@ mod tests {
         let mut decoder = Decoder::new();
         loop {
             match output.recv_timeout(Duration::from_secs(10)) {
-                Ok(Output::Bytes(bytes)) => decoder.push(&bytes),
+                Ok(Output::Bytes(bytes)) => decoder.push(bytes),
                 Ok(Output::Exited(_)) => panic!("nvim exited before it sent getcwd()"),
                 Err(_) => panic!("no getcwd() from nvim within 10 s"),
             }
@@ -411,7 +411,7 @@ mod tests {
         let mut decoder = Decoder::new();
         loop {
             match output.recv_timeout(Duration::from_secs(10)) {
-                Ok(Output::Bytes(bytes)) => decoder.push(&bytes),
+                Ok(Output::Bytes(bytes)) => decoder.push(bytes),
                 Ok(Output::Exited(_)) => break,
                 Err(_) => panic!("no Exited within 10 s of qa!"),
             }
