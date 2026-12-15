@@ -222,12 +222,11 @@ impl Renderer {
             (frame, overlay) = build(&mut self.atlas);
         }
         let textures = frame.shown(None)[0]
-            .iter()
-            .filter(|instance| instance.kind == Kind::Image)
-            .map(|piece| {
-                let image = images.get(piece.image as u16);
-                let image = image.expect("the GUI holds the image of each piece");
-                (piece.image, image.texture.clone())
+            .chunk_by(|a, b| a.kind == b.kind && a.image == b.image)
+            .filter(|group| group[0].kind == Kind::Image)
+            .map(|group| {
+                let id = group[0].image;
+                (id, images.get(id as u16).unwrap().texture.clone())
             })
             .collect();
         self.frame = Some(Built {
