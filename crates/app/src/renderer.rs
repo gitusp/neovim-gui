@@ -399,7 +399,7 @@ mod tests {
         let redraw = Value::Str("redraw".to_owned());
         let msg = Value::Array(vec![Value::Int(2), redraw, Value::Array(params)]);
         let mut decoder = Decoder::new();
-        decoder.push(&rpc::encode_value(&msg));
+        decoder.push(rpc::encode_value(&msg));
         for msg in decoder.messages() {
             ui.handle(&msg);
         }

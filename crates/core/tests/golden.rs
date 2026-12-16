@@ -563,7 +563,7 @@ fn replay(steps: &[Vec<u8>], last: usize, chunk: Option<usize>) -> Ui {
     let mut decoder = Decoder::new();
     let mut ui = Ui::new();
     let mut feed = |bytes: &[u8]| {
-        decoder.push(bytes);
+        decoder.push(bytes.to_vec());
         for msg in decoder.messages() {
             ui.handle(&msg);
         }
@@ -680,7 +680,7 @@ fn read(path: &Path) -> Vec<u8> {
 /// A decoder that holds every message of `bytes`.
 fn decoder(bytes: &[u8]) -> Decoder {
     let mut decoder = Decoder::new();
-    decoder.push(bytes);
+    decoder.push(bytes.to_vec());
     decoder
 }
 

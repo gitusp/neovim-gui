@@ -568,7 +568,7 @@ mod tests {
     /// What `Ui::handle` and `flushes` return for the message `msg`, sent as nvim sends it.
     fn handle(ui: &mut Ui, msg: Value) -> (bool, bool) {
         let mut decoder = Decoder::new();
-        decoder.push(&encode_value(&msg));
+        decoder.push(encode_value(&msg));
         let mut messages = decoder.messages();
         let (Some(msg), None) = (messages.next(), messages.next()) else {
             panic!("{msg:?} is not one message");
@@ -779,7 +779,7 @@ mod tests {
     fn reply(ui: &Ui, id: i64, method: &str, params: Vec<Value>) -> Vec<u8> {
         let request = Value::Array(vec![int(0), int(id), str(method), Value::Array(params)]);
         let mut decoder = Decoder::new();
-        decoder.push(&encode_value(&request));
+        decoder.push(encode_value(&request));
         let Some(Message::Request { id, method, params }) = decoder.messages().next() else {
             panic!("{request:?} is not a request");
         };
