@@ -8,24 +8,24 @@ req = ["R11.3"]
 cell_size = [10, 20]
 scales = { a = 200 }
 rows = [
-	"x       ",
-	"        ",
 	"A B     ",
+	"        ",
+	"x       ",
 ]
 marks = [
-	"........",
-	"pppp....",
 	"apap....",
+	"pppp....",
+	"........",
 ]
 # A の区間は 0 から 20、B の区間は 20 から 40 である。
 points = [
-	{ at = [15, 50], expect = [2, 0] },
-	{ at = [25, 30], expect = [2, 2] },
-	{ at = [45, 50], expect = [2, 4] },
-	{ at = [-5, 90], expect = [2, 0] },
-	{ at = [5, 30], expect = [2, 0] },
-	{ at = [35, 50], expect = [2, 2] },
-	{ at = [5, 10], expect = [0, 0] },
+	{ at = [15, 10], expect = [0, 0] },
+	{ at = [25, 30], expect = [0, 2] },
+	{ at = [45, 10], expect = [0, 4] },
+	{ at = [-5, -30], expect = [0, 0] },
+	{ at = [5, 30], expect = [0, 0] },
+	{ at = [35, 10], expect = [0, 2] },
+	{ at = [5, 50], expect = [2, 0] },
 ]
 
 [[cell]]
@@ -63,20 +63,20 @@ req = ["R11.3"]
 cell_size = [10, 20]
 scales = { a = 150 }
 rows = [
-	"        ",
 	"A BC    ",
+	"        ",
 ]
 marks = [
-	"ppppp...",
 	"apaap...",
+	"ppppp...",
 ]
 points = [
-	{ at = [14, 30], expect = [1, 0] },
-	{ at = [15, 30], expect = [1, 2] },
-	{ at = [15, 10], expect = [1, 2] },
-	{ at = [29, 10], expect = [1, 2] },
-	{ at = [30, 30], expect = [1, 3] },
-	{ at = [44, 30], expect = [1, 3] },
+	{ at = [14, 10], expect = [0, 0] },
+	{ at = [15, 10], expect = [0, 2] },
+	{ at = [15, 30], expect = [0, 2] },
+	{ at = [29, 30], expect = [0, 2] },
+	{ at = [30, 10], expect = [0, 3] },
+	{ at = [44, 10], expect = [0, 3] },
 ]
 
 # n = round(1.25 × 2) = 3。A は列 0、B は列 1 にあり、列 2 は空きである。
@@ -87,22 +87,22 @@ req = ["R11.3"]
 cell_size = [10, 20]
 scales = { a = 125 }
 rows = [
-	"      ",
 	"AB    ",
+	"      ",
 ]
 marks = [
-	"pppppp",
 	"aap...",
+	"pppppp",
 ]
 points = [
-	{ at = [12, 30], expect = [1, 0] },
-	{ at = [13, 30], expect = [1, 1] },
-	{ at = [24, 30], expect = [1, 1] },
-	{ at = [25, 30], expect = [1, 2] },
-	{ at = [29, 30], expect = [1, 2] },
-	{ at = [25, 10], expect = [1, 2] },
-	{ at = [5, 10], expect = [1, 0] },
-	{ at = [30, 10], expect = [0, 3] },
+	{ at = [12, 10], expect = [0, 0] },
+	{ at = [13, 10], expect = [0, 1] },
+	{ at = [24, 10], expect = [0, 1] },
+	{ at = [25, 10], expect = [0, 2] },
+	{ at = [29, 10], expect = [0, 2] },
+	{ at = [25, 30], expect = [0, 2] },
+	{ at = [5, 30], expect = [0, 0] },
+	{ at = [30, 30], expect = [1, 3] },
 ]
 
 # float が A と B の空きセルを覆い、どちらの並びも 1 セルで短く切れる。
@@ -114,20 +114,20 @@ req = ["R11.3"]
 cell_size = [10, 20]
 scales = { a = 200 }
 rows = [
-	" |      ",
 	"A|B|    ",
+	" |      ",
 ]
 marks = [
-	"p.pppppp",
 	"a.a.....",
+	"p.pppppp",
 ]
 points = [
-	{ at = [5, 30], expect = [1, 0] },
-	{ at = [15, 30], expect = [1, 1] },
+	{ at = [5, 10], expect = [0, 0] },
 	{ at = [15, 10], expect = [0, 1] },
-	{ at = [25, 10], expect = [1, 2] },
-	{ at = [35, 30], expect = [1, 3] },
+	{ at = [15, 30], expect = [1, 1] },
+	{ at = [25, 30], expect = [0, 2] },
 	{ at = [35, 10], expect = [0, 3] },
+	{ at = [35, 30], expect = [1, 3] },
 ]
 
 # 補完のメニューの文字が、予約行の列 2 から 5 にある。並びの範囲は列 0 から 3 である。
@@ -137,19 +137,19 @@ req = ["R11.3"]
 cell_size = [10, 20]
 scales = { a = 200 }
 rows = [
-	"  menu    ",
 	"A B       ",
+	"  menu    ",
 ]
 marks = [
-	"pp....pppp",
 	"apap......",
+	"pp....pppp",
 ]
 points = [
-	{ at = [15, 10], expect = [1, 0] },
-	{ at = [25, 10], expect = [0, 2] },
-	{ at = [35, 10], expect = [0, 3] },
-	{ at = [45, 10], expect = [0, 4] },
+	{ at = [15, 30], expect = [0, 0] },
 	{ at = [25, 30], expect = [1, 2] },
+	{ at = [35, 30], expect = [1, 3] },
+	{ at = [45, 30], expect = [1, 4] },
+	{ at = [25, 10], expect = [0, 2] },
 ]
 
 [[cell]]
@@ -158,18 +158,18 @@ req = ["R11.3"]
 cell_size = [10, 20]
 scales = { a = 200 }
 rows = [
-	"hello     ",
 	"A B       ",
+	"hello     ",
 ]
 marks = [
-	"..........",
 	"apap......",
+	"..........",
 ]
 points = [
-	{ at = [15, 10], expect = [0, 1] },
-	{ at = [35, 10], expect = [0, 3] },
-	{ at = [15, 30], expect = [1, 0] },
-	{ at = [35, 30], expect = [1, 2] },
+	{ at = [15, 30], expect = [1, 1] },
+	{ at = [35, 30], expect = [1, 3] },
+	{ at = [15, 10], expect = [0, 0] },
+	{ at = [35, 10], expect = [0, 2] },
 ]
 
 # あ の表示幅は 2 で、区間は 0 から 40 である。
@@ -179,18 +179,18 @@ req = ["R11.3"]
 cell_size = [10, 20]
 scales = { a = 200 }
 rows = [
-	"      ",
 	"あ    ",
+	"      ",
 ]
 marks = [
-	"pppppp",
 	"aapp..",
+	"pppppp",
 ]
 points = [
-	{ at = [15, 30], expect = [1, 0] },
-	{ at = [35, 30], expect = [1, 0] },
-	{ at = [35, 10], expect = [1, 0] },
-	{ at = [45, 30], expect = [1, 4] },
+	{ at = [15, 10], expect = [0, 0] },
+	{ at = [35, 10], expect = [0, 0] },
+	{ at = [35, 30], expect = [0, 0] },
+	{ at = [45, 10], expect = [0, 4] },
 ]
 
 [[pointer]]

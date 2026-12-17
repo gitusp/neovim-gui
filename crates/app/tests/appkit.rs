@@ -86,7 +86,7 @@ const NVIM_ARGS: &[&str] = &[
 ];
 
 /// `<D-h>` lays out the line AB as a 2x heading the way a plugin would, with no plugin (spec.md
-/// 「大きさを変えて描く文字」): a pad after each char, and a reserved row of pads above it.
+/// 「大きさを変えて描く文字」): a pad after each char, and a reserved row of pads below it.
 const SCALE_LUA: &str = "lua vim.keymap.set('n', '<D-h>', function() \
     vim.wo.cursorline = false \
     vim.api.nvim_set_hl(0, 'NeovimGuiScale200', { bold = true, fg = '#fe00fe' }) \
@@ -95,7 +95,7 @@ const SCALE_LUA: &str = "lua vim.keymap.set('n', '<D-h>', function() \
     local ns = vim.api.nvim_create_namespace('appkit_scale') \
     local pad = { ' ', 'NeovimGuiScalePad' } \
     vim.api.nvim_buf_set_extmark(0, ns, 1, 0, { end_col = 2, hl_group = 'NeovimGuiScale200' }) \
-    vim.api.nvim_buf_set_extmark(0, ns, 1, 0, { virt_lines_above = true, \
+    vim.api.nvim_buf_set_extmark(0, ns, 1, 0, { \
         virt_lines = { { { string.rep(' ', vim.o.columns), 'NeovimGuiScalePad' } } } }) \
     for col = 1, 2 do \
         vim.api.nvim_buf_set_extmark(0, ns, 1, col, { virt_text = { pad }, \
@@ -511,11 +511,13 @@ fn checks(image_dir: &Path) {
 fn scaled_heading(cell: (f64, f64)) {
     assert!(press(cmd('h')), "performKeyEquivalent: takes Cmd+h");
     wait(
-        "<D-h> lays out AB as a 2x heading under a reserved row",
-        |ui| ui.cursor() == (0, 0) && row(ui, 2).starts_with("A B "),
+        "<D-h> lays out AB as a 2x heading over a reserved row",
+        |ui| ui.cursor() == (0, 0) && row(ui, 1).starts_with("A B "),
     );
-    // The grid sits inside 6 points of padding (spec.md 「レイアウト」). Row 1 is the reserved row.
-    let reserved = 6.0 + cell.1;
+    // The grid sits inside 6 points of padding (spec.md 「レイアウト」). Row 1 holds AB, and row 2
+    // is the reserved row.
+    let text = 6.0 + cell.1;
+    let reserved = text + cell.1;
     let magenta = 0xfe00fe;
     let px = |points: f64, scale: f64| (points * scale) as usize;
     let count = |image: &WindowImage, cols: Range<f64>, color: Option<u32>| {
@@ -531,23 +533,24 @@ fn scaled_heading(cell: (f64, f64)) {
             })
             .count()
     };
-    wait_for_image("the 2x glyphs reach up into the reserved row", |image| {
+    wait_for_image("the 2x glyphs reach down into the reserved row", |image| {
         count(image, 0.0..4.0, Some(magenta)) > 0
     });
 
     press(char_key('j'));
-    wait("j puts the cursor on A", |ui| ui.cursor() == (2, 0));
-    // A's span is 2 cells wide, and the block covers it over both rows in A's foreground.
+    wait("j puts the cursor on A", |ui| ui.cursor() == (1, 0));
+    // A's span is 2 cells wide, and the block covers it over both rows in A's foreground. The
+    // bottom left corner of the reserved row is below A's glyph.
     wait_for_window(
-        "the block on A covers the reserved row above A",
-        (6.0 + 1.0, reserved + 1.0),
+        "the block on A covers the reserved row below A",
+        (6.0 + 1.0, reserved + cell.1 - 1.0),
         magenta,
     );
     let on_a = main_thread(preedit_cell);
     let near = |a: f64, b: f64| (a - b).abs() < 0.01;
     assert!(
         near(on_a.left, 6.0)
-            && near(on_a.top, reserved)
+            && near(on_a.top, text)
             && near(on_a.size.0, 2.0 * cell.0)
             && near(on_a.size.1, 2.0 * cell.1),
         "firstRectForCharacterRange gives A's span over both rows: {on_a:?}"
@@ -556,20 +559,20 @@ fn scaled_heading(cell: (f64, f64)) {
 
     press(char_key('A'));
     wait("A appends to the heading in insert mode", |ui| {
-        ui.mode() == "insert" && ui.cursor() == (2, 4)
+        ui.mode() == "insert" && ui.cursor() == (1, 4)
     });
     // か takes columns 4 to 7 at 2x. The bar cursors of the frame and of the preedit's end are
     // at columns 4 and 8, so columns 5 to 7 of the reserved row show only the glyph.
     assert_eq!(count(&window_image(), 5.0..8.0, None), 0);
     set_marked_text("か", 1);
     wait_for_image(
-        "the preedit at 2x reaches up into the reserved row",
+        "the preedit at 2x reaches down into the reserved row",
         |image| count(image, 5.0..8.0, None) > 0,
     );
     let preedit = main_thread(preedit_cell);
     assert!(
         near(preedit.left, 6.0 + 4.0 * cell.0)
-            && near(preedit.top, reserved)
+            && near(preedit.top, text)
             && near(preedit.size.0, 4.0 * cell.0)
             && near(preedit.size.1, 2.0 * cell.1),
         "firstRectForCharacterRange gives か's span at 2x over both rows: {preedit:?}"
@@ -582,7 +585,7 @@ fn scaled_heading(cell: (f64, f64)) {
 }
 
 /// A click on the reserved row of the heading that `<D-h>` laid out goes to the char drawn there
-/// (R11.1, R11.3). Column 3 of the reserved row is over B's right half, and nvim puts the cursor
+/// (R11.1, R11.3). Column 3 of the reserved row is under B's right half, and nvim puts the cursor
 /// on A for any cell of the reserved row. No click goes while nvim says mouse_off (R11.2). nvim
 /// takes requests in order, so such a click would have moved the cursor before mouse_on. A mouse
 /// wheel's 2.6 lines go as 3 events (R11.5). `mouseMoved:` runs `<MouseMove>` only under
@@ -591,11 +594,11 @@ fn scaled_heading(cell: (f64, f64)) {
 fn mouse(cell: (f64, f64)) {
     let center = |row: f64, col: f64| (6.0 + (col + 0.5) * cell.0, 6.0 + (row + 0.5) * cell.1);
     press(char_key('0'));
-    wait("0 puts the cursor on A", |ui| ui.cursor() == (2, 0));
-    click(center(1.0, 3.0));
+    wait("0 puts the cursor on A", |ui| ui.cursor() == (1, 0));
+    click(center(2.0, 3.0));
     wait(
-        "a click on the reserved row over B puts the cursor on B",
-        |ui| ui.cursor() == (2, 2),
+        "a click on the reserved row under B puts the cursor on B",
+        |ui| ui.cursor() == (1, 2),
     );
 
     type_keys(":set mouse=");
@@ -603,14 +606,14 @@ fn mouse(cell: (f64, f64)) {
     wait("mouse= turns the mouse off", |ui| {
         ui.mode() == "normal" && !ui.mouse()
     });
-    click(center(2.0, 0.0));
+    click(center(1.0, 0.0));
     type_keys(":set mouse=a");
     press(RETURN);
     wait("mouse=a turns the mouse on again", |ui| {
         ui.mode() == "normal" && ui.mouse()
     });
     let cursor = main_thread(|_| with_ui(|ui| ui.cursor()));
-    assert_eq!(cursor, (2, 2), "a click under mouse_off moved the cursor");
+    assert_eq!(cursor, (1, 2), "a click under mouse_off moved the cursor");
     println!("ok: a click under mouse_off leaves the cursor on B");
 
     wheel_down();

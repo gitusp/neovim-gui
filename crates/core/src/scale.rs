@@ -14,7 +14,7 @@ pub struct Layout {
     cols: u16,
 }
 
-/// Characters at one scale that draw over two rows: the reserved row above and their own.
+/// Characters at one scale that draw over two rows: their own and the reserved row below.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Run {
     /// The row of the characters.
@@ -24,7 +24,7 @@ pub struct Run {
     pub end: u16,
     /// The scale times 100, 101 to 200.
     pub percent: u16,
-    /// Whether the row above is the run's reserved row. Without one, the run draws only inside
+    /// Whether the row below is the run's reserved row. Without one, the run draws only inside
     /// its own row.
     pub reserved: bool,
     pub chars: Vec<RunChar>,
@@ -87,13 +87,14 @@ pub fn layout(ui: &Ui, cell_width: u32) -> Layout {
         let Scale::Enlarge(percent) = ui.hl(row, col).scale else {
             return None;
         };
-        let clear_above = row == 0 || clear(row - 1, col);
-        (!ui.cell(row, col).is_empty() && clear_above).then_some(percent)
+        let clear_below = row + 1 == rows || clear(row + 1, col);
+        (!ui.cell(row, col).is_empty() && clear_below).then_some(percent)
     };
 
     let mut roles = vec![Role::Plain; usize::from(cols) * usize::from(rows)];
     let mut runs = Vec::new();
-    for row in 0..rows {
+    // From the bottom up, so that the row below is laid out before a run checks it.
+    for row in (0..rows).rev() {
         let mut col = 0;
         while col < cols {
             let Some(percent) = enlarged(row, col) else {
@@ -127,21 +128,18 @@ pub fn layout(ui: &Ui, cell_width: u32) -> Layout {
                 }
             }
             let span = start..col;
-            // The row above holds no other run yet but those of its own row, so a cell there with
+            // The row below holds no other run yet but those of its own row, so a cell there with
             // a role belongs to another run.
-            let reserved = row > 0
+            let below = row + 1;
+            let reserved = below < rows
                 && span
                     .clone()
-                    .all(|c| roles[index(row - 1, c)] == Role::Plain && clear(row - 1, c))
-                && (0..cols).any(|c| pad(row - 1, c));
+                    .all(|c| roles[index(below, c)] == Role::Plain && clear(below, c))
+                && (0..cols).any(|c| pad(below, c));
             for c in span {
                 roles[index(row, c)] = Role::Run;
                 if reserved {
-                    roles[index(row - 1, c)] = if pad(row - 1, c) {
-                        Role::Run
-                    } else {
-                        Role::Over
-                    };
+                    roles[index(below, c)] = if pad(below, c) { Role::Run } else { Role::Over };
                 }
             }
             runs.push(Run {
@@ -154,11 +152,12 @@ pub fn layout(ui: &Ui, cell_width: u32) -> Layout {
             });
         }
     }
+    runs.sort_by_key(|run| run.row);
     // A float over a run's last pads cuts the run short, but its last char's span still reaches
     // the columns the plugin padded. Cells there draw over the run.
     for run in &runs {
         let missing = run.end..padded_end(run).min(u32::from(cols)) as u16;
-        let reserved = run.reserved.then(|| run.row - 1);
+        let reserved = run.reserved.then_some(run.row + 1);
         for row in std::iter::once(run.row).chain(reserved) {
             for c in missing.clone() {
                 if roles[index(row, c)] == Role::Plain && !pad(row, c) {

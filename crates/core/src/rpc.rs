@@ -9,7 +9,7 @@ use crate::mouse::{Button, Event, Wheel};
 
 const CMDTYPE_HOOK_LUA: &str = include_str!("cmdtype_hook.lua");
 const OPEN_LUA: &str = include_str!("open.lua");
-const SCALE_CONTRACT_VERSION: &str = "1";
+const SCALE_CONTRACT_VERSION: &str = "2";
 const IMAGE_CONTRACT_VERSION: &str = "1";
 
 #[derive(Debug)]
@@ -706,7 +706,7 @@ mod tests {
             commit: None,
         };
         let attributes = Value::Map(vec![
-            (s("neovim_gui_scale"), s("1")),
+            (s("neovim_gui_scale"), s("2")),
             (s("neovim_gui_image"), s("1")),
             (s("neovim_gui_cell_width"), s("7.5")),
             (s("neovim_gui_cell_height"), s("14")),

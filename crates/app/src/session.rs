@@ -599,9 +599,9 @@ mod tests {
         assert_eq!(
             lines,
             [
-                "neovim-gui 1 1 7.5 15",
+                "neovim-gui 2 1 7.5 15",
                 "first",
-                "neovim-gui 1 1 8 16",
+                "neovim-gui 2 1 8 16",
                 "second"
             ],
             "one ChanInfo for each size that changed"

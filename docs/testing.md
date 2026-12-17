@@ -92,7 +92,7 @@ bold = true
 
 - nvim は `nvim --embed --clean -n -i NONE --cmd "set shell=/bin/sh shortmess+=I"` と `args` で起動する。
 - 手順 0 は GUI の起動と同じ要求を送る。`nvim_set_client_info` でチャンネルの種類を `msgpack-rpc` にして `attributes` に 4 つのキーを入れ、`size` の大きさで `nvim_ui_attach` を `ext_hlstate` 付きで送り、`nvim_get_api_info` でチャンネル番号を得て、`crates/core/src/cmdtype_hook.lua` を `nvim_exec_lua` で入れる。フックの Lua はこのファイルだけに置き、Rust と `golden.py` の両方がこのファイルを読む。`crates/core/src/open.lua` も同じである。
-- 手順 0 の `attributes` は、`neovim_gui_scale = "1"`、`neovim_gui_image = "1"`、`neovim_gui_cell_width = "7"`、`neovim_gui_cell_height = "14"` である。7 × 14 ポイントは、既定のフォントの、表示倍率 2 のセルの大きさである ([D58](decisions.md#d58-画像は自然な大きさを超えずにmipmap-から描く))。
+- 手順 0 の `attributes` は、`neovim_gui_scale = "2"`、`neovim_gui_image = "1"`、`neovim_gui_cell_width = "7"`、`neovim_gui_cell_height = "14"` である。7 × 14 ポイントは、既定のフォントの、表示倍率 2 のセルの大きさである ([D58](decisions.md#d58-画像は自然な大きさを超えずにmipmap-から描く))。
 - 手順 0 の `version` は `{commit = "golden"}` である。`.app` の GUI と同じく、`commit` を持つ形で送る ([GUI のビルド](spec.md#gui-のビルド-r110))。
 - 手順の種類は `input` (`nvim_input`)、`command` (`nvim_command`)、`lua` (`nvim_exec_lua`)、`resize` (`nvim_ui_try_resize`)、`open`、`drop`、`mouse`、`image_loaded`、`image_failed` のどれか 1 つである。`open` と `drop` にはパスの配列を書く。`golden.py` は、`crates/core/src/open.lua` を、`open` なら `"NeovimGuiOpen"` とその配列、`drop` なら `"NeovimGuiDrop"` とその配列を引数にして、`nvim_exec_lua` で送る。手順の番号は、起動が 0、最初の `[[step]]` が 1 である。
 - `mouse` には `{ button = "left", action = "press", modifier = "S-D-", row = 2, col = 3 }` の形の表を書く。`golden.py` は、`nvim_input_mouse(button, action, modifier, 0, row, col)` で送る。値は、[core の公開 API](spec.md#core-の公開-api) の `Request::Mouse` の表にある文字列だけを使う。
@@ -194,7 +194,7 @@ linespace 0
 | `title` | `set title titlestring=…` で `set_title` を通す | R6.3 |
 | `confirm` | 変更のあるバッファで `:confirm qa` を実行すると、問い合わせの種類が `-` になる。`c` で取り消す | R3.1, R3.13, R6.4 |
 | `scale_marker` | `lua` の手順で、`{bold = true}` の `NeovimGuiScale175`、`NeovimGuiScale085`、`NeovimGuiScalePad` を定義し、extmark で印を付ける。`scale` は 175、85、`"pad"` になる。`NeovimGuiScale049`、`NeovimGuiScale100`、`NeovimGuiScale201`、`NeovimGuiScale85`、`NeovimGuiScale1750` は `"none"` になる。link の `NeovimGuiScale150` と、属性のない `NeovimGuiScale125` も `"none"` になる。Visual で選んでも、`scale` は 175 のままである | R2.1, R9.1, R9.11 |
-| `client_info` | `lua` の手順で、`nvim_list_uis()` の各 UI の `chan` から、`client.attributes` の `neovim_gui_scale`、`neovim_gui_image`、`neovim_gui_cell_width`、`neovim_gui_cell_height` と、`client.version.commit` を読み、バッファの行にする。行は `1`、`1`、`7`、`14`、`golden` になる | R1.10, R9.10, R10.1 |
+| `client_info` | `lua` の手順で、`nvim_list_uis()` の各 UI の `chan` から、`client.attributes` の `neovim_gui_scale`、`neovim_gui_image`、`neovim_gui_cell_width`、`neovim_gui_cell_height` と、`client.version.commit` を読み、バッファの行にする。行は `2`、`1`、`7`、`14`、`golden` になる | R1.10, R9.10, R10.1 |
 | `open` | `NeovimGuiOpen` の autocmd がないとき、画面は変わらない。autocmd を定義した後は、`'`、`"`、`$(…)`、`\|`、`%`、`#`、`*`、日本語、空白を含むパスが、変わらずに `data.paths` に届く。autocmd は届いたパスをバッファの行にする | R8.2, R8.4 |
 | `drop` | `NeovimGuiDrop` の autocmd がないとき、`drop` で画面は変わらない。`NeovimGuiOpen` と `NeovimGuiDrop` の autocmd を定義した後は、`drop` のパスは `NeovimGuiDrop` の autocmd にだけ届き、`open` のパスは `NeovimGuiOpen` の autocmd にだけ届く。各 autocmd は、自分の pattern と届いたパスをバッファの行にする。パスには、`open` と同じ文字を含める | R8.4, R8.5 |
 | `mouse` | 起動の後は、`mouse` が true、`mousemoveevent` が false である。100 行のバッファで、左ボタンの `press` と `release` でカーソルが動く。`wheel` の `down` で画面がスクロールする。`<S-D-LeftMouse>` に対応付けた Lua が、`S-D-` のクリックでバッファの行を書き換える。`:` の cmdline では `mouse` が false になり、`<Esc>` で true に戻る。`mouse=` で false になる。`mousemoveevent` を on にすると true になり、`<MouseMove>` に対応付けた Lua が `move` で動く | R11.1, R11.2, R11.4, R11.6 |
@@ -348,21 +348,21 @@ req = ["R9.2"]
 cell_width = 14
 scales = { a = 200 }
 rows = [
-	"        ",
 	"A   B   ",
+	"        ",
 ]
 marks = [
-	"pppppp..",
 	"apapap..",
+	"pppppp..",
 ]
-cursor = [1, 2]
+cursor = [0, 2]
 roles = [
 	"rrrrrr..",
 	"rrrrrr..",
 ]
 
 [[case.run]]
-row = 1
+row = 0
 col = 0
 end = 6
 percent = 200
@@ -392,14 +392,14 @@ right = 56
 - 見出しの中の空白は拡大文字で、空きセルは文字でない。
 - 予約行のある並び。予約行の範囲に印のないセルがあれば、そのセルは `Over` になる。
 - float が空きセルを覆って、短く切れた並び。足りない列の、並びでも空きセルでもないセルは、文字の行でも予約行でも `Over` になる。予約行の空きセルは `Plain` のままである。
-- 予約行の範囲に拡大文字がある並び、予約行に空きセルが 1 つもない並び、行 0 の並び。どれも `reserved` が false になる。
-- 折り返した見出しの 2 つ目のセグメント。予約行は、前のセグメントの空きセルで埋まった行である。
-- showbreak のある、折り返した見出しの 2 つ目のセグメント。showbreak のセルは印を持たない。
+- 予約行の範囲に拡大文字がある並び、予約行の範囲にほかの並びの空きセルがある並び、予約行に空きセルが 1 つもない並び、grid の最後の行の並び。どれも `reserved` が false になる。ほかの並びの空きセルの場合は、下の行から並びを作る順と、行の順に並ぶ `Layout::runs` も確かめる。
+- 折り返した見出しの各セグメント。予約行は、そのセグメントのすぐ下の、空きセルで埋まった続きの行である。
+- showbreak のある、折り返した見出しの 2 つ目のセグメント。showbreak のセルは印を持たない。前のセグメントの予約行の showbreak のセルは `Over` になる。
 - 倍率の違う拡大文字が隣り合うと、別の並びになる。
 - 印のない文字で、並びが終わる。
 - 縮小の文字で、並びが終わる。縮小の文字は、並びに入らず、`Plain` になる。
 - 予約行の範囲に縮小の文字があり、その行のどこかに空きセルがある並び。縮小の文字は印のないセルとして扱われるので、`reserved` は true で、その文字は `Over` になる。
-- 縮小の文字のすぐ下の拡大文字は、並びを始める。
+- 縮小の文字のすぐ上の拡大文字は、並びを始める。
 - カーソルが拡大文字のセル、空きセル、並びの最後のセルの右隣の空白、並びの外にある場合。
 - カーソルが、並びの最後のセルの右隣の、空白でない文字にある場合。`Layout::cursor` は `None` になる。
 - カーソルが、短く切れた並びの最後のセルの右隣の空白にある場合。`Layout::cursor` は `None` になる。float が空きセルを覆った場合と、float が見出しの初めを覆って後ろの並びが 1 セル短い場合を含める。
@@ -444,20 +444,20 @@ req = ["R11.3"]
 cell_size = [10, 20]
 scales = { a = 200 }
 rows = [
-	"x       ",
-	"        ",
 	"A B     ",
+	"        ",
+	"x       ",
 ]
 marks = [
-	"........",
-	"pppp....",
 	"apap....",
+	"pppp....",
+	"........",
 ]
 points = [
-	{ at = [15, 50], expect = [2, 0] },
-	{ at = [25, 30], expect = [2, 2] },
-	{ at = [45, 50], expect = [2, 4] },
-	{ at = [-5, 90], expect = [2, 0] },
+	{ at = [15, 10], expect = [0, 0] },
+	{ at = [25, 30], expect = [0, 2] },
+	{ at = [45, 10], expect = [0, 4] },
+	{ at = [-5, -30], expect = [0, 0] },
 ]
 ```
 
@@ -549,7 +549,7 @@ cargo test -p neovim-gui
 - 送り直すのが 1 回までであることは、別のテストで確かめる。40x8 で起動した nvim に、`columns` が 200 より小さければ `vim.schedule` で 200 にする `VimResized` の autocmd を入れ、`Session::send_keys` で `:set columns=300` を打つ。GUI は 40x8 を 1 回送り直した後は送らず、大きさは 200x8 で止まる。autocmd を消して `nvim_command` で `set columns=30` を実行しても、GUI は送り直さず、大きさは 30x8 のまま残る。`nvim_command` は `Input` ではないので、GUI はまた送り直せるようにはならない。`Session::fit` で 50x8 にした後は、`set columns=30` を実行すると、GUI は 50x8 を送り直す。2 回目の `set columns=30` では送り直さず、大きさは 30x8 のまま残る (R6.5、[D30](decisions.md#送り直すのは-1-回にする))。
 - 人が打ったコマンドの後にまた送り直すことも、別のテストで確かめる。40x8 で起動した nvim で、`nvim_command` で `set columns=30` を 2 回実行する。GUI は 1 回目に 40x8 を送り直し、2 回目の 30x8 は残る。その後に、`Session::send_keys` で `:set columns=20` を 3 回打つと、GUI はどれにも 40x8 を送り直す (R6.5、[D30](decisions.md#送り直す回数))。
 - ウィンドウがフォーカスを得た後にまた送り直すことも、別のテストで確かめる。40x8 で起動した nvim で、`nvim_command` で `set columns=30` を 2 回実行する。GUI は 1 回目に 40x8 を送り直し、2 回目の 30x8 は残る。その後に、`Session::set_focus` で false と true を送ってから、`nvim_command` で `set columns=20` を実行する。これを 3 回繰り返す。GUI はどれにも 40x8 を送り直す。1 回ごとに送り直しを使うので、最初のフォーカスでしか送り直せるようにしない GUI は、2 回目で送り直さない (R6.5、[D30](decisions.md#フォーカスで数え直す))。
-- セルの大きさを送り直す規則も、別のテストで確かめる。40x8 で起動した nvim に、`ChanInfo` のたびに client info の名前と属性をバッファの行に足す autocmd を入れる。`Session::fit` に、40x8 のまま、起動時と同じ 7 × 14 のセルを渡し、次に 7.5 × 15 を渡す。nvim は `ChanInfo` を要求の後に起こすので、テストは `vim.schedule` で印の行を足し、その行が出るまで待つ。続けて 7.5 × 15 と 8 × 16 を渡し、また印の行を待つ。`ChanInfo` の行は、2 つの印の前に 1 つずつ出る。各行は、名前の `neovim-gui`、`neovim_gui_scale` と `neovim_gui_image` の `1`、そのときのセルの幅と高さを持つ。前と同じ大きさでは、GUI は送り直さない (R10.2)。
+- セルの大きさを送り直す規則も、別のテストで確かめる。40x8 で起動した nvim に、`ChanInfo` のたびに client info の名前と属性をバッファの行に足す autocmd を入れる。`Session::fit` に、40x8 のまま、起動時と同じ 7 × 14 のセルを渡し、次に 7.5 × 15 を渡す。nvim は `ChanInfo` を要求の後に起こすので、テストは `vim.schedule` で印の行を足し、その行が出るまで待つ。続けて 7.5 × 15 と 8 × 16 を渡し、また印の行を待つ。`ChanInfo` の行は、2 つの印の前に 1 つずつ出る。各行は、名前の `neovim-gui`、`neovim_gui_scale` の `2`、`neovim_gui_image` の `1`、そのときのセルの幅と高さを持つ。前と同じ大きさでは、GUI は送り直さない (R10.2)。
 - `TryResize` を `SetClientInfo` より先に送ることも、別のテストで確かめる。40x8 で起動した nvim に、`VimResized` のたびに、`columns` と、`nvim_get_chan_info` が返すセルの幅を、行 0 に書く autocmd を入れる。`Session::fit` に、50x8 と 8 × 16 のセルを渡す。nvim は `VimResized` を次の要求を扱う前に起こすので、行 0 は `50 7` になる。`SetClientInfo` を先に送る GUI では、行 0 は `50 8` になる ([D57](decisions.md#d57-セルの大きさはclient-info-の属性で知らせる))。
 - 画像の読み込みも、別のテストで確かめる。テストは、`Session` と本物の画像のスレッドを使う。テストは、nvim の通知を扱ってから、画像のスレッドの結果を `Session::loaded` に渡す。結果がどの通知の後に届くかを、テストが決めるためである。
 	- nvim は `-c` で、pattern が `NeovimGuiImage` の User autocmd を定義する。autocmd は、返事の `data` を 1 行にして、バッファの末尾に足す。読めたときは `id`、`width`、`height` を書く。読めなかったときは、`id` と `error` の語を書く。
@@ -615,9 +615,9 @@ cargo test -p neovim-gui --test appkit
 	17. Cmd+g を `performKeyEquivalent:` が受ける。`<D-g>` の対応付けは、`columns=300`、`lines=100`、`titlestring=resized` を設定する。modeline の `columns` と `lines` も、同じように nvim の大きさを変える。タイトルが `resized` になり、`Ui::size` は Cmd+g の前の大きさに戻る (R6.5)。
 	18. テストは、自分のプロセスに `kAEOpenDocuments` の Apple Event を送る。直接の引数は、一時ディレクトリの `a.txt` と `b.txt` のファイルの URL の並びである。`--cmd` で定義した `NeovimGuiOpen` の autocmd は、届いたパスのファイル名をつなげて、タイトルを `open a.txt b.txt` にする。AppKit が `application:openURLs:` を呼び、GUI が 2 つのパスを 1 つの `Open` で送ったことが、これで分かる (R8.2)。
 	19. `ggjj$` で、カーソルを行 2 の末尾に置く。`cursorline` の背景が行 2 に移ってから、`漢` の右半分の画素を覚える。`0` でカーソルを `漢` に置くと、normal モードの `Block` が `漢` の 2 セルを覆い、右半分の画素が変わる。normal モードは、空の `guicursor` の insert モードと同じく `Block` を描く。`setMarkedText` に、カーソルを先頭に置いた `a` を渡す。preedit は `漢` の左半分だけを覆う。右半分の画素は、覚えた画素に戻る (issue #106)。preedit がある間は、フレームのカーソルを描かないからである ([preedit](spec.md#preedit-r43-r48-r49))。その後、`setMarkedText` に空の文字列を渡して、preedit を消す。
-	20. Cmd+h を `performKeyEquivalent:` が受ける。`--cmd` で定義した `<D-h>` の対応付けは、プラグインを使わずに、倍率の印を付ける。`NeovimGuiScale200` を前景色 `#fe00fe` の bold で、`NeovimGuiScalePad` を bold で定義する。バッファを `body`、`AB`、`tail` の 3 行にし、`AB` に `NeovimGuiScale200` の extmark を付ける。`A` と `B` の後ろに、空きの空白 1 つの inline の virt_text を置く。`AB` の上に、空きの空白の virt_lines を 1 行置く。`cursorline` は切る。行 1 が予約行、行 2 が文字の行になる。ウィンドウでは、予約行の列 0 から 3 に `#fe00fe` の画素が出る。2 倍の文字の上の部分が予約行に描かれるからである (R9.2)。
-	21. `j` でカーソルを `A` に置く。予約行の左端から右と下に 1 ポイント入った画素が `#fe00fe` になる。`Block` のカーソルは、`A` の区間に 2 行の高さで、`A` の前景色で描かれるからである (R9.7)。`firstRectForCharacterRange` は、`A` の区間の矩形を返す。幅は 2 セル、高さは 2 行で、上端は予約行の上端である (R9.9)。
-	22. `A` で、行の末尾から insert モードに入る。カーソルは列 4 にある。`setMarkedText` に `か` を渡すと、予約行の列 5 から 7 に、背景色と違う画素が出る。preedit は 2 倍で列 4 から 7 に描かれ、文字の上の部分が予約行に入るからである (R9.8)。列 4 と列 8 には、フレームと preedit の縦線のカーソルがあるので見ない。`firstRectForCharacterRange` は、`か` の区間の矩形を返す。左端は列 4、幅は 4 セル、高さは 2 行である (R9.9)。その後、Cmd+e の `<D-e>` で normal モードに戻る。
+	20. Cmd+h を `performKeyEquivalent:` が受ける。`--cmd` で定義した `<D-h>` の対応付けは、プラグインを使わずに、倍率の印を付ける。`NeovimGuiScale200` を前景色 `#fe00fe` の bold で、`NeovimGuiScalePad` を bold で定義する。バッファを `body`、`AB`、`tail` の 3 行にし、`AB` に `NeovimGuiScale200` の extmark を付ける。`A` と `B` の後ろに、空きの空白 1 つの inline の virt_text を置く。`AB` の下に、空きの空白の virt_lines を 1 行置く。`cursorline` は切る。行 1 が文字の行、行 2 が予約行になる。ウィンドウでは、予約行の列 0 から 3 に `#fe00fe` の画素が出る。2 倍の文字の下の部分が予約行に描かれるからである (R9.2)。
+	21. `j` でカーソルを `A` に置く。予約行の左下の角から右と上に 1 ポイント入った画素が `#fe00fe` になる。`Block` のカーソルは、`A` の区間に 2 行の高さで、`A` の前景色で描かれるからである (R9.7)。この画素は `A` の字形の下にある。`firstRectForCharacterRange` は、`A` の区間の矩形を返す。幅は 2 セル、高さは 2 行で、上端は文字の行の上端である (R9.9)。
+	22. `A` で、行の末尾から insert モードに入る。カーソルは列 4 にある。`setMarkedText` に `か` を渡すと、予約行の列 5 から 7 に、背景色と違う画素が出る。preedit は 2 倍で列 4 から 7 に描かれ、文字の下の部分が予約行に入るからである (R9.8)。列 4 と列 8 には、フレームと preedit の縦線のカーソルがあるので見ない。`firstRectForCharacterRange` は、`か` の区間の矩形を返す。左端は列 4、幅は 4 セル、高さは 2 行である (R9.9)。その後、Cmd+e の `<D-e>` で normal モードに戻る。
 	23. Cmd+i を `performKeyEquivalent:` が受ける。`--cmd` で定義した `<D-i>` の対応付けは、プラグインを使わずに画像を置く。
 		- テストは、GUI を起動する前に、28 × 28 ピクセルの PNG を 144 DPI で一時ディレクトリに作る。左半分は `#2a7f62`、右半分は `#d2552d` である。
 		- `<D-i>` は、GUI のチャンネルに、id 1 でこのファイルの load を送る。
@@ -627,8 +627,8 @@ cargo test -p neovim-gui --test appkit
 		- ウィンドウでは、画像のセルの 2 つの中央が、すぐ上の比べる行の同じ列の中央と同じ色になる (R10.3, R10.7)。2 つの色と、画像の行の列 5 の背景は、どれも違う。
 		- 色は、決まった RGB の値と比べない。ウィンドウの画像の色は、ディスプレイの色の変換を通るからである。同じウィンドウの中の、同じ色で描いたセルと比べる。
 	24. Cmd+u の `<D-u>` は、id 1 の unload を送り、タイトルを `unloaded` にする。タイトルが変わるので、nvim は unload の後に `flush` を送る。ウィンドウでは、画像のセル 2 つのすべての画素が、同じ行の列 5 の背景と同じになる。文字も描かない (R10.4, R10.10)。
-	25. `0` で、カーソルを行 2、列 0 の `A` に置く。ビューの `mouseDown:` と `mouseUp:` に、`mouseEventWithType:…` で作った左ボタンの `NSEvent` を渡す。`locationInWindow` は、予約行の列 3 のセルの中央である。列 3 は、`B` の右半分の上である。`Ui::cursor` は、行 2、列 2 の `B` になる (R11.1, R11.3)。予約行のセルをそのまま送ると、nvim はカーソルを行の先頭の `A` に置くので、この条件は満たされない。nvim は、`--clean` の既定の `mouse=nvi` で動く。
-	26. `:set mouse=` を打ち、`Ui::mouse` が false になるのを待つ。行 2 の列 0 のセルの中央で、同じようにクリックする。その後に `:set mouse=a` を打ち、`Ui::mouse` が true に戻っても、`Ui::cursor` は `B` のままである (R11.2)。
+	25. `0` で、カーソルを行 1、列 0 の `A` に置く。ビューの `mouseDown:` と `mouseUp:` に、`mouseEventWithType:…` で作った左ボタンの `NSEvent` を渡す。`locationInWindow` は、予約行の列 3 のセルの中央である。列 3 は、`B` の右半分の下である。`Ui::cursor` は、行 1、列 2 の `B` になる (R11.1, R11.3)。予約行のセルをそのまま送ると、nvim はカーソルを行の先頭の `A` に置くので、この条件は満たされない。nvim 0.13.0 は、下の virt_lines のセルのクリックでも、カーソルを行の先頭に置いた。headless の nvim で、`nvim_input_mouse` で確かめた (1 回)。nvim は、`--clean` の既定の `mouse=nvi` で動く。
+	26. `:set mouse=` を打ち、`Ui::mouse` が false になるのを待つ。行 1 の列 0 のセルの中央で、同じようにクリックする。その後に `:set mouse=a` を打ち、`Ui::mouse` が true に戻っても、`Ui::cursor` は `B` のままである (R11.2)。
 	27. `CGEventCreateScrollWheelEvent2` で、行の単位で縦に −3 の量の event を作る。この関数は整数の量しか受け取らないので、`CGEventSetDoubleValueField` で `kCGScrollWheelEventFixedPtDeltaAxis1` を −2.6 にする。`NSEvent` の `eventWithCGEvent:` で、`hasPreciseScrollingDeltas` が false で `scrollingDeltaY` が約 −2.6 の event になる。それをビューの `scrollWheel:` に渡す。`--cmd` で定義した `<ScrollWheelDown>` の対応付けは、呼ばれた回数をタイトルに書く。タイトルは `wheel 3` になる (R11.5)。
 		- event の元には、`kCGEventSourceStatePrivate` で作った `CGEventSource` を渡す。
 		- 元を渡さない event は、そのときのキーボードの状態を持つ。テスト中にほかのアプリで修飾キーを押していると、event もその修飾キーを持つ。そのとき GUI は、`<S-ScrollWheelDown>` などを送るので、`<ScrollWheelDown>` の対応付けは動かない。
@@ -717,20 +717,20 @@ cargo test -p neovim-gui --test appkit
 | H1 から H6 と本文を持つ markdown のファイルを開く | 見出しが、印の倍率の大きさで描かれる | R9.2 |
 | normal と insert で、カーソルを見出しの文字に置く | カーソルは文字の大きさで、2 行の高さで描かれる | R9.7 |
 | 見出しを Visual で選び、見出しの語を `/` で検索する | 選んだ色と検索の色が、文字の間で途切れない | R9.6 |
-| 見出しの末尾で `<C-n>` | 補完のメニューが見出しの下に出て、見出しを覆わない | R9.4 |
-| 見出しのすぐ上の本文の行で `<C-n>` | 補完のメニューが予約行に重なり、見出しの上の部分を覆う | R9.4 |
-| 見出しのすぐ上の本文の行で、列を変えて何度か `<C-n>` | メニューが見出しの文字の行まで重なるときも、メニューの左端の列は見出しの文字に覆われない | R9.4 |
+| 見出しの末尾で `<C-n>` | 補完のメニューが見出しの文字の行の下に出る。メニューが拡大した文字に重なる列では、メニューが手前に描かれる | R9.4 |
+| 見出しのすぐ上の本文の行で `<C-n>` | 補完のメニューが見出しの文字の行と予約行に重なり、重なった列の見出しを覆う | R9.4 |
+| 見出しのすぐ上の本文の行で、列を変えて何度か `<C-n>` | メニューの左端の列は、見出しの文字に覆われない | R9.4 |
 | H1 の見出しの文字に normal で `Block` のカーソルを置き、`:lua vim.api.nvim_open_win(vim.api.nvim_create_buf(false, true), false, {relative = "cursor", row = 0, col = 1, width = 3, height = 1, style = "minimal"})` | float が、見出しのカーソルより手前に描かれる。文字の行では、カーソルの右半分が float に隠れる | R9.4 |
 | 見出しの中で、かなモードの `Kanji` から変換 | preedit が見出しの大きさで、カーソルの位置に出る。候補ウィンドウは見出しの下に出る | R9.8, R9.9 |
 | 見出しの末尾を右端の近くに置き、`Kanji` から変換 | preedit は左にずれ、右隣のカーソルが grid に収まる | R9.8 |
 | 窓より広い見出しを開き、窓の幅を変える | 折り返した見出しの各行が、大きいまま切れずに描かれる | R9.2 |
-| 見出しを画面の 1 行目に置き、`<C-e>` で予約行だけを画面の上に送る | 見出しは文字の行の中で切れて描かれ、下の行に重ならない | R9.3 |
-| H2 の見出しを画面の 1 行目に置き、`<C-e>` で予約行だけを画面の上に送る。insert で、カーソルを見出しの行の 2 つ目の `#` に置き、かなモードの `Kanji` から変換 | カーソルは preedit の中に 1 つだけ見える。preedit の左に、フレームのカーソルが残らない | R4.3 |
+| 見出しの文字の行を窓の最後の行に置き、予約行を窓の下に出す | 見出しは文字の行の中で切れて描かれ、文字の上の部分だけが見える。下の行に重ならない | R9.3 |
+| H2 の見出しの文字の行を窓の最後の行に置き、予約行を窓の下に出す。insert で、カーソルを見出しの行の 2 つ目の `#` に置き、かなモードの `Kanji` から変換 | カーソルは preedit の中に 1 つだけ見える。preedit の左に、フレームのカーソルが残らない | R4.3 |
 | `set showbreak=> breakindent` で、窓より広い見出しを開く | showbreak の文字は 1 倍で描かれ、見出しの文字は切れない | R9.2 |
 | `setlocal spell` で、見出しに綴りの誤りを書く | 波線が見出しの大きさで、誤りの語の下に引かれる | R9.2 |
 | H5 と H6 を見る | 文字が本文より小さく、各文字が自分のセルの中央に描かれる。字の間の広がりが読みにくくないかを見て、[D52](decisions.md#d52-本文より小さい文字はその文字のセルの中に小さく描く) に記録する | R9.11 |
 | H5 と H6 の文字に、normal で `Block` のカーソルを置く | カーソルは 1 セルの大きさで、中の文字は小さいまま描かれる | R9.11 |
-| `mouse=a` で、H1 の見出しの文字の右半分と、その文字の上の予約行をクリック | カーソルは、ポインタの下に描いた文字に動く | R11.3 |
+| `mouse=a` で、H1 の見出しの文字の右半分と、その文字の下の予約行をクリック | カーソルは、ポインタの下に描いた文字に動く | R11.3 |
 
 予約行のない見出しの preedit は、H2 の行の 2 つ目の `#` で確かめる。1.5 倍のこの文字は、区間の左端がセルの左端から半セル左にある。区間の左端とセルの左端が一致する文字では、フレームのカーソルが残っても、preedit に隠れて見えない。H1 の 2 倍では、どの文字も一致する。
 
