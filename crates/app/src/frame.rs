@@ -112,11 +112,10 @@ impl Metrics {
     }
 
     /// The lines of a run at `percent`, from the top of its two rows: each 1x position y moves to
-    /// round((2 − g) × cell_height + g × y), and the thickness scales by g (spec.md 「並びを描く」).
+    /// round(g × y), and the thickness scales by g (spec.md 「並びを描く」).
     pub fn run_lines(&self, percent: u16) -> Lines {
         let p = i64::from(percent);
-        let height = i64::from(self.cell.1);
-        let at = |y: i32| ((200 - p) * height + p * i64::from(y) + 50).div_euclid(100) as i32;
+        let at = |y: i32| (p * i64::from(y) + 50).div_euclid(100) as i32;
         Lines {
             baseline: at(self.baseline),
             underline: at(self.underline),
@@ -384,7 +383,7 @@ fn lines(
 pub struct RunRows {
     /// The run's left edge.
     x: f32,
-    /// The top of the reserved row. A run without one draws from there too, then cuts.
+    /// The top of the run's own row. The reserved row lies below it.
     top: f32,
     height: f32,
     /// The top and bottom of the run's own row, where a run without a reserved row cuts.
@@ -397,7 +396,7 @@ impl RunRows {
         let cell = Cell::at(metrics, row, col);
         RunRows {
             x: cell.x,
-            top: cell.y - cell.height,
+            top: cell.y,
             height: 2.0 * cell.height,
             cut: (!reserved).then_some((cell.y, cell.y + cell.height)),
         }
@@ -2495,7 +2494,7 @@ mod tests {
         ui
     }
 
-    /// A 2x run "A B" on row 1 under a reserved row 0, with a pad at column 4 after B's own.
+    /// A 2x run "A B" on row 0 over a reserved row 1, with a pad at column 4 after B's own.
     fn heading_2x() -> Ui {
         let heading = map(&[
             flag("bold"),
@@ -2503,16 +2502,16 @@ mod tests {
             color("background", BLUE),
         ]);
         marked(
-            &["        ", "A B     "],
-            &["pppppppp", "apapp..."],
+            &["A B     ", "        "],
+            &["apapp...", "pppppppp"],
             &[('a', "NeovimGuiScale200", heading), pad()],
         )
     }
 
     #[test]
-    fn a_run_paints_each_chars_span_over_both_rows_and_sets_its_glyph_on_the_bottom() {
+    fn a_run_paints_each_chars_span_over_its_row_and_the_reserved_row_below() {
         // At 2x, off(1) = 20 and off(2) = 40. The run's rows are 0 and 1, 40 pixels tall, and its
-        // baseline is round(0 × 20 + 2 × 15) = 30 below their top.
+        // baseline is round(2 × 15) = 30 below their top.
         let frame = frame_of(&heading_2x(), &METRICS, &mut glyphs(METRICS));
         assert_eq!(
             kinds_rects_colors(&frame),
@@ -2540,15 +2539,15 @@ mod tests {
     #[test]
     fn a_run_at_one_and_a_half_rounds_its_spans_and_baseline_half_up() {
         // With 11-pixel cells, g × W × cell_width is 16.5 and 33, so the spans end at 17 and 33.
-        // The baseline is round(0.5 × 20 + 1.5 × 15) = round(32.5) = 33 below the run's top.
+        // The baseline is round(1.5 × 15) = round(22.5) = 23 below the run's top.
         let metrics = Metrics {
             cell: (11, 20),
             ..METRICS
         };
         let heading = map(&[color("background", BLUE)]);
         let ui = marked(
-            &["    ", "a b "],
-            &["pppp", "apa."],
+            &["a b ", "    "],
+            &["apa.", "pppp"],
             &[('a', "NeovimGuiScale150", heading), pad()],
         );
         assert_eq!(
@@ -2557,15 +2556,15 @@ mod tests {
                 (Kind::Solid, [0.0, 0.0, 17.0, 40.0], rgba(BLUE)),
                 (Kind::Solid, [17.0, 0.0, 16.0, 40.0], rgba(BLUE)),
                 // The glyphs advance 15, so each pen moves right by half of what is left.
-                (Kind::Mask, [3.0, 21.0, 6.0, 14.0], rgba(DEFAULTS.0)),
-                (Kind::Mask, [20.0, 21.0, 6.0, 14.0], rgba(DEFAULTS.0)),
+                (Kind::Mask, [3.0, 11.0, 6.0, 14.0], rgba(DEFAULTS.0)),
+                (Kind::Mask, [20.0, 11.0, 6.0, 14.0], rgba(DEFAULTS.0)),
             ]
         );
     }
 
     #[test]
     fn a_concealed_run_char_keeps_lines_moved_and_thickened_by_the_scale() {
-        // At 1.5, the 1x lines at 17, 11, and 0 move to round(0.5 × 20 + 1.5 × y): 36, 27, and 10.
+        // At 1.5, the 1x lines at 17, 11, and 0 move to round(1.5 × y): 26, 17, and 0.
         // Their thickness is round(1.5 × 1) = 2. The spans are 0 to 15 and 15 to 30.
         let heading = map(&[
             flag("conceal"),
@@ -2575,20 +2574,20 @@ mod tests {
             color("special", GREEN),
         ]);
         let ui = marked(
-            &["    ", "a b "],
-            &["pppp", "apa."],
+            &["a b ", "    "],
+            &["apa.", "pppp"],
             &[('a', "NeovimGuiScale150", heading), pad()],
         );
         let (fg, special) = (rgba(DEFAULTS.0), rgba(GREEN));
         assert_eq!(
             kinds_rects_colors(&frame_of(&ui, &METRICS, &mut glyphs(METRICS))),
             [
-                (Kind::Solid, [0.0, 36.0, 15.0, 2.0], special),
-                (Kind::Solid, [0.0, 27.0, 15.0, 2.0], fg),
-                (Kind::Solid, [0.0, 10.0, 15.0, 2.0], fg),
-                (Kind::Solid, [15.0, 36.0, 15.0, 2.0], special),
-                (Kind::Solid, [15.0, 27.0, 15.0, 2.0], fg),
-                (Kind::Solid, [15.0, 10.0, 15.0, 2.0], fg),
+                (Kind::Solid, [0.0, 26.0, 15.0, 2.0], special),
+                (Kind::Solid, [0.0, 17.0, 15.0, 2.0], fg),
+                (Kind::Solid, [0.0, 0.0, 15.0, 2.0], fg),
+                (Kind::Solid, [15.0, 26.0, 15.0, 2.0], special),
+                (Kind::Solid, [15.0, 17.0, 15.0, 2.0], fg),
+                (Kind::Solid, [15.0, 0.0, 15.0, 2.0], fg),
             ]
         );
     }
@@ -2596,11 +2595,11 @@ mod tests {
     #[test]
     fn a_run_chars_undercurl_takes_one_period_per_cell_of_its_width_on_the_scaled_underline() {
         // At 1.5, a spans 0 to 15 and あ spans 15 to off(3) = 1.5 × 3 × 10 = 45. Each wave is 8
-        // pixels high, centered on the scaled underline at 36 + 2 / 2 = 37.
+        // pixels high, centered on the scaled underline at 26 + 2 / 2 = 27. The glyphs are at 11.
         let heading = map(&[flag("undercurl")]);
         let ui = marked(
-            &["      ", "a あ  "],
-            &["pppppp", "apaap."],
+            &["a あ  ", "      "],
+            &["apaap.", "pppppp"],
             &[('a', "NeovimGuiScale150", heading), pad()],
         );
         let mut glyphs = glyphs(METRICS);
@@ -2622,24 +2621,25 @@ mod tests {
         );
         let waves: Vec<_> = frame
             .iter()
-            .filter(|i| i.rect[1] > 30.0)
+            .filter(|i| i.rect[1] > 20.0)
             .map(|i| i.rect)
             .collect();
-        assert_eq!(waves, [[0.0, 33.0, 15.0, 8.0], [15.0, 33.0, 30.0, 8.0]]);
+        assert_eq!(waves, [[0.0, 23.0, 15.0, 8.0], [15.0, 23.0, 30.0, 8.0]]);
     }
 
     #[test]
     fn a_run_without_a_reserved_row_is_cut_to_its_own_row() {
-        // On row 0 the run has no reserved row. It draws from 20 pixels above the grid, then cuts
-        // at 0 and 20: the glyph at -2 loses its top 2 rows, and the overline at -20 goes.
+        // On the last row the run has no reserved row. It draws down to 20 pixels below the grid,
+        // then cuts at 20 and 40: the glyph at 20 + 18 = 38 keeps its top 2 rows, and the
+        // underline at 20 + round(2 × 17) = 54 goes.
         let heading = map(&[
             color("background", BLUE),
             flag("underline"),
             flag("overline"),
         ]);
         let ui = marked(
-            &["A B ", "    "],
-            &["apap", "...."],
+            &["    ", "A B "],
+            &["....", "apap"],
             &[('a', "NeovimGuiScale200", heading), pad()],
         );
         let frame = frame_of(&ui, &METRICS, &mut glyphs(METRICS));
@@ -2647,18 +2647,18 @@ mod tests {
         assert_eq!(
             kinds_rects_colors(&frame),
             [
-                (Kind::Solid, [0.0, 0.0, 20.0, 20.0], rgba(BLUE)),
-                (Kind::Solid, [20.0, 0.0, 20.0, 20.0], rgba(BLUE)),
-                (Kind::Mask, [2.0, 0.0, 6.0, 12.0], fg),
-                (Kind::Mask, [22.0, 0.0, 6.0, 12.0], fg),
-                // The underline at round(2 × 17) − 20 = 14 stays.
-                (Kind::Solid, [0.0, 14.0, 20.0, 2.0], fg),
-                (Kind::Solid, [20.0, 14.0, 20.0, 2.0], fg),
+                (Kind::Solid, [0.0, 20.0, 20.0, 20.0], rgba(BLUE)),
+                (Kind::Solid, [20.0, 20.0, 20.0, 20.0], rgba(BLUE)),
+                (Kind::Mask, [2.0, 38.0, 6.0, 2.0], fg),
+                (Kind::Mask, [22.0, 38.0, 6.0, 2.0], fg),
+                // The overline at the run's top stays.
+                (Kind::Solid, [0.0, 20.0, 20.0, 2.0], fg),
+                (Kind::Solid, [20.0, 20.0, 20.0, 2.0], fg),
             ]
         );
         assert_eq!(
             of_kind(&frame, Kind::Mask)[0].atlas,
-            [1200.0, 202.0, 6.0, 12.0]
+            [1200.0, 200.0, 6.0, 2.0]
         );
     }
 
@@ -2668,8 +2668,8 @@ mod tests {
         // default one, which a plain cell leaves unpainted.
         let menu = map(&[color("background", DEFAULTS.1)]);
         let ui = marked(
-            &["m   ", "A B "],
-            &["mppp", "apap"],
+            &["A B ", "m   "],
+            &["apap", "mppp"],
             &[
                 ('a', "NeovimGuiScale200", map(&[flag("bold")])),
                 pad(),
@@ -2683,8 +2683,8 @@ mod tests {
             [
                 (Kind::Mask, [2.0, 18.0, 6.0, 14.0], fg),
                 (Kind::Mask, [22.0, 18.0, 6.0, 14.0], fg),
-                (Kind::Solid, [0.0, 0.0, 10.0, 20.0], rgba(DEFAULTS.1)),
-                (Kind::Mask, [2.0, 3.0, 6.0, 14.0], fg),
+                (Kind::Solid, [0.0, 20.0, 10.0, 20.0], rgba(DEFAULTS.1)),
+                (Kind::Mask, [2.0, 23.0, 6.0, 14.0], fg),
             ]
         );
     }
@@ -2704,10 +2704,10 @@ mod tests {
     #[test]
     fn a_float_on_a_pad_draws_over_the_span_of_the_char_before_it() {
         // The float cell g covers A's pad, so A's run ends at column 1, but A's 2x span reaches
-        // column 2. Above g, the reserved row's pad still shows A's upper half.
+        // column 2. Below g, the reserved row's pad still shows A's lower half.
         let ui = marked(
-            &["    ", "A B "],
-            &["pppp", "agap"],
+            &["A B ", "    "],
+            &["agap", "pppp"],
             &[
                 ('a', "NeovimGuiScale200", map(&[color("background", RED)])),
                 pad(),
@@ -2715,15 +2715,15 @@ mod tests {
             ],
         );
         let frame = frame_of(&ui, &METRICS, &mut glyphs(METRICS));
-        assert_eq!(top_solid_at(&frame, (15.0, 30.0)), Some(rgba(GREEN)));
-        assert_eq!(top_solid_at(&frame, (15.0, 10.0)), Some(rgba(RED)));
+        assert_eq!(top_solid_at(&frame, (15.0, 10.0)), Some(rgba(GREEN)));
+        assert_eq!(top_solid_at(&frame, (15.0, 30.0)), Some(rgba(RED)));
     }
 
     #[test]
     fn a_block_element_and_a_box_drawing_character_in_a_run_draw_as_scaled_glyphs() {
         let ui = marked(
-            &["    ", "█ ─ "],
-            &["pppp", "apap"],
+            &["█ ─ ", "    "],
+            &["apap", "pppp"],
             &[('a', "NeovimGuiScale200", map(&[flag("italic")])), pad()],
         );
         let frame = frame_of(&ui, &METRICS, &mut glyphs(METRICS));
@@ -2749,7 +2749,7 @@ mod tests {
     fn the_cursor_on_a_run_takes_the_chars_span_over_both_rows() {
         let mut ui = heading_2x();
         // The block covers B's span in B's foreground and redraws B at 2x in its background.
-        cursor_at(&mut ui, (1, 2), 0);
+        cursor_at(&mut ui, (0, 2), 0);
         assert_eq!(
             cursor_of(&mut ui),
             [
@@ -2758,95 +2758,95 @@ mod tests {
             ]
         );
         // A bar is a quarter of a cell wide, round(2.5) = 3, and two rows tall.
-        cursor_at(&mut ui, (1, 0), 1);
+        cursor_at(&mut ui, (0, 0), 1);
         assert_eq!(
             cursor_of(&mut ui),
             [(Kind::Solid, [0.0, 0.0, 3.0, 40.0], rgba(RED))]
         );
         // Horizontal 20 takes round(20 × 0.2) = 4 rows of pixels at the run's bottom.
-        cursor_at(&mut ui, (1, 0), 2);
+        cursor_at(&mut ui, (0, 0), 2);
         assert_eq!(
             cursor_of(&mut ui),
             [(Kind::Solid, [0.0, 36.0, 20.0, 4.0], rgba(RED))]
         );
         // Right after the run's last cell, the block is one cell wide from B's span's end, with no
         // glyph. The cell under it has the default colors.
-        cursor_at(&mut ui, (1, 5), 0);
+        cursor_at(&mut ui, (0, 5), 0);
         assert_eq!(
             cursor_of(&mut ui),
             [(Kind::Solid, [40.0, 0.0, 10.0, 40.0], rgba(DEFAULTS.0))]
         );
         // On a pad, the cursor is the pad cell's own, in the pad's default colors.
-        cursor_at(&mut ui, (1, 1), 0);
-        let on_pad = (Kind::Solid, [10.0, 20.0, 10.0, 20.0], rgba(DEFAULTS.0));
+        cursor_at(&mut ui, (0, 1), 0);
+        let on_pad = (Kind::Solid, [10.0, 0.0, 10.0, 20.0], rgba(DEFAULTS.0));
         assert_eq!(cursor_of(&mut ui), [on_pad]);
     }
 
     #[test]
     fn the_cursor_on_a_run_draws_under_a_float_that_cut_the_run_short() {
         // The float cell x covers A's pad, so the block on A's 2x span reaches under x. x stays
-        // green, and the reserved row above x shows the block.
+        // green, and the reserved row below x shows the block.
         let mut ui = marked(
-            &["    ", "AxB "],
-            &["pppp", "agap"],
+            &["AxB ", "    "],
+            &["agap", "pppp"],
             &[
                 ('a', "NeovimGuiScale200", map(&[color("background", RED)])),
                 pad(),
                 ('g', "Pmenu", map(&[color("background", GREEN)])),
             ],
         );
-        cursor_at(&mut ui, (1, 0), 0);
+        cursor_at(&mut ui, (0, 0), 0);
         let frame = frame_of(&ui, &METRICS, &mut glyphs(METRICS));
         let block = Some(rgba(DEFAULTS.0));
-        assert_eq!(top_solid_at(&frame, (5.0, 30.0)), block);
-        assert_eq!(top_solid_at(&frame, (15.0, 10.0)), block);
-        assert_eq!(top_solid_at(&frame, (15.0, 30.0)), Some(rgba(GREEN)));
-        // On x itself, the cursor is a 1x cursor in the float, so it stays on top.
-        cursor_at(&mut ui, (1, 1), 0);
-        let frame = frame_of(&ui, &METRICS, &mut glyphs(METRICS));
+        assert_eq!(top_solid_at(&frame, (5.0, 10.0)), block);
         assert_eq!(top_solid_at(&frame, (15.0, 30.0)), block);
+        assert_eq!(top_solid_at(&frame, (15.0, 10.0)), Some(rgba(GREEN)));
+        // On x itself, the cursor is a 1x cursor in the float, so it stays on top.
+        cursor_at(&mut ui, (0, 1), 0);
+        let frame = frame_of(&ui, &METRICS, &mut glyphs(METRICS));
+        assert_eq!(top_solid_at(&frame, (15.0, 10.0)), block);
     }
 
     #[test]
     fn the_cursor_in_a_float_right_after_a_cut_short_run_keeps_its_cell() {
         // The float g covers A's pads, so A's run is cut short at column 1. The block on the
         // float's first cell, a space, is the float's own 1x cursor. It shows in that cell, and
-        // not in column 2 or in the reserved row above column 2.
+        // not in column 2 or in the reserved row below column 2.
         let mut ui = marked(
-            &["    ", "A   "],
-            &["pppp", "aggg"],
+            &["A   ", "    "],
+            &["aggg", "pppp"],
             &[
                 ('a', "NeovimGuiScale200", map(&[color("background", RED)])),
                 pad(),
                 ('g', "Pmenu", map(&[color("background", GREEN)])),
             ],
         );
-        cursor_at(&mut ui, (1, 1), 0);
+        cursor_at(&mut ui, (0, 1), 0);
         let frame = frame_of(&ui, &METRICS, &mut glyphs(METRICS));
         let block = Some(rgba(DEFAULTS.0));
         assert_eq!(
-            top_solid_at(&frame, (15.0, 30.0)),
+            top_solid_at(&frame, (15.0, 10.0)),
             block,
             "the float's cell"
         );
-        assert_eq!(top_solid_at(&frame, (25.0, 30.0)), Some(rgba(GREEN)));
-        assert_eq!(top_solid_at(&frame, (25.0, 10.0)), None, "the reserved row");
+        assert_eq!(top_solid_at(&frame, (25.0, 10.0)), Some(rgba(GREEN)));
+        assert_eq!(top_solid_at(&frame, (25.0, 30.0)), None, "the reserved row");
     }
 
     #[test]
     fn the_block_cursor_on_a_char_right_after_a_run_keeps_its_cell_and_redraws_it() {
         // x is unmarked, right after A's run, so the cursor is x's own 1x cell.
         let mut ui = marked(
-            &["    ", "A x "],
-            &["pppp", "ap.."],
+            &["A x ", "    "],
+            &["ap..", "pppp"],
             &[('a', "NeovimGuiScale200", map(&[flag("bold")])), pad()],
         );
-        cursor_at(&mut ui, (1, 2), 0);
+        cursor_at(&mut ui, (0, 2), 0);
         assert_eq!(
             cursor_of(&mut ui),
             [
-                (Kind::Solid, [20.0, 20.0, 10.0, 20.0], rgba(DEFAULTS.0)),
-                (Kind::Mask, [22.0, 23.0, 6.0, 14.0], rgba(DEFAULTS.1)),
+                (Kind::Solid, [20.0, 0.0, 10.0, 20.0], rgba(DEFAULTS.0)),
+                (Kind::Mask, [22.0, 3.0, 6.0, 14.0], rgba(DEFAULTS.1)),
             ]
         );
     }
@@ -2854,19 +2854,19 @@ mod tests {
     #[test]
     fn the_cursor_on_a_run_without_a_reserved_row_is_cut_too() {
         let ui = marked(
-            &["A B ", "    "],
-            &["apap", "...."],
+            &["    ", "A B "],
+            &["....", "apap"],
             &[('a', "NeovimGuiScale200", map(&[flag("bold")])), pad()],
         );
         let mut ui = ui;
-        cursor_at(&mut ui, (0, 0), 0);
+        cursor_at(&mut ui, (1, 0), 0);
         let fg = rgba(DEFAULTS.0);
         let bg = rgba(DEFAULTS.1);
         assert_eq!(
             cursor_of(&mut ui),
             [
-                (Kind::Solid, [0.0, 0.0, 20.0, 20.0], fg),
-                (Kind::Mask, [2.0, 0.0, 6.0, 12.0], bg),
+                (Kind::Solid, [0.0, 20.0, 20.0, 20.0], fg),
+                (Kind::Mask, [2.0, 38.0, 6.0, 2.0], bg),
             ]
         );
     }
@@ -2974,34 +2974,35 @@ mod tests {
 
     #[test]
     fn a_preedit_on_a_run_without_a_reserved_row_leaves_the_frames_bar_off_the_runs_span() {
-        // A 1.5x run "a b" on row 0, which has no reserved row. b is in column 2, but its span is
-        // 15 to 30 pixels, so the frame's bar is at 15 and the 1x preedit starts at 20.
+        // A 1.5x run "a b" on row 1, the last row, which has no reserved row. b is in column 2,
+        // but its span is 15 to 30 pixels, so the frame's bar is at 15 and the 1x preedit starts
+        // at 20.
         let mut ui = marked(
-            &["a b ", "    "],
-            &["apa.", "...."],
+            &["    ", "a b "],
+            &["....", "apa."],
             &[('a', "NeovimGuiScale150", red()), pad()],
         );
-        cursor_at(&mut ui, (0, 2), 1);
-        let bar = (16.0, 10.0);
+        cursor_at(&mut ui, (1, 2), 1);
+        let bar = (16.0, 30.0);
         assert_eq!(top_solid_at(&on_screen(&ui, None), bar), Some(rgba(RED)));
         let with_preedit = on_screen(&ui, Some(("a", 1)));
-        let preedit_bar = top_solid_at(&with_preedit, (31.0, 10.0));
+        let preedit_bar = top_solid_at(&with_preedit, (31.0, 30.0));
         assert_eq!(preedit_bar, Some(rgba(DEFAULTS.0)));
         assert_eq!(top_solid_at(&with_preedit, bar), None);
     }
 
     #[test]
     fn a_scaled_preedit_moved_left_leaves_the_frames_block_off_the_span_right_of_it() {
-        // A 2x run "A" ends row 1 of the 8x2 grid, under the reserved row 0. The block on A covers
+        // A 2x run "A" ends row 0 of the 8x2 grid, over the reserved row 1. The block on A covers
         // A's span, 60 to 80 pixels, over both rows. The preedit a at 2x moves left to 40 to 60,
         // so that its end cursor would take 60 to 80, and its cursor is before a.
         let heading = map(&[color("foreground", RED), color("background", BLUE)]);
         let mut ui = marked(
-            &["        ", "      A "],
-            &["pppppppp", "......ap"],
+            &["      A ", "        "],
+            &["......ap", "pppppppp"],
             &[('a', "NeovimGuiScale200", heading), pad()],
         );
-        cursor_at(&mut ui, (1, 6), 0);
+        cursor_at(&mut ui, (0, 6), 0);
         let rows = [(70.0, 10.0), (70.0, 30.0)];
         let frame = on_screen(&ui, None);
         assert_eq!(
@@ -3206,13 +3207,13 @@ mod tests {
     fn a_piece_over_a_run_draws_after_the_runs_glyphs_and_its_own_background() {
         let space = || " ".to_owned();
         let rows = [
-            vec![image_cell(1, 0, 0, 1), space(), space(), space()],
-            ["A", " ", "B", " "].map(str::to_owned).to_vec(),
             vec![image_cell(2, 0, 0, 1), space(), space(), space()],
+            ["A", " ", "B", " "].map(str::to_owned).to_vec(),
+            vec![image_cell(1, 0, 0, 1), space(), space(), space()],
         ];
         let ui = marked_cells(
             &rows,
-            &["ippp", "apap", "i..."],
+            &["i...", "apap", "ippp"],
             &[
                 ('a', "NeovimGuiScale200", map(&[flag("bold")])),
                 pad(),
@@ -3227,12 +3228,12 @@ mod tests {
         assert_eq!(
             order,
             [
-                (Kind::Solid, 0, [0.0, 40.0]),
-                (Kind::Image, 2, [0.0, 40.0]),
-                (Kind::Mask, 0, [2.0, 18.0]),
-                (Kind::Mask, 0, [22.0, 18.0]),
                 (Kind::Solid, 0, [0.0, 0.0]),
-                (Kind::Image, 1, [0.0, 0.0]),
+                (Kind::Image, 2, [0.0, 0.0]),
+                (Kind::Mask, 0, [2.0, 38.0]),
+                (Kind::Mask, 0, [22.0, 38.0]),
+                (Kind::Solid, 0, [0.0, 40.0]),
+                (Kind::Image, 1, [0.0, 40.0]),
             ]
         );
     }

@@ -44,7 +44,7 @@ pub fn cell(layout: &Layout, size: (u16, u16), cell: (u32, u32), x: i64, y: i64)
         return (row, col);
     }
     let run = layout.runs.iter().find(|run| {
-        (run.col..run.end).contains(&col) && (run.row == row || run.reserved && run.row == row + 1)
+        (run.col..run.end).contains(&col) && (run.row == row || run.reserved && run.row + 1 == row)
     });
     let Some(run) = run else {
         return (row, col);

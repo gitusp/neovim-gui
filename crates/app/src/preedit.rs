@@ -606,20 +606,20 @@ mod tests {
         );
     }
 
-    /// The frame's cursor on a 2x run "A B" on row 1 of the 8x2 grid, whose reserved row is row 0.
+    /// The frame's cursor on a 2x run "A B" on row 0 of the 8x2 grid, whose reserved row is row 1.
     /// The run starts at column 0, and the cursor's span is 40 to 50 pixels from there: right after
     /// B, as at the end of a heading in insert mode.
     fn on_run(shape: CursorShape, reserved: bool) -> Anchor {
         Anchor {
             run: Some(RunCursor {
-                row: 1,
+                row: 0,
                 col: 0,
                 percent: 200,
                 reserved,
                 left: 40,
                 right: 50,
             }),
-            ..anchor((1, 4), shape)
+            ..anchor((0, 4), shape)
         }
     }
 
@@ -720,7 +720,7 @@ mod tests {
     #[test]
     fn on_a_run_without_a_reserved_row_the_preedit_stays_at_its_own_size() {
         let at = on_run(CursorShape::Block, false);
-        let own_size = draw("a", 1..1, &anchor((1, 4), CursorShape::Block));
+        let own_size = draw("a", 1..1, &anchor((0, 4), CursorShape::Block));
         assert_eq!(draw("a", 1..1, &at), own_size);
     }
 
@@ -741,7 +741,7 @@ mod tests {
         // A run without a reserved row draws the preedit at 1x, so the rect is its first cell.
         let unreserved = on_run(CursorShape::Block, false);
         assert_eq!(rect(None, &unreserved), [40.0, 0.0, 10.0, 40.0]);
-        assert_eq!(rect(Some("a"), &unreserved), [40.0, 20.0, 10.0, 20.0]);
+        assert_eq!(rect(Some("a"), &unreserved), [40.0, 0.0, 10.0, 20.0]);
         // Away from a run, the rect is one cell.
         assert_eq!(
             rect(None, &anchor((1, 3), CursorShape::Block)),

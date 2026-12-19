@@ -9,21 +9,21 @@ req = ["R9.2"]
 cell_width = 14
 scales = { a = 200 }
 rows = [
-	"        ",
 	"A   B   ",
+	"        ",
 ]
 marks = [
-	"pppppp..",
 	"apapap..",
+	"pppppp..",
 ]
-cursor = [1, 2]
+cursor = [0, 2]
 roles = [
 	"rrrrrr..",
 	"rrrrrr..",
 ]
 
 [[case.run]]
-row = 1
+row = 0
 col = 0
 end = 6
 percent = 200
@@ -43,21 +43,21 @@ req = ["R9.2"]
 cell_width = 13
 scales = { b = 175 }
 rows = [
-	"          ",
 	"H e ad    ",
+	"          ",
 ]
 marks = [
-	"pppppppppp",
 	"bpbpbbp...",
+	"pppppppppp",
 ]
-cursor = [1, 7]
+cursor = [0, 7]
 roles = [
 	"rrrrrrr...",
 	"rrrrrrr...",
 ]
 
 [[case.run]]
-row = 1
+row = 0
 col = 0
 end = 7
 percent = 175
@@ -76,21 +76,21 @@ req = ["R9.2"]
 cell_width = 14
 scales = { c = 117 }
 rows = [
-	"          ",
 	"あb い    ",
+	"          ",
 ]
 marks = [
-	"pppppppppp",
 	"cccpcc....",
+	"pppppppppp",
 ]
-cursor = [1, 4]
+cursor = [0, 4]
 roles = [
 	"rrrrrr....",
 	"rrrrrr....",
 ]
 
 [[case.run]]
-row = 1
+row = 0
 col = 0
 end = 6
 percent = 117
@@ -110,55 +110,91 @@ req = ["R9.4"]
 cell_width = 14
 scales = { a = 200 }
 rows = [
-	"  menu    ",
 	"A B       ",
+	"  menu    ",
 ]
 marks = [
-	"pp....pppp",
 	"apap......",
+	"pp....pppp",
 ]
-cursor = [1, 8]
+cursor = [0, 8]
 roles = [
-	"rroo......",
 	"rrrr......",
+	"rroo......",
 ]
 
 [[case.run]]
-row = 1
+row = 0
 col = 0
 end = 4
 percent = 200
 reserved = true
 chars = [[0, 1, 0, 28], [2, 1, 28, 56]]
 
-# 行 0 の Z も並びになる。行 1 の並びの予約行の範囲に、その並びが入っている。
-# Z の後ろに空きセルがないので、Z の並びは短く切れ、列 2 は重ねになる。
+# 行 1 の Z も並びになる。行 0 の並びの予約行の範囲に、その並びが入っている。
+# Z は最後の行にあるので予約行がない。Z の後ろに空きセルがないので、Z の並びは短く切れ、列 2 は重ねになる。
 [[case]]
 name = "予約行の範囲に拡大文字があれば、予約行にしない"
 req = ["R9.3"]
 cell_width = 14
 scales = { a = 200 }
 rows = [
-	" Z        ",
 	"A B       ",
+	" Z        ",
 ]
 marks = [
-	".a........",
 	"apap......",
+	".a........",
 ]
-cursor = [0, 0]
+cursor = [1, 0]
 roles = [
-	".ro.......",
 	"rrrr......",
+	".ro.......",
 ]
 
 [[case.run]]
 row = 0
+col = 0
+end = 4
+percent = 200
+reserved = false
+chars = [[0, 1, 0, 28], [2, 1, 28, 56]]
+
+[[case.run]]
+row = 1
 col = 1
 end = 2
 percent = 200
 reserved = false
 chars = [[1, 1, 0, 28]]
+
+# 行 0 の A の並びの範囲は列 2 と列 3 で、行 1 のそのセルは、C の並びの空きセルである。
+[[case]]
+name = "予約行の範囲にほかの並びの空きセルがあれば、予約行にしない"
+req = ["R9.3"]
+cell_width = 14
+scales = { a = 200 }
+rows = [
+	"  A ",
+	"C   ",
+]
+marks = [
+	"..ap",
+	"appp",
+]
+cursor = [0, 0]
+roles = [
+	"..rr",
+	"rrrr",
+]
+
+[[case.run]]
+row = 0
+col = 2
+end = 4
+percent = 200
+reserved = false
+chars = [[2, 1, 0, 28]]
 
 [[case.run]]
 row = 1
@@ -166,7 +202,7 @@ col = 0
 end = 4
 percent = 200
 reserved = false
-chars = [[0, 1, 0, 28], [2, 1, 28, 56]]
+chars = [[0, 1, 0, 28]]
 
 [[case]]
 name = "空きセルのない行は予約行にしない"
@@ -174,21 +210,21 @@ req = ["R9.3"]
 cell_width = 14
 scales = { a = 200 }
 rows = [
-	"hello     ",
 	"A B       ",
+	"hello     ",
 ]
 marks = [
-	"..........",
 	"apap......",
-]
-cursor = [1, 0]
-roles = [
 	"..........",
+]
+cursor = [0, 0]
+roles = [
 	"rrrr......",
+	"..........",
 ]
 
 [[case.run]]
-row = 1
+row = 0
 col = 0
 end = 4
 percent = 200
@@ -202,51 +238,51 @@ left = 0
 right = 28
 
 [[case]]
-name = "行 0 の並びには予約行がない"
+name = "最後の行の並びには予約行がない"
 req = ["R9.3"]
 cell_width = 14
 scales = { a = 200 }
 rows = [
-	"A B       ",
 	"body      ",
+	"A B       ",
 ]
 marks = [
+	"..........",
 	"apap......",
-	"..........",
 ]
-cursor = [1, 0]
+cursor = [0, 0]
 roles = [
-	"rrrr......",
 	"..........",
+	"rrrr......",
 ]
 
 [[case.run]]
-row = 0
+row = 1
 col = 0
 end = 4
 percent = 200
 reserved = false
 chars = [[0, 1, 0, 28], [2, 1, 28, 56]]
 
-# 行 0 は virt_lines の予約行で、行 2 は 1 つ目のセグメントの空白が埋めた続きの行である。
+# 行 1 は 1 つ目のセグメントの空白が埋めた続きの行で、行 3 は最後のセグメントの後ろの空白が埋めた続きの行である。
 [[case]]
-name = "折り返した見出しの 2 つ目のセグメントは、空きセルで埋まった続きの行を予約行にする"
+name = "折り返した見出しの各セグメントは、すぐ下の空きセルで埋まった続きの行を予約行にする"
 req = ["R9.2"]
 cell_width = 14
 scales = { a = 200 }
 rows = [
-	"        ",
 	"A B C D ",
 	"        ",
 	"E F     ",
+	"        ",
 ]
 marks = [
-	"pppppppp",
 	"apapapap",
 	"pppppppp",
 	"apap....",
+	"pppppppp",
 ]
-cursor = [1, 1]
+cursor = [0, 1]
 roles = [
 	"rrrrrrrr",
 	"rrrrrrrr",
@@ -255,7 +291,7 @@ roles = [
 ]
 
 [[case.run]]
-row = 1
+row = 0
 col = 0
 end = 8
 percent = 200
@@ -263,7 +299,7 @@ reserved = true
 chars = [[0, 1, 0, 28], [2, 1, 28, 56], [4, 1, 56, 84], [6, 1, 84, 112]]
 
 [[case.run]]
-row = 3
+row = 2
 col = 0
 end = 4
 percent = 200
@@ -271,34 +307,34 @@ reserved = true
 chars = [[0, 1, 0, 28], [2, 1, 28, 56]]
 
 # nvim 0.13.0 は、折り返した見出しの showbreak の > を NonText の hl で描き、印を付けない。
-# 行 2 は 2 つ目のセグメントの予約行で、> の右は前のセグメントの空きセルである。
+# 行 1 は 1 つ目のセグメントの予約行で、列 0 の > はその並びの範囲にあるので重ねになる。行 3 は 2 つ目のセグメントの予約行である。
 [[case]]
-name = "showbreak のセルは印を持たず、2 つ目のセグメントは > の右から予約行を持つ"
-req = ["R9.2"]
+name = "showbreak のセルは印を持たず、2 つ目のセグメントは > の右から並びになり、予約行の > は重ねになる"
+req = ["R9.2", "R9.4"]
 cell_width = 14
 scales = { a = 200 }
 rows = [
-	"        ",
 	"A B C D ",
 	">       ",
 	">E F    ",
+	">       ",
 ]
 marks = [
-	"pppppppp",
 	"apapapap",
 	".ppppppp",
 	".apap...",
+	".ppppppp",
 ]
-cursor = [3, 1]
+cursor = [2, 1]
 roles = [
 	"rrrrrrrr",
-	"rrrrrrrr",
+	"orrrrrrr",
 	".rrrr...",
 	".rrrr...",
 ]
 
 [[case.run]]
-row = 1
+row = 0
 col = 0
 end = 8
 percent = 200
@@ -306,7 +342,7 @@ reserved = true
 chars = [[0, 1, 0, 28], [2, 1, 28, 56], [4, 1, 56, 84], [6, 1, 84, 112]]
 
 [[case.run]]
-row = 3
+row = 2
 col = 1
 end = 5
 percent = 200
@@ -326,21 +362,21 @@ req = ["R9.2", "R9.7"]
 cell_width = 14
 scales = { a = 200, b = 150 }
 rows = [
-	"        ",
 	"A B     ",
+	"        ",
 ]
 marks = [
-	"pppppppp",
 	"apbp....",
+	"pppppppp",
 ]
-cursor = [1, 2]
+cursor = [0, 2]
 roles = [
 	"rrrr....",
 	"rrrr....",
 ]
 
 [[case.run]]
-row = 1
+row = 0
 col = 0
 end = 2
 percent = 200
@@ -348,7 +384,7 @@ reserved = true
 chars = [[0, 1, 0, 28]]
 
 [[case.run]]
-row = 1
+row = 0
 col = 2
 end = 4
 percent = 150
@@ -368,21 +404,21 @@ req = ["R9.2", "R9.7"]
 cell_width = 14
 scales = { a = 200 }
 rows = [
-	"        ",
 	"A xB    ",
+	"        ",
 ]
 marks = [
-	"pppppppp",
 	"ap.ap...",
+	"pppppppp",
 ]
-cursor = [1, 2]
+cursor = [0, 2]
 roles = [
 	"rr.rr...",
 	"rr.rr...",
 ]
 
 [[case.run]]
-row = 1
+row = 0
 col = 0
 end = 2
 percent = 200
@@ -390,7 +426,7 @@ reserved = true
 chars = [[0, 1, 0, 28]]
 
 [[case.run]]
-row = 1
+row = 0
 col = 3
 end = 5
 percent = 200
@@ -405,21 +441,21 @@ req = ["R9.4"]
 cell_width = 14
 scales = { a = 200 }
 rows = [
-	" |      ",
 	"A|B|    ",
+	" |      ",
 ]
 marks = [
-	"p.pppppp",
 	"a.a.....",
+	"p.pppppp",
 ]
-cursor = [1, 7]
+cursor = [0, 7]
 roles = [
-	"ror.....",
 	"roro....",
+	"ror.....",
 ]
 
 [[case.run]]
-row = 1
+row = 0
 col = 0
 end = 1
 percent = 200
@@ -427,7 +463,7 @@ reserved = true
 chars = [[0, 1, 0, 28]]
 
 [[case.run]]
-row = 1
+row = 0
 col = 2
 end = 3
 percent = 200
@@ -442,21 +478,21 @@ req = ["R9.7"]
 cell_width = 14
 scales = { a = 200 }
 rows = [
-	"    ",
 	"A   ",
+	"    ",
 ]
 marks = [
-	"pppp",
 	"a...",
+	"pppp",
 ]
-cursor = [1, 1]
+cursor = [0, 1]
 roles = [
-	"r...",
 	"ro..",
+	"r...",
 ]
 
 [[case.run]]
-row = 1
+row = 0
 col = 0
 end = 1
 percent = 200
@@ -471,21 +507,21 @@ req = ["R9.7"]
 cell_width = 14
 scales = { a = 150 }
 rows = [
-	"        ",
 	"ffBC D  ",
+	"        ",
 ]
 marks = [
-	"pppppppp",
 	"..aapa..",
+	"pppppppp",
 ]
-cursor = [1, 6]
+cursor = [0, 6]
 roles = [
-	"..rrrr..",
 	"..rrrro.",
+	"..rrrr..",
 ]
 
 [[case.run]]
-row = 1
+row = 0
 col = 2
 end = 6
 percent = 150
@@ -501,21 +537,21 @@ req = ["R9.7"]
 cell_width = 10
 scales = { a = 125 }
 rows = [
-	"    ",
 	"A  C",
+	"    ",
 ]
 marks = [
-	"pppp",
 	"a..a",
+	"pppp",
 ]
-cursor = [1, 1]
+cursor = [0, 1]
 roles = [
 	"r..r",
 	"r..r",
 ]
 
 [[case.run]]
-row = 1
+row = 0
 col = 0
 end = 1
 percent = 125
@@ -523,7 +559,7 @@ reserved = true
 chars = [[0, 1, 0, 13]]
 
 [[case.run]]
-row = 1
+row = 0
 col = 3
 end = 4
 percent = 125
@@ -541,21 +577,21 @@ req = ["R9.11"]
 cell_width = 14
 scales = { a = 200, h = 85 }
 rows = [
-	"        ",
 	"A sB    ",
+	"        ",
 ]
 marks = [
-	"pppppppp",
 	"aphap...",
+	"pppppppp",
 ]
-cursor = [1, 3]
+cursor = [0, 3]
 roles = [
 	"rr.rr...",
 	"rr.rr...",
 ]
 
 [[case.run]]
-row = 1
+row = 0
 col = 0
 end = 2
 percent = 200
@@ -563,7 +599,7 @@ reserved = true
 chars = [[0, 1, 0, 28]]
 
 [[case.run]]
-row = 1
+row = 0
 col = 3
 end = 5
 percent = 200
@@ -582,49 +618,49 @@ req = ["R9.4", "R9.11"]
 cell_width = 14
 scales = { a = 200, h = 85 }
 rows = [
-	"x       ",
 	"A B     ",
+	"x       ",
 ]
 marks = [
-	"hppppppp",
 	"apap....",
+	"hppppppp",
 ]
-cursor = [0, 0]
+cursor = [1, 0]
 roles = [
-	"orrr....",
 	"rrrr....",
+	"orrr....",
 ]
 
 [[case.run]]
-row = 1
+row = 0
 col = 0
 end = 4
 percent = 200
 reserved = true
 chars = [[0, 1, 0, 28], [2, 1, 28, 56]]
 
-# 行 0 には空きセルがないので、予約行はない。
+# 行 1 には空きセルがないので、予約行はない。
 [[case]]
-name = "縮小の文字のすぐ下の拡大文字は並びを始める"
+name = "縮小の文字のすぐ上の拡大文字は並びを始める"
 req = ["R9.11"]
 cell_width = 14
 scales = { a = 200, h = 85 }
 rows = [
-	"xyz     ",
 	"A B     ",
+	"xyz     ",
 ]
 marks = [
-	"hhh.....",
 	"apap....",
+	"hhh.....",
 ]
-cursor = [1, 2]
+cursor = [0, 2]
 roles = [
-	"........",
 	"rrrr....",
+	"........",
 ]
 
 [[case.run]]
-row = 1
+row = 0
 col = 0
 end = 4
 percent = 200
