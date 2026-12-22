@@ -530,7 +530,12 @@ vim.keymap.set({ "n", "t" }, "<D-LeftMouse>", function()
 	local keys = vim.api.nvim_get_mode().mode == "t" and "<C-\\><C-n><LeftMouse>gx" or "<LeftMouse>gx"
 	vim.api.nvim_feedkeys(vim.keycode(keys), "m", false)
 end)
+vim.keymap.set({ "n", "t" }, "<D-LeftDrag>", "<Nop>")
+vim.keymap.set({ "n", "t" }, "<D-LeftRelease>", "<Nop>")
 ```
+
+- 例は、`<D-LeftDrag>` と `<D-LeftRelease>` を `<Nop>` に対応付ける。対応付けないと、nvim 0.13.0 は、terminal モードで、その操作をマウスの操作として `:terminal` のプログラムに送る。押した操作はマッピングが受け取っているので、プログラムには、`<D-LeftRelease>` がポインタの移動として届く。
+- Claude Code は、ポインタがリンクの上に来ると、リンク先を 1 行上に表示する。`mousemoveevent` が off なら、その後のポインタの移動は届かない。そのため、`<D-LeftRelease>` を送ると、表示が残る。
 
 ### preedit があるとき
 
